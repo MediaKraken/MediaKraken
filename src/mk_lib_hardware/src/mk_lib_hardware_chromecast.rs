@@ -1,6 +1,7 @@
 use futures_util::{pin_mut, stream::StreamExt};
 use serde::Serialize;
 use std::collections::HashSet;
+use std::net::Ipv4Addr;
 use std::time::Duration;
 
 const CHROMECAST_SERVICE_NAME: &str = "_googlecast._tcp.local";
@@ -13,7 +14,34 @@ pub struct ChromecastDevice {
 
 pub async fn mk_hardware_chromecast_discover()
 -> Result<Vec<ChromecastDevice>, Box<dyn std::error::Error>> {
-    let stream = mdns::discover::all(CHROMECAST_SERVICE_NAME, Duration::from_secs(15))?.listen();
+    let discovery = mdns::discover::all(CHROMECAST_SERVICE_NAME, Duration::from_secs(15))?;
+    Ok(chromecast_discover_collect(discovery).await)
+}
+
+/// Same as `mk_hardware_chromecast_discover`, but the mDNS query is bound
+/// to the interface holding `interface_ip` (`mdns::discover::interface`),
+/// so the scan is limited to that interface's broadcast domain — required
+/// for true per-subnet scans on hosts that reach multiple subnets through
+/// different interfaces.
+///
+/// Passing `Ipv4Addr::UNSPECIFIED` (0.0.0.0) behaves like
+/// `mk_hardware_chromecast_discover` (the kernel picks the egress
+/// interface).
+pub async fn mk_hardware_chromecast_discover_interface(
+    interface_ip: Ipv4Addr,
+) -> Result<Vec<ChromecastDevice>, Box<dyn std::error::Error>> {
+    let discovery = mdns::discover::interface(
+        CHROMECAST_SERVICE_NAME,
+        Duration::from_secs(15),
+        interface_ip,
+    )?;
+    Ok(chromecast_discover_collect(discovery).await)
+}
+
+async fn chromecast_discover_collect(
+    discovery: mdns::discover::Discovery,
+) -> Vec<ChromecastDevice> {
+    let stream = discovery.listen();
 
     pin_mut!(stream);
 
@@ -37,7 +65,7 @@ pub async fn mk_hardware_chromecast_discover()
         }
     }
 
-    Ok(devices)
+    devices
 }
 
 #[cfg(test)]

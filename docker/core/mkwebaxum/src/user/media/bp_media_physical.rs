@@ -14,7 +14,9 @@ use sqlx::postgres::PgPool;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Debug, Clone)]
 struct PhysicalMediaMatch {
@@ -55,8 +57,9 @@ pub async fn user_media_physical(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
     if !has_user_view_rights(method, &auth).await {
-        return unauthorized_response();
+        return unauthorized_response(current_user.is_authenticated());
     }
 
     render_physical_media_page(TemplateMediaUPCContext {
@@ -73,8 +76,9 @@ pub async fn user_media_physical_post(
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Form(input_data): Form<PhysicalMediaForm>,
 ) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
     if !has_user_view_rights(method, &auth).await {
-        return unauthorized_response();
+        return unauthorized_response(current_user.is_authenticated());
     }
 
     let mut page_context = TemplateMediaUPCContext {
@@ -191,8 +195,8 @@ async fn has_user_view_rights(
     .await
 }
 
-fn unauthorized_response() -> (StatusCode, axum::response::Response) {
-    let template = TemplateError401Context {};
+fn unauthorized_response(signed_in: bool) -> (StatusCode, axum::response::Response) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(reply_html) => (StatusCode::UNAUTHORIZED, Html(reply_html).into_response()),
         Err(_) => (

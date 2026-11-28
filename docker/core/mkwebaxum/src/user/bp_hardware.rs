@@ -14,7 +14,9 @@ use tokio::time::timeout;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_user/hardware/bss_user_hardware.html")]
@@ -37,7 +39,9 @@ pub async fn user_hardware(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -72,7 +76,9 @@ pub async fn user_hardware_phue(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -113,7 +119,9 @@ pub async fn user_hardware_chromecast(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -168,7 +176,9 @@ pub async fn user_hardware_tvtuner(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -237,7 +247,9 @@ pub async fn user_hardware_globalcache(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -294,7 +306,9 @@ pub async fn user_hardware_dlna(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -328,7 +342,9 @@ pub async fn user_hardware_onvif(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {

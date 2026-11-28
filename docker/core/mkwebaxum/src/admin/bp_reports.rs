@@ -20,6 +20,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -31,6 +32,7 @@ struct TemplateReportKnownMediaContext<'a> {
     pagination_bar: &'a String,
     page: &'a usize,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 impl TemplateReportKnownMediaContext<'_> {
@@ -56,7 +58,10 @@ pub async fn admin_report_known_media(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -99,6 +104,7 @@ pub async fn admin_report_known_media(
             pagination_bar: &pagination_html,
             page: &page_usize,
             page_title: Some("MediaKraken Admin Report - Known Media".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
@@ -126,6 +132,7 @@ struct TemplateReportUnmatchedMediaContext<'a> {
     pagination_bar: &'a String,
     page: &'a usize,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 pub async fn admin_report_unmatched_media(
@@ -143,7 +150,10 @@ pub async fn admin_report_unmatched_media(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -211,6 +221,7 @@ pub async fn admin_report_unmatched_media(
             pagination_bar: &pagination_html,
             page: &page_usize,
             page_title: Some("MediaKraken Admin Report - Unmatched Media".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

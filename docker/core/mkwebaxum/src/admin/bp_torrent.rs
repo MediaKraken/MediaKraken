@@ -15,6 +15,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -22,6 +23,7 @@ struct TemplateError403Context {
 struct AdminTorrentTemplate<'a> {
     template_data_json: &'a str,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 #[derive(Deserialize)]
@@ -47,8 +49,12 @@ pub async fn admin_torrent(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
     if !user_can_admin_torrent(&method, &auth).await {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::FORBIDDEN, Html(reply_html).into_response());
     }
@@ -85,6 +91,7 @@ pub async fn admin_torrent(
     let template = AdminTorrentTemplate {
         template_data_json: &transmission_torrents_json,
         page_title: Some("MediaKraken Admin Torrent".to_string()),
+        signed_in: current_user.is_authenticated(),
     };
     let reply_html = template.render().unwrap();
     (StatusCode::OK, Html(reply_html).into_response())

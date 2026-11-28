@@ -15,7 +15,9 @@ const PAGE_SIZE: i64 = 24;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_500.html")]
@@ -23,6 +25,7 @@ struct TemplateError500Context {
     #[allow(dead_code)]
     page_title: Option<String>,
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(FromRow)]
@@ -87,7 +90,7 @@ pub async fn user_inter_openlibrary(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     if page < 1 {
@@ -121,7 +124,7 @@ pub async fn user_inter_openlibrary(
 
     let (rows, total_count) = match (rows_result, count_result) {
         (Ok(rows), Ok(total_count)) => (rows, total_count),
-        _ => return render_500(),
+        _ => return render_500(current_user.is_authenticated()),
     };
 
     let items: Vec<OpenLibraryBrowseItem> = rows.iter().map(map_work_to_browse_item).collect();
@@ -140,7 +143,7 @@ pub async fn user_inter_openlibrary(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
@@ -159,7 +162,7 @@ pub async fn user_inter_openlibrary_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     let Some(canonical_work_id) = canonicalize_work_id(&work_id) else {
@@ -188,7 +191,7 @@ pub async fn user_inter_openlibrary_detail(
                 Html(String::from("Not found")).into_response(),
             );
         }
-        Err(_) => return render_500(),
+        Err(_) => return render_500(current_user.is_authenticated()),
     };
 
     let template = TemplateOpenLibraryDetail {
@@ -198,12 +201,12 @@ pub async fn user_inter_openlibrary_detail(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
-fn render_401() -> (StatusCode, axum::response::Response) {
-    let template = TemplateError401Context {};
+fn render_401(signed_in: bool) -> (StatusCode, axum::response::Response) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(reply_html) => (StatusCode::UNAUTHORIZED, Html(reply_html).into_response()),
         Err(_) => (
@@ -213,10 +216,11 @@ fn render_401() -> (StatusCode, axum::response::Response) {
     }
 }
 
-fn render_500() -> (StatusCode, axum::response::Response) {
+fn render_500(signed_in: bool) -> (StatusCode, axum::response::Response) {
     let template = TemplateError500Context {
         page_title: Some("MediaKraken Error".to_string()),
         is_admin: false,
+        signed_in,
     };
     match template.render() {
         Ok(reply_html) => (

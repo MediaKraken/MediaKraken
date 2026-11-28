@@ -16,6 +16,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -23,6 +24,7 @@ struct TemplateError403Context {
 struct TemplateAdminServerLinksContext<'a> {
     template_data: &'a Vec<mk_lib_database::mk_lib_database_link_server::DBLinkList>,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 #[derive(Deserialize)]
@@ -46,7 +48,10 @@ pub async fn admin_server_links(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -60,6 +65,7 @@ pub async fn admin_server_links(
         let template = TemplateAdminServerLinksContext {
             template_data: &server_links,
             page_title: Some("MediaKraken Admin Server Links".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
@@ -82,7 +88,10 @@ pub async fn admin_server_links_post(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response()).into_response()
     } else {

@@ -16,12 +16,15 @@ use crate::mk_lib_database;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_500.html")]
 struct TemplateError500Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, FromRow)]
@@ -173,7 +176,9 @@ pub async fn user_metadata_person(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -190,7 +195,10 @@ pub async fn user_metadata_person(
         {
             Ok(total) => total,
             Err(_) => {
-                let template = TemplateError500Context { is_admin: false };
+                let template = TemplateError500Context {
+                    is_admin: false,
+                    signed_in: current_user.is_authenticated(),
+                };
                 let reply_html = template.render().unwrap_or_default();
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -217,7 +225,10 @@ pub async fn user_metadata_person(
         {
             Ok(rows) => rows,
             Err(_) => {
-                let template = TemplateError500Context { is_admin: false };
+                let template = TemplateError500Context {
+                    is_admin: false,
+                    signed_in: current_user.is_authenticated(),
+                };
                 let reply_html = template.render().unwrap_or_default();
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
@@ -284,7 +295,9 @@ pub async fn user_metadata_person_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {

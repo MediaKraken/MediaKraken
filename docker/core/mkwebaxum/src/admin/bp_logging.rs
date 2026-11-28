@@ -33,6 +33,7 @@ struct LokiLabelValuesResponse {
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -43,6 +44,7 @@ struct TemplateLogContext<'a> {
     template_apps: &'a Vec<String>,
     template_selected_app: &'a String,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -81,6 +83,14 @@ fn sanitize_app_name(raw: &str) -> Option<String> {
         return None;
     }
     Some(trimmed.to_string())
+}
+
+/// Sort log entries newest-first by Loki nanosecond timestamp. Loki's
+/// `direction=backward` only orders entries within a single stream; the
+/// flattened multi-stream response is grouped by stream, not by time, so the
+/// table re-sorts explicitly.
+fn sort_logs_desc(logs: &mut [mk_lib_logging::mk_lib_logging_loki::LokiLog]) {
+    logs.sort_by_key(|log| std::cmp::Reverse(log.timestamp_ns));
 }
 
 /// Distinct `app` label values from Loki over the same 24-hour window as the
@@ -144,7 +154,10 @@ pub async fn admin_logging(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap_or_default();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -156,7 +169,7 @@ pub async fn admin_logging(
         // The loki read's error type (`Box<dyn Error>`) is not `Send`, so resolve
         // it inside the async block: `tokio::join!` would otherwise keep the
         // non-`Send` value in its state and the handler future would not be `Send`.
-        let (logging_list, apps) = tokio::join!(
+        let (mut logging_list, apps) = tokio::join!(
             async {
                 mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_read(&selected_app)
                     .await
@@ -164,6 +177,7 @@ pub async fn admin_logging(
             },
             fetch_app_names(),
         );
+        sort_logs_desc(&mut logging_list);
         let logging_data = !logging_list.is_empty();
         let template = TemplateLogContext {
             template_data: &logging_list,
@@ -171,6 +185,7 @@ pub async fn admin_logging(
             template_apps: &apps,
             template_selected_app: &selected_app,
             page_title: Some("MediaKraken Admin Logging".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap_or_default();
         (StatusCode::OK, Html(reply_html).into_response())
@@ -205,6 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn sort_logs_desc_orders_newest_first() {
+        let mk_log = |timestamp_ns: i128| mk_lib_logging::mk_lib_logging_loki::LokiLog {
+            timestamp_ns,
+            labels: r#"app="mkwebaxum",job="mediakraken""#.to_string(),
+            line: "hello".to_string(),
+        };
+        let mut logs = vec![mk_log(1_000), mk_log(3_000), mk_log(2_000)];
+        sort_logs_desc(&mut logs);
+        let timestamps: Vec<i128> = logs.iter().map(|log| log.timestamp_ns).collect();
+        assert_eq!(timestamps, vec![3_000, 2_000, 1_000]);
+    }
+
+    #[test]
     fn logging_template_renders_app_filter() {
         let logs = vec![mk_lib_logging::mk_lib_logging_loki::LokiLog {
             timestamp_ns: 1_762_800_000_000_000_000,
@@ -220,6 +248,7 @@ mod tests {
             template_apps: &apps,
             template_selected_app: &selected,
             page_title: Some("MediaKraken Admin Logging".to_string()),
+            signed_in: false,
         };
         let html = template.render().unwrap();
         assert!(html.contains(r#"href="/admin/logging""#));

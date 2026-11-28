@@ -23,6 +23,7 @@ const UPC_IMPORT_MAX_CODES: usize = 500;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -30,6 +31,7 @@ struct TemplateError403Context {
 struct TemplateMediaUPCContext<'a> {
     template_import_message: &'a String,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 /// Query string returned after a POST import so the page can show a summary.
@@ -55,7 +57,10 @@ pub async fn admin_upc_import(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -70,6 +75,7 @@ pub async fn admin_upc_import(
         let template = TemplateMediaUPCContext {
             template_import_message: &import_message,
             page_title: Some("MediaKraken Admin UPC Import".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
@@ -96,7 +102,10 @@ pub async fn admin_upc_import_post(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::FORBIDDEN, Html(reply_html)).into_response();
     }

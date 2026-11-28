@@ -152,7 +152,7 @@ metadata:
 spec:
   cluster:
     name: pgcluster-with-metrics
-  instances: 2
+  instances: 3
   type: rw  # rw | ro
   pgbouncer:
     poolMode: session # session | transaction | statement
@@ -168,7 +168,7 @@ metadata:
 spec:
   cluster:
     name: pgcluster-with-metrics
-  instances: 2
+  instances: 3
   type: ro  # rw | ro
   pgbouncer:
     poolMode: session # session | transaction | statement

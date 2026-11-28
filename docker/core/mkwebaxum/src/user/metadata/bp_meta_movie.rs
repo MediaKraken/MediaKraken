@@ -48,7 +48,9 @@ pub struct MovieCrewMember {
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Debug, Deserialize, Serialize)]
 struct TemplateMetaMovieList {
@@ -281,7 +283,9 @@ pub async fn user_metadata_movie(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -482,7 +486,6 @@ struct TemplateMetaMovieDetailContext<'a> {
     template_metadata_name_alt: Option<String>,
     #[allow(dead_code)]
     template_metadata_poster: String,
-    #[allow(dead_code)]
     template_metadata_backdrop: String,
     #[allow(dead_code)]
     template_metadata_rating: String,
@@ -615,7 +618,9 @@ pub async fn user_metadata_movie_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
@@ -647,6 +652,15 @@ pub async fn user_metadata_movie_detail(
             mm_poster = movie_metadata.mm_poster.clone();
         }
 
+        // Backdrop follows the poster convention: the icon sentinel means
+        // "no backdrop" so the template can branch on it.
+        let mut mm_backdrop: String = "/static/image/Movie-icon.png".to_string();
+        if let Some(backdrop) = movie_metadata.mm_backrop.as_deref()
+            && !backdrop.is_empty()
+        {
+            mm_backdrop = backdrop.to_string();
+        }
+
         let genres: Vec<Genre> = movie_metadata
             .mm_genre
             .as_array()
@@ -667,7 +681,7 @@ pub async fn user_metadata_movie_detail(
             template_data_json: &movie_metadata.mm_metadata_movie_json,
             template_metadata_name_alt: movie_metadata.mm_metadata_movie_name_alt.clone(),
             template_metadata_poster: mm_poster,
-            template_metadata_backdrop: "/static/image/Movie-icon.png".to_string(),
+            template_metadata_backdrop: mm_backdrop,
             template_metadata_rating: "pg13".to_string(),
             template_metadata_star_rating: movie_metadata.mm_metadata_vote_average.unwrap_or(0.0)
                 as f32,

@@ -19,7 +19,9 @@ const TWITCH_EMBED_PARENT_DEFAULT: &str = "localhost";
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_user/internet/bss_user_internet_twitch.html")]
@@ -44,7 +46,7 @@ pub async fn user_inter_twitchtv(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     let client_id = env::var("TWITCH_CLIENT_ID").ok();
@@ -131,7 +133,7 @@ pub async fn user_inter_twitchtv_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     if !is_valid_twitch_channel(&stream_name) {
@@ -157,8 +159,8 @@ pub async fn user_inter_twitchtv_detail(
     }
 }
 
-fn render_401() -> (StatusCode, axum::response::Response) {
-    let template = TemplateError401Context {};
+fn render_401(signed_in: bool) -> (StatusCode, axum::response::Response) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(reply_html) => (StatusCode::UNAUTHORIZED, Html(reply_html).into_response()),
         Err(_) => (

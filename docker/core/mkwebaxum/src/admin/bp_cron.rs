@@ -30,6 +30,7 @@ const HOUSEKEEPING_SCRIPTS: &[HousekeepingScript] = &[];
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -40,6 +41,7 @@ struct TemplateCronContext<'a> {
     housekeeping_data: &'a [HousekeepingScript],
     housekeeping_exists: &'a bool,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 #[derive(Deserialize)]
@@ -112,8 +114,12 @@ pub async fn admin_cron(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
     if !user_can_view_admin_cron(&method, &auth).await {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -131,6 +137,7 @@ pub async fn admin_cron(
             housekeeping_data,
             housekeeping_exists: &housekeeping_data_exists,
             page_title: Some("MediaKraken Admin Cron".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

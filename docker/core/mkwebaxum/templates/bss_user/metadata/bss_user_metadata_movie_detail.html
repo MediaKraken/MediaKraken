@@ -3,6 +3,14 @@
 {% block content %}
 <section class="max-w-6xl mx-auto px-4 py-6 sm:px-6" x-data="moviePage()">
 
+    <!-- Backdrop (page background) when the movie has one -->
+    {% if template_metadata_backdrop != "/static/image/Movie-icon.png" %}
+    <img src="/metadata{{template_metadata_backdrop|safe}}?v={{template_metadata_photo_updated.timestamp()}}"
+        alt="" aria-hidden="true"
+        class="fixed inset-0 -z-10 h-full w-full object-cover" />
+    <div class="fixed inset-0 -z-10 bg-zinc-100/80 dark:bg-zinc-950/80" aria-hidden="true"></div>
+    {% endif %}
+
     <!-- HEADER -->
     <div class="grid gap-6 lg:grid-cols-[260px_1fr]">
 

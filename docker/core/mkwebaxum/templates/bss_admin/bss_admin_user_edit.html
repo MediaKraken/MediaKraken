@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+{% include "bss_include_header.html" %}
+<body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 min-h-screen flex flex-col transition-colors duration-300">
+
+<div class="flex min-h-screen flex-col">
+    {% include "bss_user/bss_user_include_menu.html" %}
+
+    <div class="flex flex-1">
+        {% include "bss_admin/bss_admin_include_menu.html" %}
+
+        <!-- Main Content -->
+        <main class="flex-grow container mx-auto p-4">
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow rounded-lg p-6">
+                <fieldset>
+                    <legend class="text-lg font-semibold mb-4 text-zinc-900 dark:text-zinc-100">Edit User</legend>
+
+                    {% match template_error %}
+                    {% when Some with (error) %}
+                    <div class="mb-4 px-4 py-3 rounded bg-red-50 dark:bg-red-900/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 text-sm" role="alert">
+                        <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>{{ error }}
+                    </div>
+                    {% when None %}
+                    {% endmatch %}
+
+                    <div class="mb-6 grid grid-cols-1 md:grid-cols-3 gap-4 text-sm text-zinc-700 dark:text-zinc-300">
+                        <div>
+                            <div class="font-medium">User ID</div>
+                            <div>{{ template_user.id }}</div>
+                        </div>
+                        <div>
+                            <div class="font-medium">Active</div>
+                            <div>{{ template_user.is_active }}</div>
+                        </div>
+                        <div>
+                            <div class="font-medium">Last Signin</div>
+                            <div>{% match template_user.last_signin %}{% when Some with (ts) %}{{ ts.format("%Y-%m-%d %H:%M") }}{% when None %}-{% endmatch %}</div>
+                        </div>
+                    </div>
+
+                    <form method="post" action="/admin/user/edit/{{ template_user.id }}" class="max-w-md space-y-4">
+                        <div>
+                            <label for="user_username" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                                Username
+                            </label>
+                            <input
+                              type="text"
+                              id="user_username"
+                              name="username"
+                              value="{{ template_user.username }}"
+                              required
+                              aria-label="Username"
+                              class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                            >
+                        </div>
+
+                        <div>
+                            <label for="user_email" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                                Email
+                            </label>
+                            <input
+                              type="email"
+                              id="user_email"
+                              name="email"
+                              value="{% match template_user.email %}{% when Some with (email) %}{{ email }}{% when None %}{% endmatch %}"
+                              aria-label="Email"
+                              class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                            >
+                        </div>
+
+                        <div>
+                            <label for="user_new_password" class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+                                New Password
+                            </label>
+                            <input
+                              type="password"
+                              id="user_new_password"
+                              name="new_password"
+                              placeholder="Leave blank to keep the current password"
+                              aria-label="New password"
+                              class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:border-indigo-500 focus:outline-none"
+                            >
+                        </div>
+
+                        <div>
+                            <label for="user_is_admin" class="flex items-center gap-2 text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                                <input
+                                  type="checkbox"
+                                  id="user_is_admin"
+                                  name="is_admin"
+                                  value="true"
+                                  {% if template_user.is_admin %}checked{% endif %}
+                                  aria-label="Is admin"
+                                  class="rounded border-zinc-300 dark:border-zinc-700"
+                                >
+                                Is Admin
+                            </label>
+                        </div>
+
+                        <div class="flex items-center gap-3 pt-2">
+                            <button
+                              type="submit"
+                              class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-semibold"
+                              aria-label="Save user">
+                                Save
+                            </button>
+                            <a href="/admin/user/1"
+                               class="px-4 py-2 bg-zinc-300 text-zinc-900 rounded hover:bg-zinc-400 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-600 text-sm font-semibold">
+                                Cancel
+                            </a>
+                        </div>
+                    </form>
+                </fieldset>
+            </div>
+        </main>
+    </div>
+
+    {% include "bss_public/bss_public_footer.html" %}
+</div>
+
+</body>
+</html>

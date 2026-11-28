@@ -18,6 +18,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -32,6 +33,7 @@ struct TemplateBackupContext<'a> {
     template_data_cnpg_backups: &'a Vec<TemplateBackupCnpgContext>,
     template_cnpg_error: &'a String,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 /// One CloudNativePG backup row for the admin backup page.
@@ -63,7 +65,10 @@ pub async fn admin_backup(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -143,6 +148,7 @@ pub async fn admin_backup(
             template_data_cnpg_backups: &cnpg_backups,
             template_cnpg_error: &cnpg_error,
             page_title: Some("MediaKraken Admin Backup".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

@@ -20,6 +20,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Serialize)]
@@ -65,6 +66,7 @@ struct TemplateHomeContext<'a> {
     #[allow(dead_code)]
     template_data_scan_info: &'a Vec<TemplateHomeScanListContext>,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 pub async fn admin_home(
@@ -81,7 +83,10 @@ pub async fn admin_home(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -216,6 +221,7 @@ pub async fn admin_home(
             template_data_active_users: &active_users,
             template_data_scan_info: &server_scans,
             page_title: Some("MediaKraken Admin".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

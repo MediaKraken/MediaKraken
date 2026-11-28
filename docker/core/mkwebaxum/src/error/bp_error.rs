@@ -11,24 +11,29 @@ use serde::Deserialize;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_404.html")]
 struct TemplateError404Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_500.html")]
 struct TemplateError500Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 fn render_with_fallback(
@@ -49,7 +54,7 @@ pub async fn general_not_authorized() -> Response {
     tracing::debug!("rendering 401 page");
     render_with_fallback(
         StatusCode::UNAUTHORIZED,
-        TemplateError401Context {}.render(),
+        TemplateError401Context { signed_in: false }.render(),
         "Unauthorized",
     )
 }
@@ -70,7 +75,11 @@ pub async fn general_not_administrator(query: Query<ErrorPageQuery>) -> Response
     let is_admin = error_page_is_admin(&query);
     render_with_fallback(
         StatusCode::FORBIDDEN,
-        TemplateError403Context { is_admin }.render(),
+        TemplateError403Context {
+            is_admin,
+            signed_in: false,
+        }
+        .render(),
         "Forbidden",
     )
 }
@@ -82,7 +91,11 @@ pub async fn general_not_found(request: Request) -> Response {
     let is_admin = request.uri().path().starts_with("/admin/");
     render_with_fallback(
         StatusCode::NOT_FOUND,
-        TemplateError404Context { is_admin }.render(),
+        TemplateError404Context {
+            is_admin,
+            signed_in: false,
+        }
+        .render(),
         "Not Found",
     )
 }
@@ -92,7 +105,11 @@ pub async fn general_error(query: Query<ErrorPageQuery>) -> Response {
     let is_admin = error_page_is_admin(&query);
     render_with_fallback(
         StatusCode::INTERNAL_SERVER_ERROR,
-        TemplateError500Context { is_admin }.render(),
+        TemplateError500Context {
+            is_admin,
+            signed_in: false,
+        }
+        .render(),
         "Internal Server Error",
     )
 }
@@ -110,17 +127,25 @@ impl IntoResponse for MKAxumError {
         match self {
             MKAxumError::Error401 => render_with_fallback(
                 StatusCode::UNAUTHORIZED,
-                TemplateError401Context {}.render(),
+                TemplateError401Context { signed_in: false }.render(),
                 "Unauthorized",
             ),
             MKAxumError::Error403 => render_with_fallback(
                 StatusCode::FORBIDDEN,
-                TemplateError403Context { is_admin: false }.render(),
+                TemplateError403Context {
+                    is_admin: false,
+                    signed_in: false,
+                }
+                .render(),
                 "Forbidden",
             ),
             MKAxumError::Error500 => render_with_fallback(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                TemplateError500Context { is_admin: false }.render(),
+                TemplateError500Context {
+                    is_admin: false,
+                    signed_in: false,
+                }
+                .render(),
                 "Internal Server Error",
             ),
         }

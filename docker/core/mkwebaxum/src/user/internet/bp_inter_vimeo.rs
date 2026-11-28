@@ -17,7 +17,9 @@ const VIMEO_CHANNEL_DEFAULT: &str = "staffpicks";
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_500.html")]
@@ -25,6 +27,7 @@ struct TemplateError500Context {
     #[allow(dead_code)]
     page_title: Option<String>,
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -90,7 +93,7 @@ pub async fn user_inter_vimeo(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     if params.page == 0 {
@@ -103,7 +106,7 @@ pub async fn user_inter_vimeo(
     let fetched = fetch_vimeo_videos(params.page).await;
     let mut videos = match fetched {
         Ok(items) => items,
-        Err(_) => return render_500(),
+        Err(_) => return render_500(current_user.is_authenticated()),
     };
 
     let query = params.q.trim().to_string();
@@ -143,7 +146,7 @@ pub async fn user_inter_vimeo(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
@@ -171,7 +174,7 @@ pub async fn user_inter_vimeo_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     if !video_id.chars().all(|ch| ch.is_ascii_digit()) {
@@ -190,7 +193,7 @@ pub async fn user_inter_vimeo_detail(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
@@ -256,8 +259,8 @@ fn truncate(input: &str, max_chars: usize) -> String {
     format!("{trimmed}…")
 }
 
-fn render_401() -> (StatusCode, axum::response::Response) {
-    let template = TemplateError401Context {};
+fn render_401(signed_in: bool) -> (StatusCode, axum::response::Response) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(reply_html) => (StatusCode::UNAUTHORIZED, Html(reply_html).into_response()),
         Err(_) => (
@@ -267,10 +270,11 @@ fn render_401() -> (StatusCode, axum::response::Response) {
     }
 }
 
-fn render_500() -> (StatusCode, axum::response::Response) {
+fn render_500(signed_in: bool) -> (StatusCode, axum::response::Response) {
     let template = TemplateError500Context {
         page_title: Some("MediaKraken Error".to_string()),
         is_admin: false,
+        signed_in,
     };
     match template.render() {
         Ok(reply_html) => (

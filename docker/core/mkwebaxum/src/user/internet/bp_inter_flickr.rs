@@ -15,7 +15,9 @@ const MAX_TAG_LENGTH: usize = 120;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_500.html")]
@@ -23,6 +25,7 @@ struct TemplateError500Context {
     #[allow(dead_code)]
     page_title: Option<String>,
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Clone)]
@@ -118,7 +121,7 @@ pub async fn user_inter_flickr(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     let tags = sanitize_tags(query.tags.as_deref().unwrap_or_default());
@@ -126,7 +129,7 @@ pub async fn user_inter_flickr(
     let feed =
         match fetch_flickr_public_feed(if tags.is_empty() { None } else { Some(&tags) }).await {
             Ok(items) => items,
-            Err(_) => return render_500(),
+            Err(_) => return render_500(current_user.is_authenticated()),
         };
 
     let items = feed
@@ -143,7 +146,7 @@ pub async fn user_inter_flickr(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
@@ -162,7 +165,7 @@ pub async fn user_inter_flickr_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        return render_401();
+        return render_401(current_user.is_authenticated());
     }
 
     let from_query = build_detail_from_query(&guid, &query);
@@ -171,7 +174,7 @@ pub async fn user_inter_flickr_detail(
     } else {
         let feed = match fetch_flickr_public_feed(None).await {
             Ok(items) => items,
-            Err(_) => return render_500(),
+            Err(_) => return render_500(current_user.is_authenticated()),
         };
 
         match feed
@@ -195,7 +198,7 @@ pub async fn user_inter_flickr_detail(
 
     match template.render() {
         Ok(reply_html) => (StatusCode::OK, Html(reply_html).into_response()),
-        Err(_) => render_500(),
+        Err(_) => render_500(current_user.is_authenticated()),
     }
 }
 
@@ -309,8 +312,8 @@ fn sanitize_tags(input: &str) -> String {
     }
 }
 
-fn render_401() -> (StatusCode, axum::response::Response) {
-    let template = TemplateError401Context {};
+fn render_401(signed_in: bool) -> (StatusCode, axum::response::Response) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(reply_html) => (StatusCode::UNAUTHORIZED, Html(reply_html).into_response()),
         Err(_) => (
@@ -320,10 +323,11 @@ fn render_401() -> (StatusCode, axum::response::Response) {
     }
 }
 
-fn render_500() -> (StatusCode, axum::response::Response) {
+fn render_500(signed_in: bool) -> (StatusCode, axum::response::Response) {
     let template = TemplateError500Context {
         page_title: Some("MediaKraken Error".to_string()),
         is_admin: false,
+        signed_in,
     };
 
     match template.render() {

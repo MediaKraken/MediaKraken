@@ -1,6 +1,41 @@
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::error::Error;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use tokio::sync::Notify;
+
+/// True if `subnet` looks like an IPv4 CIDR block ("192.168.1.0/24").
+fn is_valid_ipv4_cidr(subnet: &str) -> bool {
+    let (ip, prefix) = match subnet.split_once('/') {
+        Some((ip, prefix)) => (ip, prefix),
+        None => return false,
+    };
+    ip.parse::<Ipv4Addr>().is_ok() && prefix.parse::<u8>().is_ok_and(|p| p <= 32)
+}
+
+/// The subnet's broadcast address (for /31- and /32-blocks, the address itself).
+fn subnet_broadcast_addr(subnet: &str) -> Option<Ipv4Addr> {
+    let (ip_str, prefix_str) = subnet.split_once('/')?;
+    let ip = u32::from(ip_str.parse::<Ipv4Addr>().ok()?);
+    let prefix: u32 = prefix_str.parse().ok()?;
+    if prefix > 32 {
+        return None;
+    }
+    let mask = if prefix == 0 {
+        0
+    } else {
+        0xFFFF_FFFFu32 << (32 - prefix)
+    };
+    Some(Ipv4Addr::from((ip & mask) | !mask))
+}
+
+/// The local address of the interface the OS would use to reach `dest`.
+/// `connect()` on an unconnected UDP socket performs the route lookup
+/// without sending a packet.
+fn local_addr_towards(dest: SocketAddr) -> Result<SocketAddr, Box<dyn Error>> {
+    let socket = UdpSocket::bind("0.0.0.0:0")?;
+    socket.connect(dest)?;
+    Ok(socket.local_addr()?)
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
@@ -14,7 +49,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     tokio::spawn(async move {
         while let Some(msg) = rabbit_consumer.recv().await {
             if let Some(payload) = msg.content {
-                let _json_message: Value =
+                let json_message: Value =
                     match serde_json::from_str(&String::from_utf8_lossy(&payload)) {
                         Ok(v) => v,
                         Err(e) => {
@@ -22,105 +57,157 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             continue;
                         }
                     };
-                // media_devices = []
 
-                // chromecast discover
-                if let Err(e) =
-                    mk_lib_hardware::mk_lib_hardware_chromecast::mk_hardware_chromecast_discover()
-                        .await
-                {
-                    eprintln!("Chromecast discover failed: {}", e);
+                // Subnet to scan ("Subnet" in the message, from the admin
+                // hardware-scan form). The mDNS (chromecast) scan is bound
+                // to the interface that serves the requested subnet (when
+                // one can be resolved). The SSDP-based scans (roku,
+                // hdhomerun, sonos, dlna) use ssdp-client/sonos_discovery/
+                // crab-dlna, which bind to INADDR_ANY and let the kernel
+                // pick the egress interface for 239.255.255.250:1900, so
+                // they remain best-effort; the phue scan is a cloud call
+                // (discovery.meethue.com) and is not subnet-targetable at
+                // all.
+                let subnet = json_message
+                    .get("Subnet")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let interface_addr: Option<Ipv4Addr> = if !is_valid_ipv4_cidr(subnet) {
+                    eprintln!(
+                        "Subnet {:?} is missing or not a valid IPv4 CIDR; discovery will scan the local subnet",
+                        subnet
+                    );
+                    None
+                } else {
+                    match subnet_broadcast_addr(subnet).and_then(|broadcast| {
+                        local_addr_towards(SocketAddr::new(IpAddr::V4(broadcast), 0)).ok()
+                    }) {
+                        Some(local) => {
+                            println!("Scanning subnet {} via local interface {}", subnet, local);
+                            match local.ip() {
+                                IpAddr::V4(v4) => Some(v4),
+                                IpAddr::V6(_) => None,
+                            }
+                        }
+                        None => {
+                            eprintln!(
+                                "Subnet {} supplied but no local route/interface reaches it; discovery cannot reach that subnet",
+                                subnet
+                            );
+                            None
+                        }
+                    }
+                };
+
+                let mut media_devices: Vec<Value> = Vec::new();
+
+                // chromecast discover (mDNS) — bound to the interface that
+                // serves the requested subnet when one was resolved. The
+                // error is mapped to a String so the result stays Send
+                // (this future crosses later await points inside the
+                // spawned task).
+                let chromecast_discover = match interface_addr {
+                    Some(ip) => {
+                        mk_lib_hardware::mk_lib_hardware_chromecast::
+                            mk_hardware_chromecast_discover_interface(ip)
+                            .await
+                            .map_err(|e| e.to_string())
+                    }
+                    None => {
+                        mk_lib_hardware::mk_lib_hardware_chromecast::mk_hardware_chromecast_discover()
+                            .await
+                            .map_err(|e| e.to_string())
+                    }
+                };
+                match chromecast_discover {
+                    Ok(devices) => {
+                        for device in &devices {
+                            println!(
+                                "Chromecast discovered: {} ({})",
+                                device.hostname, device.address
+                            );
+                        }
+                        media_devices.push(json!({ "Chromecast": devices }));
+                    }
+                    Err(e) => eprintln!("Chromecast discover failed: {}", e),
                 }
 
                 // crestron device discover
-                // # crestron_devices = common_hardware_crestron.com_hardware_crestron_discover()
-                // # if crestron_devices != None:
-                // #     for crestron in crestron_devices:
-                // #         mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(message_type='info', message_text= {'crestron out': crestron})
-                // #         media_devices.append({'Crestron': crestron})
+                // mk_lib_hardware_crestron has no discovery function yet (the
+                // module is empty); the Python
+                // common_hardware_crestron.com_hardware_crestron_discover()
+                // was never ported.
 
-                // dlna devices
-                // mk_lib_network::mk_lib_network_dlna::mk_lib_network_dlna_discover().await;
-                // #[cfg(debug_assertions)]
-                // {
-                //     mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(json!({"HWScan": "After DLNA"}))
-                //         .await
-                //         ?;
-                // }
+                // dlna renders discover (UPnP)
+                // NOTE: the published mk_lib_network function discards the
+                // discovered renders; it only performs the discovery pass.
+                if let Err(e) =
+                    mk_lib_network::mk_lib_network_dlna::mk_lib_network_dlna_discover().await
+                {
+                    eprintln!("DLNA discover failed: {}", e);
+                }
 
-                // hdhomerun tuner discovery
-                // tuner_api = common_hardware_hdhomerun_py.CommonHardwareHDHomeRunPY()
-                // tuner_api.com_hdhomerun_discover()
-                // for row_tuner in tuner_api.com_hdhomerun_list():
-                //     print(row_tuner, flush=True)
-                // # tuner_api = common_hardware_hdhomerun.CommonHardwareHDHomeRun()
-                // # tuner_api.com_hdhomerun_discover()
-                // # for row_tuner in tuner_api.com_hdhomerun_list():
-                // #     mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(message_type='info', message_text= {
-                // #         'hdhomerun out': common_string.com_string_ip_int_to_ascii(row_tuner.get_device_ip())})
-                // #     media_devices.append({'HDHomeRun': {'Model': row_tuner.get_var(item='/sys/model'),
-                // #                                         'HWModel': row_tuner.get_var(item='/sys/hwmodel'),
-                // #                                         'Name': row_tuner.get_name(),
-                // #                                         'ID': str(hex(row_tuner.get_device_id())),
-                // #                                         'IP': common_string.com_string_ip_int_to_ascii(
-                // #                                             row_tuner.get_device_ip()),
-                // #                                         'Firmware': row_tuner.get_version(),
-                // #                                         'Active': True,
-                // #                                         'Channels': {}}})
+                // hdhomerun tuner discovery (SSDP)
+                let hdhomerun =
+                    mk_lib_hardware::mk_lib_hardware_hdhomerun::mk_lib_hardware_hdhomerun_discover(
+                    )
+                    .await
+                    .iter()
+                    .map(|url| url.to_string())
+                    .collect::<Vec<_>>();
+                for url in &hdhomerun {
+                    println!("HDHomeRun discovered: {}", url);
+                }
+                media_devices.push(json!({ "HDHomeRun": hdhomerun }));
 
                 // onvif cameras discover
-                //use futures_util::stream::StreamExt;
-                // discovery::discover(std::time::Duration::from_secs(1))
-                //     .await
-                //     .unwrap()
-                //     .for_each_concurrent(MAX_CONCURRENT_JUMPERS, |addr| async move {
-                //         println!("Onvif Device found: {:?}", addr);
-                //     })
-                //     .await;
+                // mk_lib_hardware_onvif is disabled in mk_lib_hardware's
+                // lib.rs (the `onvif` git dependency is commented out there);
+                // re-enable it in the library first.
 
-                // phillips hue hub discover
-                // mk_lib_hardware_phue::mk_hardware_phue_discover()
-                //     .await
-                //     ?;
-                // #[cfg(debug_assertions)]
-                // {
-                //     mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(json!({"HWScan": "After PHue"}))
-                //         .await
-                //         ?;
-                // }
-                // roku discover
-                // for roku in common_hardware_roku_network.com_roku_network_discovery():
-                //     mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(message_type='info',
-                //                                                          message_text={'roku out': roku})
-                //     media_devices.append({'Roku': roku})
+                // phillips hue hub discover (cloud N-UPnP via
+                // discovery.meethue.com — not subnet-targetable)
+                match mk_lib_hardware::mk_lib_hardware_phue::mk_hardware_phue_bridge_discover()
+                    .await
+                {
+                    Ok(bridges) => {
+                        for bridge in &bridges {
+                            println!("PHue bridge discovered: {}", bridge);
+                        }
+                        media_devices.push(json!({ "PHue": bridges }));
+                    }
+                    Err(e) => eprintln!("PHue discover failed: {}", e),
+                }
 
-                // soco discover
-                // soco_devices = common_hardware_soco.com_hardware_soco_discover()
-                // if soco_devices != None:
-                //     for soco in soco_devices:
-                //         mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(
-                //             message_type='info',
-                //             message_text={'soco out': soco})
-                //         media_devices.append({'Soco': soco})
+                // roku discover (SSDP)
+                match mk_lib_hardware::mk_lib_hardware_roku::mk_lib_hardware_roku_discover().await {
+                    Ok(rokus) => {
+                        let rokus = rokus
+                            .iter()
+                            .map(|roku| roku.to_string())
+                            .collect::<Vec<_>>();
+                        for roku in &rokus {
+                            println!("Roku discovered: {}", roku);
+                        }
+                        media_devices.push(json!({ "Roku": rokus }));
+                    }
+                    Err(e) => eprintln!("Roku discover failed: {}", e),
+                }
 
-                // sonos discover
-                // let mut devices = sonor::discover(std::time::Duration::from_secs(5)).await?;
-                // while let Some(device) = devices.try_next().await? {
-                //     let name = device.name().await?;
-                //     println!("Sonos Discovered {}", name);
-                // }
+                // sonos discover (the Python "soco" scan is the same
+                // platform); the library function logs the discovered IPs
+                // internally and returns no results.
+                mk_lib_hardware::mk_lib_hardware_sonos::mk_lib_hardware_sonos_discover().await;
 
-                // mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(message_type='info',
-                //                                                      message_text={'devices': media_devices})
-                //
-                // common_file.com_file_save_data(file_name='/mediakraken/devices/device_scan.txt',
-                //                                data_block=media_devices,
-                //                                as_pickle=True,
-                //                                with_timestamp=False,
-                //                                file_ext=None)
+                println!(
+                    "Hardware scan complete (subnet {}): {}",
+                    subnet,
+                    serde_json::to_string(&media_devices).unwrap_or_default()
+                );
+
                 let _result = mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_ack(
                     &rabbit_channel,
-                    msg.deliver.map(|d| d.delivery_tag()).unwrap_or(0),
+                    msg.deliver.map_or(0, |d| d.delivery_tag()),
                 )
                 .await;
             }

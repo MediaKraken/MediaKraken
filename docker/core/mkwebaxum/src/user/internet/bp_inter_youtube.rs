@@ -17,7 +17,9 @@ const YOUTUBE_RESULTS_LIMIT: usize = 30;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Clone, Debug)]
 struct YoutubeVideoItem {
@@ -56,7 +58,9 @@ pub async fn user_inter_youtube(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::UNAUTHORIZED, Html(reply_html).into_response());
     }
@@ -100,7 +104,9 @@ pub async fn user_inter_youtube_detail(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::UNAUTHORIZED, Html(reply_html).into_response());
     }

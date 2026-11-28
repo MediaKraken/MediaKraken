@@ -38,7 +38,9 @@ const HLS_SEGMENT_NAME_MAX_LEN: usize = 128;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 #[derive(Template)]
 #[template(path = "bss_user/playback/bss_user_playback_video.html")]
@@ -75,7 +77,9 @@ pub async fn user_playback_video(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::UNAUTHORIZED, Html(reply_html).into_response());
     }
@@ -521,7 +525,9 @@ pub async fn user_playback_hls_segment(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::UNAUTHORIZED, Html(reply_html)).into_response();
     }
@@ -634,7 +640,9 @@ pub async fn user_playback_stream(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError401Context {};
+        let template = TemplateError401Context {
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::UNAUTHORIZED, Html(reply_html)).into_response();
     }

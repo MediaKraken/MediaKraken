@@ -10,7 +10,38 @@
   <div class="flex flex-1">
     {% include "bss_admin/bss_admin_include_menu.html" %}
 
-  <main class="flex-1 p-6" x-data="hardwarePage()">
+  <main class="flex-1 p-6 space-y-6" x-data="hardwarePage()">
+
+    <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow p-6">
+      <h2 class="text-xl font-semibold mb-4 text-zinc-900 dark:text-zinc-100">
+        Hardware Scan
+      </h2>
+
+      <form action="/admin/hardware_scan" method="post"
+        class="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div class="flex-1">
+          <label for="scan_subnet"
+            class="block text-sm font-medium text-zinc-700 dark:text-zinc-300 mb-1">
+            Subnet to scan
+          </label>
+          <input
+            type="text"
+            id="scan_subnet"
+            name="subnet"
+            required
+            placeholder="192.168.1.0/24"
+            aria-label="Subnet to scan"
+            class="w-full rounded border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-2 text-sm text-zinc-900 dark:text-zinc-100 focus:border-indigo-500 focus:outline-none"
+          >
+        </div>
+        <button
+          type="submit"
+          aria-label="Start hardware scan"
+          class="bg-indigo-600 text-white px-4 py-2 rounded-lg text-sm font-semibold hover:bg-indigo-700 transition shadow-sm">
+          Start Scan
+        </button>
+      </form>
+    </section>
 
     <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow p-6">
       <h2 class="text-xl font-semibold mb-4 text-zinc-900 dark:text-zinc-100">

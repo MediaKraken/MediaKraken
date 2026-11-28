@@ -1,19 +1,21 @@
 use crate::AppState;
 use crate::mk_lib_database;
 use askama::Template;
-use axum::extract::State;
+use axum::extract::{Form, State};
 use axum::{
     http::{Method, StatusCode},
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Redirect},
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
+use serde::Deserialize;
 use sqlx::postgres::PgPool;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -23,6 +25,7 @@ struct AdminHardwareTemplate<'a> {
     #[allow(dead_code)]
     template_data_exists: &'a bool,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 pub async fn admin_hardware(
@@ -39,7 +42,10 @@ pub async fn admin_hardware(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -57,10 +63,72 @@ pub async fn admin_hardware(
             template_data: &hardware_list,
             template_data_exists: &hardware_data,
             page_title: Some("MediaKraken Admin Hardware".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
     }
+}
+
+#[derive(Deserialize)]
+pub struct HardwareScanInput {
+    pub subnet: String,
+}
+
+/// Queue a hardware scan on the given subnet via the mkhardwarescanner queue.
+pub async fn admin_hardware_scan(
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Form(input_data): Form<HardwareScanInput>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("Admin::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return Redirect::to("/error/403?admin=true").into_response();
+    }
+    let subnet = input_data.subnet.trim().to_string();
+    if subnet.is_empty() {
+        return (StatusCode::BAD_REQUEST, "subnet is required.").into_response();
+    }
+    let payload = serde_json::json!({ "Subnet": subnet }).to_string();
+    let (rabbit_connection, rabbit_channel) =
+        match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
+            Ok(connection) => connection,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to connect to the message queue.",
+                )
+                    .into_response();
+            }
+        };
+    // Collapse the publish result before the next await: the error type
+    // (Box<dyn std::error::Error>) is not Send and must not live across it.
+    let publish_ok = matches!(
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
+            &rabbit_connection,
+            "mkhardwarescanner",
+            payload,
+        )
+        .await,
+        Ok(())
+    );
+    let _ =
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection).await;
+    if !publish_ok {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Unable to queue the hardware scan.",
+        )
+            .into_response();
+    }
+    Redirect::to("/admin/hardware").into_response()
 }
 
 /*

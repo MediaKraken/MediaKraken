@@ -39,9 +39,12 @@ use tokio::signal;
 use tower::ServiceBuilder;
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
+use tracing_subscriber::layer::SubscriberExt;
+use tracing_subscriber::util::SubscriberInitExt;
 
 type Client = hyper_util::client::legacy::Client<HttpConnector, Body>;
 mod axum_custom_filters;
+mod loki_errors;
 mod user_preferences;
 
 #[path = "admin"]
@@ -350,6 +353,16 @@ async fn rate_limit_auth(State(state): State<AppState>, req: Request, next: Next
 
 #[tokio::main]
 async fn main() {
+    // Capture tracing events on stdout (RUST_LOG, default "info") and forward
+    // every ERROR-level event to Loki, so endpoint failures reach the log
+    // backend with their actual cause.
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer())
+        .with(loki_errors::LokiErrorLayer)
+        .init();
     if let Err(error) = mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(json!({
         "level": "info",
         "message": "App start",
@@ -450,6 +463,10 @@ async fn main() {
             get(admin::bp_game_servers::admin_game_servers),
         )
         .route_with_tsr("/admin/hardware", get(admin::bp_hardware::admin_hardware))
+        .route_with_tsr(
+            "/admin/hardware_scan",
+            post(admin::bp_hardware::admin_hardware_scan),
+        )
         .route_with_tsr("/admin/home", get(admin::bp_home::admin_home))
         .route_with_tsr(
             "/admin/housekeeping_run/{script_name}",
@@ -513,6 +530,14 @@ async fn main() {
             post(admin::bp_torrent::admin_torrent_delete),
         )
         .route_with_tsr("/admin/user/{page}", get(admin::bp_user::admin_user))
+        .route_with_tsr(
+            "/admin/user/edit/{id}",
+            get(admin::bp_user::admin_user_edit).post(admin::bp_user::admin_user_edit_post),
+        )
+        .route_with_tsr(
+            "/admin/user/delete/{id}",
+            post(admin::bp_user::admin_user_delete),
+        )
         .route_with_tsr(
             "/user/internet/flickr",
             get(user_internet::bp_inter_flickr::user_inter_flickr),
@@ -889,6 +914,9 @@ async fn main() {
             rate_limit_auth,
         ))
         .layer(middleware::from_fn(require_same_origin))
+        // Push every 5xx response to Loki with request context; the
+        // LokiErrorLayer captures the underlying cause where handlers log it.
+        .layer(middleware::from_fn(loki_errors::capture_server_errors))
         // Outermost so its headers are added to every response, including
         // CSRF 403s and rate-limit 429s.
         .layer(middleware::from_fn(security_headers))

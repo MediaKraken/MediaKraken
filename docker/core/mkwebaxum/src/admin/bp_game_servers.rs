@@ -17,6 +17,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -27,6 +28,7 @@ struct TemplateAdminGameServers<'a> {
     pagination_bar: &'a String,
     page: &'a usize,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 pub async fn admin_game_servers(
@@ -44,7 +46,10 @@ pub async fn admin_game_servers(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
@@ -89,6 +94,7 @@ pub async fn admin_game_servers(
             pagination_bar: &pagination_html,
             page: &page_usize,
             page_title: Some("MediaKraken Admin Game Servers".to_string()),
+            signed_in: current_user.is_authenticated(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

@@ -59,8 +59,9 @@ pub struct DBMediaSportsListRow {
 /// The web media sports list.
 ///
 /// `recent_addition` restricts to media added within the last 7 days;
-/// `list_genre` is "all" (no genre filter) or a genre name matched against
-/// the first genre in the sports json; `include_remote` unions in the
+/// `list_genre` is "all" (no genre filter) or a genre name matched (jsonb
+/// containment) against the genres array in the sports json;
+/// `include_remote` unions in the
 /// `mm_media_remote` rows.
 ///
 /// NOTE: the Python original had a `group_collection` branch; all of its
@@ -70,6 +71,19 @@ pub struct DBMediaSportsListRow {
 /// `mm_media_class_guid` / `mmr_media_class_guid` follow the live idiom;
 /// the schema dump lists `mm_media_class_enum` / `mmr_media_class_enum`
 /// (confirm against the live database).
+/// The jsonb document used by the genre filter:
+/// `{"genres": [{"name": "<genre>"}]}`.
+/// `mm_metadata_sports_json @> <doc>` is indexable by the full-column
+/// GIN index `mm_metadata_sports_idxgin_json` (jsonb_ops); a
+/// `->'genres' @>` sub-path predicate would not be, since no expression
+/// index exists on that sub-path.
+/// The previous `->'genres'->0->'name' ? <genre>` predicate applied the
+/// jsonb key-exists operator to a scalar string (always false), so the
+/// genre filter could never match.
+fn sports_genre_filter_jsonb(genre: &str) -> serde_json::Value {
+    serde_json::json!({ "genres": [{ "name": genre }] })
+}
+
 pub async fn mk_lib_database_media_sports_list(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
@@ -98,8 +112,8 @@ pub async fn mk_lib_database_media_sports_list(
         query.push_bind(&date_added);
     }
     if has_genre {
-        query.push(" and mm_metadata_sports_json->'genres'->0->'name' ? ");
-        query.push_bind(list_genre);
+        query.push(" and mm_metadata_sports_json @> ");
+        query.push_bind(sports_genre_filter_jsonb(list_genre));
     }
     if include_remote {
         query.push(
@@ -116,8 +130,8 @@ pub async fn mk_lib_database_media_sports_list(
             query.push_bind(&date_added);
         }
         if has_genre {
-            query.push(" and mm_metadata_sports_json->'genres'->0->'name' ? ");
-            query.push_bind(list_genre);
+            query.push(" and mm_metadata_sports_json @> ");
+            query.push_bind(sports_genre_filter_jsonb(list_genre));
         }
         query.push(")");
     }
@@ -135,8 +149,9 @@ pub async fn mk_lib_database_media_sports_list(
 /// The web media sports list count.
 ///
 /// `recent_addition` restricts to media added within the last 7 days;
-/// `list_genre` is "all" (no genre filter) or a genre name matched against
-/// the first genre in the sports json; `include_remote` unions in the
+/// `list_genre` is "all" (no genre filter) or a genre name matched (jsonb
+/// containment) against the genres array in the sports json;
+/// `include_remote` unions in the
 /// `mm_media_remote` rows.
 ///
 /// NOTE: the Python `group_collection` branches were `select 1` stubs or
@@ -169,8 +184,8 @@ pub async fn mk_lib_database_media_sports_list_count(
         query.push_bind(&date_added);
     }
     if has_genre {
-        query.push(" and mm_metadata_sports_json->'genres'->0->'name' ? ");
-        query.push_bind(list_genre);
+        query.push(" and mm_metadata_sports_json @> ");
+        query.push_bind(sports_genre_filter_jsonb(list_genre));
     }
     if include_remote {
         query.push(
@@ -185,8 +200,8 @@ pub async fn mk_lib_database_media_sports_list_count(
             query.push_bind(&date_added);
         }
         if has_genre {
-            query.push(" and mm_metadata_sports_json->'genres'->0->'name' ? ");
-            query.push_bind(list_genre);
+            query.push(" and mm_metadata_sports_json @> ");
+            query.push_bind(sports_genre_filter_jsonb(list_genre));
         }
         query.push(")");
     }

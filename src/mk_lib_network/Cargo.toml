@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_network"
-version = "0.0.274"
+version = "0.0.276"
 edition = "2024"
 
 [profile.release]
@@ -17,7 +17,7 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_file = { version = "0.0.282", registry = "kellnr" }
+mk_lib_file = { version = "0.0.284", registry = "kellnr" }
 
 bytes = "1.12.1"
 cidr-utils = "0.7.1" # 0.6+ removed serde feature; 0.5.x Ipv4Cidr renamed

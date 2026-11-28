@@ -20,6 +20,7 @@ use tokio::sync::RwLock;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Clone)]
@@ -95,6 +96,7 @@ struct AdminS3Template<'a> {
     template_objects: &'a Vec<BrowserObject>,
     template_truncated: &'a bool,
     page_title: Option<String>,
+    signed_in: bool,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -298,7 +300,10 @@ pub async fn admin_s3(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap_or_default();
         return (StatusCode::FORBIDDEN, Html(reply_html).into_response());
     }
@@ -375,6 +380,7 @@ pub async fn admin_s3(
         template_objects: &objects,
         template_truncated: &truncated,
         page_title: Some("MediaKraken Admin S3".to_string()),
+        signed_in: current_user.is_authenticated(),
     };
     let reply_html = template.render().unwrap_or_default();
     (StatusCode::OK, Html(reply_html).into_response())

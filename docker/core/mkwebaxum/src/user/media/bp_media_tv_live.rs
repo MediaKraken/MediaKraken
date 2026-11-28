@@ -19,7 +19,9 @@ use mk_lib_database::database_metadata::mk_lib_database_metadata_tv_live::MetaTV
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
-struct TemplateError401Context {}
+struct TemplateError401Context {
+    signed_in: bool,
+}
 
 /// One program slot positioned on the day grid (percentages of the 24h axis).
 struct EpgProgram {
@@ -157,8 +159,8 @@ fn shift_date(date: NaiveDate, days: i64) -> Option<NaiveDate> {
     }
 }
 
-fn render_error_401() -> (StatusCode, Html<String>) {
-    let template = TemplateError401Context {};
+fn render_error_401(signed_in: bool) -> (StatusCode, Html<String>) {
+    let template = TemplateError401Context { signed_in };
     match template.render() {
         Ok(html) => (StatusCode::UNAUTHORIZED, Html(html)),
         Err(_) => (
@@ -373,7 +375,7 @@ pub async fn user_media_tv_live(
     .await;
 
     if !authorized {
-        render_error_401().into_response()
+        render_error_401(current_user.is_authenticated()).into_response()
     } else {
         build_live_tv_response(&state, query.date.as_deref())
             .await

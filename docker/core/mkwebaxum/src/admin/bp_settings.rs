@@ -15,6 +15,7 @@ use sqlx::postgres::PgPool;
 #[template(path = "bss_error/bss_error_403.html")]
 struct TemplateError403Context {
     is_admin: bool,
+    signed_in: bool,
 }
 
 #[derive(Template)]
@@ -33,6 +34,7 @@ struct AdminSettingsTemplate<'a> {
     template_docker_mumble: &'a bool,
     template_docker_teamspeak3: &'a bool,
     template_docker_transmission: &'a bool,
+    signed_in: bool,
 }
 
 /// Query params used to show a save result banner after a POST redirect.
@@ -127,7 +129,11 @@ fn json_number_or_null(text: &str) -> serde_json::Value {
         .unwrap_or(serde_json::Value::Null)
 }
 
-async fn render_settings(state: &AppState, saved_message: &String) -> (StatusCode, Html<String>) {
+async fn render_settings(
+    state: &AppState,
+    saved_message: &String,
+    signed_in: bool,
+) -> (StatusCode, Html<String>) {
     // Load current options; if the read fails we still show the page with
     // blank values rather than a hard error.
     let option_json =
@@ -167,6 +173,7 @@ async fn render_settings(state: &AppState, saved_message: &String) -> (StatusCod
         template_docker_mumble: &docker_mumble,
         template_docker_teamspeak3: &docker_teamspeak3,
         template_docker_transmission: &docker_transmission,
+        signed_in,
     };
     (
         StatusCode::OK,
@@ -189,7 +196,10 @@ pub async fn admin_settings(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html))
     } else {
@@ -198,7 +208,7 @@ pub async fn admin_settings(
             (_, Some(_)) => "Settings could not be saved. Please try again.".to_string(),
             _ => String::new(),
         };
-        render_settings(&state, &saved_message).await
+        render_settings(&state, &saved_message, current_user.is_authenticated()).await
     }
 }
 
@@ -217,7 +227,10 @@ pub async fn admin_settings_post(
     .validate(&current_user, &method, None)
     .await
     {
-        let template = TemplateError403Context { is_admin: true };
+        let template = TemplateError403Context {
+            is_admin: true,
+            signed_in: current_user.is_authenticated(),
+        };
         let reply_html = template.render().unwrap();
         return (StatusCode::FORBIDDEN, Html(reply_html)).into_response();
     }

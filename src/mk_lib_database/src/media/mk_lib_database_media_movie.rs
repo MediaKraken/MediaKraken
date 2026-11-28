@@ -196,7 +196,8 @@ pub struct DBMediaMovieListRow {
 ///
 /// `recent_addition` restricts to media added within the last 7 days;
 /// `list_genre` is "all" (no genre filter) or a genre name matched against
-/// the first genre in the movie json; `include_remote` unions in the
+/// any genre in the movie json via a GIN-indexed jsonb containment check;
+/// `include_remote` unions in the
 /// `mm_media_remote` rows.
 ///
 /// NOTE: the Python original had a `group_collection` branch; all of its
@@ -212,6 +213,16 @@ pub struct DBMediaMovieListRow {
 /// non-existent column; ported as `= mm_metadata_movie_guid`. Short names
 /// `mm_metadata_user_json` / `mm_metadata_localimage_json` /
 /// `mm_metadata_json` ported to `mm_metadata_movie_*`.
+/// The jsonb document used by the genre filter: `[{"name": "<genre>"}]`.
+/// `mm_metadata_movie_json->'genres' @> <doc>` is indexable by the GIN
+/// expression index `mm_metadata_movie_genre_idxgin_json` (jsonb_ops).
+/// The previous `->0->'name' ? <genre>` predicate applied the jsonb
+/// key-exists operator to a scalar string (always false) on an
+/// un-indexed sub-expression, so it could never use that index.
+fn movie_genre_filter_jsonb(genre: &str) -> serde_json::Value {
+    serde_json::json!([{ "name": genre }])
+}
+
 pub async fn mk_lib_database_media_movie_list(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
@@ -240,8 +251,8 @@ pub async fn mk_lib_database_media_movie_list(
         query.push_bind(&date_added);
     }
     if has_genre {
-        query.push(" and mm_metadata_movie_json->'genres'->0->'name' ? ");
-        query.push_bind(list_genre);
+        query.push(" and mm_metadata_movie_json->'genres' @> ");
+        query.push_bind(movie_genre_filter_jsonb(list_genre));
     }
     if include_remote {
         query.push(
@@ -259,8 +270,8 @@ pub async fn mk_lib_database_media_movie_list(
             query.push_bind(&date_added);
         }
         if has_genre {
-            query.push(" and mm_metadata_movie_json->'genres'->0->'name' ? ");
-            query.push_bind(list_genre);
+            query.push(" and mm_metadata_movie_json->'genres' @> ");
+            query.push_bind(movie_genre_filter_jsonb(list_genre));
         }
         query.push(")");
     }
@@ -282,7 +293,8 @@ pub async fn mk_lib_database_media_movie_list(
 ///
 /// `recent_addition` restricts to media added within the last 7 days;
 /// `list_genre` is "all" (no genre filter) or a genre name matched against
-/// the first genre in the movie json; `include_remote` unions in the
+/// any genre in the movie json via a GIN-indexed jsonb containment check;
+/// `include_remote` unions in the
 /// `mm_media_remote` rows.
 ///
 /// NOTE: the Python `group_collection` branches were `select 1` stubs or
@@ -316,8 +328,8 @@ pub async fn mk_lib_database_media_movie_list_count(
         query.push_bind(&date_added);
     }
     if has_genre {
-        query.push(" and mm_metadata_movie_json->'genres'->0->'name' ? ");
-        query.push_bind(list_genre);
+        query.push(" and mm_metadata_movie_json->'genres' @> ");
+        query.push_bind(movie_genre_filter_jsonb(list_genre));
     }
     if include_remote {
         query.push(
@@ -332,8 +344,8 @@ pub async fn mk_lib_database_media_movie_list_count(
             query.push_bind(&date_added);
         }
         if has_genre {
-            query.push(" and mm_metadata_movie_json->'genres'->0->'name' ? ");
-            query.push_bind(list_genre);
+            query.push(" and mm_metadata_movie_json->'genres' @> ");
+            query.push_bind(movie_genre_filter_jsonb(list_genre));
         }
         query.push(")");
     }
