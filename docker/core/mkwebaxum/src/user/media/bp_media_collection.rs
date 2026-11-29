@@ -2,16 +2,16 @@ use crate::AppState;
 use crate::mk_lib_database;
 use crate::user_preferences;
 use askama::Template;
-use axum::extract::State;
 use axum::{
-    extract::Path,
+    extract::{Path, Query, State},
     http::{Method, StatusCode},
     response::{Html, IntoResponse},
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use mk_lib_common::mk_lib_common_pagination;
-use sqlx::postgres::PgPool;
+use serde::Deserialize;
+use sqlx::{FromRow, postgres::PgPool};
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
@@ -20,17 +20,143 @@ struct TemplateError401Context {
 }
 
 #[derive(Template)]
+#[template(path = "bss_error/bss_error_500.html")]
+struct TemplateError500Context {
+    is_admin: bool,
+    signed_in: bool,
+}
+
+#[derive(Debug, Deserialize, FromRow)]
+struct MetadataCollectionRow {
+    mm_metadata_collection_guid: uuid::Uuid,
+    mm_metadata_collection_name: String,
+    mm_metadata_collection_imagelocal_json: serde_json::Value,
+}
+
+#[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_movie_collection.html")]
 struct TemplateMediaCollectionContext<'a> {
-    template_data: &'a Vec<
-        mk_lib_database::database_metadata::mk_lib_database_metadata_collection::DBMetaCollectionList,
-    >,
+    template_data: &'a Vec<MetadataCollectionRow>,
     template_data_exists: &'a bool,
     pagination_bar: &'a String,
     #[allow(dead_code)]
     page: &'a usize,
-        page_title: Option<String>,
+    page_title: Option<String>,
+    pub current: Option<String>,
+    pub genre_filter: Option<String>,
+    pub genre_filter_query: Option<String>,
+    pub primary_language_filter: Option<String>,
+    pub status_filter: Option<String>,
+    pub base_path: String,
+}
 
+#[derive(Debug, Deserialize)]
+pub struct FilterQuery {
+    pub starts_with: Option<String>,
+}
+
+fn normalize_starts_with(raw: Option<&str>) -> Option<String> {
+    let value = raw.map(str::trim).filter(|value| !value.is_empty())?;
+    let first_char = value.chars().next()?;
+
+    if first_char == '#' {
+        return Some("#".to_string());
+    }
+    if first_char.is_ascii_alphanumeric() {
+        return Some(first_char.to_ascii_uppercase().to_string());
+    }
+    Some("#".to_string())
+}
+
+/// Count collections matching the A-Z / digit / `#` filter.
+///
+/// The display name is extracted from the jsonb `mm_metadata_collection_name`
+/// column: the sync writes an object (`{"name": ...}`), so prefer
+/// `->>'name'`, falling back to `#>> '{}'` so a scalar-string row still
+/// yields its unquoted value; a NULL name becomes `''`.
+/// The letter/digit branch is an equality on the first character of the
+/// lowercased display name, which stays exact under any database
+/// collation. `mm_metadata_collection` is a small table, so a plain
+/// scan is fine and no index is added.
+async fn metadata_collection_count(pool: &PgPool, starts_with: &str) -> Result<i64, sqlx::Error> {
+    let first_char = starts_with.to_ascii_lowercase();
+    sqlx::query_scalar(
+        r#"
+        select count(*)::bigint
+          from mm_metadata_collection
+         where (
+            $1 = ''
+            or (
+                $1 = '#'
+                and left(lower(case
+                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+                    then coalesce(mm_metadata_collection_name->>'name', '')
+                    else coalesce(mm_metadata_collection_name #>> '{}', '')
+                end), 1) !~ '^[a-z0-9]'
+            )
+            or (
+                $1 <> '#'
+                and left(lower(case
+                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+                    then coalesce(mm_metadata_collection_name->>'name', '')
+                    else coalesce(mm_metadata_collection_name #>> '{}', '')
+                end), 1) = $2
+            )
+         )
+        "#,
+    )
+    .bind(starts_with)
+    .bind(&first_char)
+    .fetch_one(pool)
+    .await
+}
+
+async fn metadata_collection_read(
+    pool: &PgPool,
+    starts_with: &str,
+    db_offset: i64,
+    pagination_count: i64,
+) -> Result<Vec<MetadataCollectionRow>, sqlx::Error> {
+    let first_char = starts_with.to_ascii_lowercase();
+    sqlx::query_as(
+        r#"
+        select mm_metadata_collection_guid,
+               case
+                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+                    then coalesce(mm_metadata_collection_name->>'name', '')
+                    else coalesce(mm_metadata_collection_name #>> '{}', '')
+                end as mm_metadata_collection_name,
+               mm_metadata_collection_imagelocal_json
+          from mm_metadata_collection
+         where (
+            $1 = ''
+            or (
+                $1 = '#'
+                and left(lower(case
+                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+                    then coalesce(mm_metadata_collection_name->>'name', '')
+                    else coalesce(mm_metadata_collection_name #>> '{}', '')
+                end), 1) !~ '^[a-z0-9]'
+            )
+            or (
+                $1 <> '#'
+                and left(lower(case
+                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+                    then coalesce(mm_metadata_collection_name->>'name', '')
+                    else coalesce(mm_metadata_collection_name #>> '{}', '')
+                end), 1) = $2
+            )
+         )
+         order by mm_metadata_collection_name asc
+         limit $3 offset $4
+        "#,
+    )
+    .bind(starts_with)
+    .bind(&first_char)
+    .bind(pagination_count)
+    .bind(db_offset)
+    .fetch_all(pool)
+    .await
 }
 
 pub async fn user_media_collection(
@@ -38,7 +164,9 @@ pub async fn user_media_collection(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Path(page): Path<i64>,
+    Query(params): Query<FilterQuery>,
 ) -> impl IntoResponse {
+    let starts_with = normalize_starts_with(params.starts_with.as_deref());
     let current_user = auth.current_user.clone().unwrap_or_default();
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
         [Method::GET],
@@ -59,35 +187,56 @@ pub async fn user_media_collection(
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
-        let total_pages: i64 =
-        mk_lib_database::database_metadata::mk_lib_database_metadata_collection::mk_lib_database_metadata_collection_count(
-           &state.sqlx_pool_ro,
-            String::new(),
+        let total_pages: i64 = match metadata_collection_count(
+            &state.sqlx_pool_ro,
+            &starts_with.clone().unwrap_or_default(),
         )
         .await
-        .unwrap();
+        {
+            Ok(total) => total,
+            Err(_) => {
+                let template = TemplateError500Context {
+                    is_admin: false,
+                    signed_in: current_user.is_authenticated(),
+                };
+                let reply_html = template.render().unwrap_or_default();
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(reply_html).into_response(),
+                );
+            }
+        };
         let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
             total_pages,
             page,
-            "/user/media/collection".to_string(),
-            None,
+            "/user/metadata/collection".to_string(),
+            starts_with.as_deref(),
             pagination_count,
         )
         .await
-        .unwrap();
-        let collection_list =
-        mk_lib_database::database_metadata::mk_lib_database_metadata_collection::mk_lib_database_metadata_collection_read(
-           &state.sqlx_pool_ro,
-            String::new(),
+        .unwrap_or_default();
+        let collection_list = match metadata_collection_read(
+            &state.sqlx_pool_ro,
+            &starts_with.clone().unwrap_or_default(),
             db_offset,
             pagination_count,
         )
         .await
-        .unwrap();
-        let mut template_data_exists = false;
-        if !collection_list.is_empty() {
-            template_data_exists = true;
-        }
+        {
+            Ok(rows) => rows,
+            Err(_) => {
+                let template = TemplateError500Context {
+                    is_admin: false,
+                    signed_in: current_user.is_authenticated(),
+                };
+                let reply_html = template.render().unwrap_or_default();
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(reply_html).into_response(),
+                );
+            }
+        };
+        let template_data_exists = !collection_list.is_empty();
         let page_usize = page as usize;
         let template = TemplateMediaCollectionContext {
             template_data: &collection_list,
@@ -96,6 +245,12 @@ pub async fn user_media_collection(
             #[allow(dead_code)]
             page: &page_usize,
             page_title: Some("MediaKraken Collections".to_string()),
+            current: starts_with,
+            genre_filter: None,
+            genre_filter_query: None,
+            primary_language_filter: None,
+            status_filter: None,
+            base_path: "/user/metadata/collection".to_string(),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())

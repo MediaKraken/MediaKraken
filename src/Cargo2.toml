@@ -9,6 +9,7 @@ members = [
     "mk_lib_hardware",
     "mk_lib_hash",
     "mk_lib_image",
+    "mk_lib_k8s",
     "mk_lib_logging",
     "mk_lib_metadata",
     "mk_lib_network",

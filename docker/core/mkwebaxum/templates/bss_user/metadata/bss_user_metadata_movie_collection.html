@@ -2,21 +2,31 @@
 
 {#
   Context (TemplateMediaCollectionContext<'a>):
-    template_data: &Vec<DBMetaCollectionList>
+    template_data: &Vec<MetadataCollectionRow>
       { mm_metadata_collection_guid: Uuid, mm_metadata_collection_name: String,
         mm_metadata_collection_imagelocal_json: serde_json::Value }
     template_data_exists: &bool
     pagination_bar: &String
     page: &'a usize
     page_title: Option<String>
+    current: Option<String>
+    genre_filter: Option<String>
+    genre_filter_query: Option<String>
+    primary_language_filter: Option<String>
+    status_filter: Option<String>
+    base_path: String
 
-  This context carries no A-Z/filter fields, so no pagination_letters
-  include. Cover art is rendered from imagelocal_json when it holds a
-  non-null string, with the legacy /metadata/ prefix.
+  mm_metadata_collection_name is selected as the display name (jsonb
+  `{"name": ...}` object or scalar string), so the A-Z filter and the
+  rendered title always agree. Cover art is rendered from
+  imagelocal_json when it holds a non-null string, with the legacy
+  /metadata/ prefix.
 #}
 
 {% block content %}
 <section class="w-full px-0 py-4 text-zinc-900 dark:text-zinc-100">
+  {% include "filters/pagination_letters.html" %}
+
     <div class="rounded-3xl border border-zinc-200/80 bg-gradient-to-br from-white via-white to-zinc-100 p-6 shadow-sm dark:border-zinc-800 dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
             <div class="space-y-2">

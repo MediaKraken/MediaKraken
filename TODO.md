@@ -3,6 +3,9 @@ database effencianc
 
 mkwebaxum
     metadata collection 404
+    https://mk.mediakraken.media/admin/torrent add download for completed files
+    change s3 storage menu item to simply "Storage"
+    add admin menu item......'Monitoring".....blank page for now.
 
 ********** don't do  below this line**********
 

@@ -40,7 +40,8 @@ libs_to_publish = ["weectrl",
                    "mk_lib_hardware",
                    "mk_lib_metadata",
                    "mk_lib_steam",
-                   "mk_lib_xbox"]
+                   "mk_lib_xbox",
+                   "mk_lib_k8s",]
 
 if args.library:
     libs_to_publish = [args.library]
