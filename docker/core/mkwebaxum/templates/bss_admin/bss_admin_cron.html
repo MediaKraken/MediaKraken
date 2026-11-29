@@ -82,7 +82,7 @@
                   title="Edit Cron">
                   {% include "icons/pencil.svg" %}
                 </button>
-                <script type="application/json" id="cron-json-{{ row_data.mm_cron_guid }}">{{ row_data.mm_cron_json }}</script>
+                <script type="application/json" id="cron-json-{{ row_data.mm_cron_guid }}">{{ row_data.mm_cron_json|safe }}</script>
                 <input type="hidden" id="cron-name-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_name }}">
                 <input type="hidden" id="cron-description-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_description }}">
                 <input type="hidden" id="cron-enabled-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_enabled }}">

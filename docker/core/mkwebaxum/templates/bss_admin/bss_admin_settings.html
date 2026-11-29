@@ -74,25 +74,6 @@
       </div>
     </section>
 
-    <!-- Subservers via Docker -->
-    <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow rounded p-6 space-y-4">
-      <h2 class="text-lg font-semibold mb-2 text-zinc-900 dark:text-zinc-100">Subservers via Docker</h2>
-      <div class="flex flex-col space-y-2 text-zinc-700 dark:text-zinc-300">
-        <div class="flex items-center space-x-2">
-          <input type="checkbox" id="docker-mumble" name="server.docker_mumble" class="h-4 w-4"{% if template_docker_mumble %} checked{% endif %}>
-          <label for="docker-mumble">Mumble</label>
-        </div>
-        <div class="flex items-center space-x-2">
-          <input type="checkbox" id="docker-teamspeak3" name="server.docker_teamspeak3" class="h-4 w-4"{% if template_docker_teamspeak3 %} checked{% endif %}>
-          <label for="docker-teamspeak3">Teamspeak 3</label>
-        </div>
-        <div class="flex items-center space-x-2">
-          <input type="checkbox" id="docker-transmission" name="server.docker_transmission" class="h-4 w-4"{% if template_docker_transmission %} checked{% endif %}>
-          <label for="docker-transmission">Transmission</label>
-        </div>
-      </div>
-    </section>
-
     <div class="flex justify-end">
       <button type="submit"
               class="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600">

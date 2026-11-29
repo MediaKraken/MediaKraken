@@ -79,7 +79,6 @@ pub async fn mk_lib_database_metadata_collection_read(
             where mm_metadata_collection_guid in (
                 select mm_metadata_collection_guid
                 from mm_metadata_collection
-                order by mm_metadata_collection_name
                 order by LOWER(mm_metadata_collection_name)
                 offset $1 limit $2
             )"#,

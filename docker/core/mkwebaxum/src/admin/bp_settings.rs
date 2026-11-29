@@ -31,9 +31,6 @@ struct AdminSettingsTemplate<'a> {
     template_subtitle_for_media: &'a bool,
     template_subtitle_opensubtitles: &'a bool,
     template_subtitle_skip_if_audio: &'a bool,
-    template_docker_mumble: &'a bool,
-    template_docker_teamspeak3: &'a bool,
-    template_docker_transmission: &'a bool,
     signed_in: bool,
 }
 
@@ -66,12 +63,6 @@ pub struct SettingsForm {
     subtitle_opensubtitles: Option<String>,
     #[serde(rename = "server.subtitle_skip_if_audio")]
     subtitle_skip_if_audio: Option<String>,
-    #[serde(rename = "server.docker_mumble")]
-    docker_mumble: Option<String>,
-    #[serde(rename = "server.docker_teamspeak3")]
-    docker_teamspeak3: Option<String>,
-    #[serde(rename = "server.docker_transmission")]
-    docker_transmission: Option<String>,
 }
 
 /// Walk (creating as needed) to a nested JSON object path and set the
@@ -156,9 +147,6 @@ async fn render_settings(
     let subtitle_for_media = get_json_bool(&option_json, &["Metadata", "DL Subtitle"]);
     let subtitle_opensubtitles = get_json_bool(&option_json, &["Metadata", "OpenSubtitles"]);
     let subtitle_skip_if_audio = get_json_bool(&option_json, &["Metadata", "SubtitleSkipIfAudio"]);
-    let docker_mumble = get_json_bool(&option_json, &["Docker Instances", "mumble"]);
-    let docker_teamspeak3 = get_json_bool(&option_json, &["Docker Instances", "teamspeak"]);
-    let docker_transmission = get_json_bool(&option_json, &["Docker Instances", "transmission"]);
     let template = AdminSettingsTemplate {
         page_title: Some("MediaKraken Admin Settings".to_string()),
         template_saved_message: saved_message,
@@ -170,9 +158,6 @@ async fn render_settings(
         template_subtitle_for_media: &subtitle_for_media,
         template_subtitle_opensubtitles: &subtitle_opensubtitles,
         template_subtitle_skip_if_audio: &subtitle_skip_if_audio,
-        template_docker_mumble: &docker_mumble,
-        template_docker_teamspeak3: &docker_teamspeak3,
-        template_docker_transmission: &docker_transmission,
         signed_in,
     };
     (
@@ -307,22 +292,6 @@ pub async fn admin_settings_post(
         &["Metadata", "SubtitleSkipIfAudio"],
         serde_json::Value::Bool(input_data.subtitle_skip_if_audio.is_some()),
     );
-    set_json_value(
-        &mut option_json,
-        &["Docker Instances", "mumble"],
-        serde_json::Value::Bool(input_data.docker_mumble.is_some()),
-    );
-    set_json_value(
-        &mut option_json,
-        &["Docker Instances", "teamspeak"],
-        serde_json::Value::Bool(input_data.docker_teamspeak3.is_some()),
-    );
-    set_json_value(
-        &mut option_json,
-        &["Docker Instances", "transmission"],
-        serde_json::Value::Bool(input_data.docker_transmission.is_some()),
-    );
-
     match mk_lib_database::mk_lib_database_option_status::mk_lib_database_option_update(
         &state.sqlx_pool_rw,
         option_json,
