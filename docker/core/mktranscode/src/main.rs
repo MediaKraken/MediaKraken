@@ -451,8 +451,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                                 None
                                             }
                                         });
+                                    // Stream-class indices validated by the
+                                    // publisher against the scanner's
+                                    // ffprobe document; absent or malformed
+                                    // values keep the ffmpeg defaults
+                                    // (best audio, no subtitles).
+                                    let tracks = hls::TrackSelection {
+                                        audio: hls::track_index_from_message(
+                                            &json_message,
+                                            "Audio Track",
+                                        ),
+                                        subtitle: hls::track_index_from_message(
+                                            &json_message,
+                                            "Subtitle Track",
+                                        ),
+                                    };
                                     match hls_manager
-                                        .start(media_uuid, media_path, source_dimensions)
+                                        .start(media_uuid, media_path, source_dimensions, tracks)
                                         .await
                                     {
                                         Ok(master_path) => eprintln!(

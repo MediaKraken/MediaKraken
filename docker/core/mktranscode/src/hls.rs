@@ -5,11 +5,15 @@
 //! `HlsStart` reuses the tracked session instead of restarting it: the
 //! playlists a browser has loaded are only coherent with the on-disk
 //! segments while the same ffmpeg children keep writing them, so a
-//! mid-playback wipe leaves the player chasing deleted segments. The web
-//! app serves those files to the browser through a session-authenticated
-//! route; the playlists are not cached, so the growing stream is picked up
-//! as soon as segments appear. A `HlsStop` message kills the ffmpeg
-//! children and deletes the segment directory.
+//! mid-playback wipe leaves the player chasing deleted segments. The one
+//! exception is a changed audio/subtitle selection (`TrackSelection`): a
+//! new selection only takes effect in new ffmpeg children, and the page
+//! that requested it is a fresh player that does not need the old
+//! segments, so such a start restarts the session. The web app serves
+//! those files to the browser through a session-authenticated route; the
+//! playlists are not cached, so the growing stream is picked up as soon
+//! as segments appear. A `HlsStop` message kills the ffmpeg children and
+//! deletes the segment directory.
 //!
 //! All segments live on the shared `mkstack-hls-claim` volume: mktranscode
 //! mounts it read-write, the web app mounts it read-only. Segments are a
@@ -38,6 +42,27 @@ pub fn is_supported_media_path(media_path: &str) -> bool {
         || media_path.starts_with("nfs://")
         || media_path.starts_with('/')
 }
+
+/// Audio/subtitle selection from an `HlsStart` message. Both fields are
+/// stream-class indices — the Nth audio/subtitle stream of the input,
+/// the same numbering the web app builds its dropdowns from — not global
+/// stream indices. `None` = no selection: ffmpeg keeps its default
+/// (best audio stream, no subtitles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TrackSelection {
+    pub audio: Option<u32>,
+    pub subtitle: Option<u32>,
+}
+
+/// The stream-class index carried under `key` of an `HlsStart` message,
+/// or `None` when the key is absent or not a non-negative integer.
+pub fn track_index_from_message(message: &Value, key: &str) -> Option<u32> {
+    message
+        .get(key)
+        .and_then(Value::as_u64)
+        .and_then(|index| u32::try_from(index).ok())
+}
+
 const HLS_SEGMENT_SECONDS: i32 = 6;
 const KEYFRAME_INTERVAL_FRAMES: i32 = 120;
 const KEYFRAME_MIN_INTERVAL_FRAMES: i32 = 60;
@@ -71,6 +96,9 @@ struct HlsSession {
     /// the session so exit logs say which file the child actually tried
     /// to open.
     media_path: String,
+    /// The selection the ffmpeg children were spawned with; an
+    /// `HlsStart` with a different selection restarts the session.
+    tracks: TrackSelection,
     children: Vec<Child>,
 }
 
@@ -111,7 +139,12 @@ fn plan_renditions(source_height: Option<u32>) -> Vec<RenditionPlan> {
     }
 }
 
-fn ffmpeg_args(media_path: &str, dir: &Path, rendition: &RenditionPlan) -> Vec<String> {
+fn ffmpeg_args(
+    media_path: &str,
+    dir: &Path,
+    rendition: &RenditionPlan,
+    tracks: TrackSelection,
+) -> Vec<String> {
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -120,13 +153,24 @@ fn ffmpeg_args(media_path: &str, dir: &Path, rendition: &RenditionPlan) -> Vec<S
         "-y".to_string(),
         "-i".to_string(),
         media_path.to_string(),
-        // Best video stream plus the best audio stream when present; the
-        // trailing `?` keeps audio optional for silent sources.
+        // Best video stream, plus the requested audio stream or the best
+        // one when no selection was made; the trailing `?` keeps the
+        // audio optional for silent sources and for a selection that no
+        // longer exists.
         "-map".to_string(),
         "0:v:0".to_string(),
         "-map".to_string(),
-        "0:a?".to_string(),
+        match tracks.audio {
+            Some(index) => format!("0:a:{index}?"),
+            None => "0:a?".to_string(),
+        },
     ];
+    // The requested subtitle stream only, encoded to WebVTT so the hls
+    // muxer emits an `#EXT-X-MEDIA` subtitle group the player can offer.
+    if let Some(index) = tracks.subtitle {
+        args.push("-map".to_string());
+        args.push(format!("0:s:{index}?"));
+    }
     if rendition.height > 0 {
         // `min(H,ih)` never up-scales: sources shorter than the target keep
         // their native height. `-2` keeps the width even.
@@ -157,6 +201,9 @@ fn ffmpeg_args(media_path: &str, dir: &Path, rendition: &RenditionPlan) -> Vec<S
         "128k".to_string(),
         "-ar".to_string(),
         "48000".to_string(),
+        // WebVTT is the only subtitle format the HLS muxer can emit.
+        "-c:s".to_string(),
+        "webvtt".to_string(),
         "-f".to_string(),
         "hls".to_string(),
         "-hls_time".to_string(),
@@ -261,16 +308,17 @@ impl HlsManager {
     }
 
     /// Starts the HLS session for `guid`, or reuses the one already tracked
-    /// when a repeated `HlsStart` arrives (the page publishes one per Play
-    /// click). `source_dimensions` is the source video size from the
-    /// scanner's ffprobe pass (carried in the `HlsStart` message); when it
-    /// is absent (unprobed media), the source is probed directly instead.
-    /// Returns the path of the master playlist.
+    /// when a repeated `HlsStart` arrives with the same track selection
+    /// (the page publishes one per Play click). `source_dimensions` is the
+    /// source video size from the scanner's ffprobe pass (carried in the
+    /// `HlsStart` message); when it is absent (unprobed media), the source
+    /// is probed directly instead. Returns the path of the master playlist.
     pub async fn start(
         &mut self,
         guid: Uuid,
         media_path: &str,
         source_dimensions: Option<(u32, u32)>,
+        tracks: TrackSelection,
     ) -> Result<String, String> {
         let dir = Path::new(HLS_ROOT).join(guid.to_string());
         let master_path = dir.join("master.m3u8");
@@ -279,7 +327,15 @@ impl HlsManager {
         // playlists reference only the segments that were written, whether
         // the children are still running or already finished), while a
         // restart would delete segments the browser is about to request.
-        if self.sessions.contains_key(&guid) && tokio::fs::metadata(&master_path).await.is_ok() {
+        // A different selection is the exception: the new tracks only take
+        // effect in new ffmpeg children, and the page that requested them
+        // is a fresh player, so restart.
+        let reuse = self
+            .sessions
+            .get(&guid)
+            .is_some_and(|session| session.tracks == tracks)
+            && tokio::fs::metadata(&master_path).await.is_ok();
+        if reuse {
             eprintln!("mktranscode: hls session reused for {guid} (input {media_path})");
             return Ok(master_path.to_string_lossy().into_owned());
         }
@@ -300,10 +356,11 @@ impl HlsManager {
 
         let mut session = HlsSession {
             media_path: media_path.to_string(),
+            tracks,
             children: Vec::new(),
         };
         for rendition in &renditions {
-            let args = ffmpeg_args(media_path, &dir, rendition);
+            let args = ffmpeg_args(media_path, &dir, rendition, tracks);
             let child = Command::new("ffmpeg")
                 .args(&args)
                 .stdin(Stdio::null())
@@ -451,6 +508,7 @@ impl Default for HlsManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn rendition_plan_ladder() {
@@ -488,6 +546,13 @@ mod tests {
         assert_eq!(plan_renditions(Some(360))[0].label(), "src");
     }
 
+    fn no_tracks() -> TrackSelection {
+        TrackSelection {
+            audio: None,
+            subtitle: None,
+        }
+    }
+
     #[test]
     fn ffmpeg_args_build_scale_and_output_paths() {
         let dir = Path::new("/mediakraken/hls/guid");
@@ -495,6 +560,7 @@ mod tests {
             "/mediakraken/metadata/mov/a.mkv",
             dir,
             &plan_renditions(Some(2160))[0],
+            no_tracks(),
         );
         let joined = args.join(" ");
         assert!(joined.contains(r"scale=-2:min(1080\,ih)"));
@@ -507,9 +573,76 @@ mod tests {
             "/mediakraken/metadata/mov/a.mkv",
             dir,
             &plan_renditions(Some(360))[0],
+            no_tracks(),
         );
         assert!(!native.iter().any(|arg| arg == "-vf"));
         assert!(native.join(" ").ends_with("/mediakraken/hls/guid/src.m3u8"));
+    }
+
+    #[test]
+    fn ffmpeg_args_maps_selected_tracks() {
+        let dir = Path::new("/mediakraken/hls/guid");
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            TrackSelection {
+                audio: Some(1),
+                subtitle: Some(2),
+            },
+        );
+        let joined = args.join(" ");
+        // The selected streams are mapped, the best-audio default is not.
+        assert!(joined.contains("-map 0:a:1?"));
+        assert!(!joined.contains("-map 0:a? "));
+        assert!(joined.contains("-map 0:s:2?"));
+        assert!(joined.contains("-c:s webvtt"));
+
+        // Audio only: no subtitle map.
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            TrackSelection {
+                audio: Some(0),
+                subtitle: None,
+            },
+        );
+        let joined = args.join(" ");
+        assert!(joined.contains("-map 0:a:0?"));
+        assert!(!joined.contains("0:s:"));
+
+        // No selection: the historical defaults.
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            no_tracks(),
+        );
+        let joined = args.join(" ");
+        assert!(joined.contains("-map 0:a? "));
+        assert!(!joined.contains("0:s:"));
+    }
+
+    #[test]
+    fn track_index_parsing() {
+        let message = json!({
+            "Audio Track": 1,
+            "Subtitle Track": 0,
+            "Negative": -1,
+            "NotANumber": "2",
+            "TooBig": u64::MAX,
+        });
+        assert_eq!(track_index_from_message(&message, "Audio Track"), Some(1));
+        assert_eq!(
+            track_index_from_message(&message, "Subtitle Track"),
+            Some(0)
+        );
+        assert_eq!(track_index_from_message(&message, "Missing"), None);
+        assert_eq!(track_index_from_message(&message, "Negative"), None);
+        assert_eq!(track_index_from_message(&message, "NotANumber"), None);
+        assert_eq!(track_index_from_message(&message, "TooBig"), None);
+        assert_eq!(track_index_from_message(&json!({}), "Audio Track"), None);
     }
 
     #[test]

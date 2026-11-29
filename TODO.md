@@ -7,9 +7,6 @@ remote_inotify
 mkwebaxum
     add api endpoint for remote_inotify program above
 
-mktranscode
-    accept audio channel and/or subtitles from play command
-
 
 ********** don't do  below this line**********
 
