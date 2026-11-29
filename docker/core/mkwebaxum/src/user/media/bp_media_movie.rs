@@ -437,6 +437,13 @@ struct MediaMovieFileRow {
     mm_media_ffprobe_json: Option<serde_json::Value>,
 }
 
+/// One selectable audio or subtitle stream in a media file's ffprobe
+/// document, with the label shown in the Media Version(s) dropdowns.
+#[derive(Debug)]
+struct TemplateMediaStream {
+    label: String,
+}
+
 /// One media file (version) of a movie with ffprobe-derived display values.
 #[derive(Debug)]
 struct TemplateMediaFileList {
@@ -444,6 +451,8 @@ struct TemplateMediaFileList {
     file_name: String,
     resolution: String,
     runtime: String,
+    audio_streams: Vec<TemplateMediaStream>,
+    subtitle_streams: Vec<TemplateMediaStream>,
 }
 
 #[derive(Template)]
@@ -513,6 +522,98 @@ fn parse_ffprobe_runtime(ffprobe: &serde_json::Value) -> String {
         }
         _ => "NA".to_string(),
     }
+}
+
+/// The stream's `tags.language` / `tags.title`, trimmed and `None` when
+/// absent or empty.
+fn stream_tags(stream: &serde_json::Value) -> (Option<String>, Option<String>) {
+    let tags = stream.get("tags");
+    let pick = |key: &str| {
+        tags.and_then(|tags| tags.get(key))
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    (pick("language"), pick("title"))
+}
+
+/// Joins the present parts into a dropdown label, "Unknown" when none is.
+fn stream_label(parts: &[Option<String>]) -> String {
+    let label = parts
+        .iter()
+        .filter_map(Option::as_deref)
+        .collect::<Vec<_>>()
+        .join(" - ");
+    if label.is_empty() {
+        "Unknown".to_string()
+    } else {
+        label
+    }
+}
+
+/// Maps an ffprobe ISO language tag (e.g. "eng") to its display name using
+/// the `mm_languages` table, falling back to the raw tag.
+fn display_language(
+    code: Option<String>,
+    language_names: &std::collections::HashMap<String, String>,
+) -> Option<String> {
+    let code = code?;
+    let lowered = code.to_lowercase();
+    Some(language_names.get(&lowered).cloned().unwrap_or(code))
+}
+
+/// The audio streams of an ffprobe document as dropdown labels, in stream
+/// order: language, then the stream title (or codec name when it has no
+/// title, which is what distinguishes two same-language tracks).
+fn parse_ffprobe_audio_streams(
+    ffprobe: &serde_json::Value,
+    language_names: &std::collections::HashMap<String, String>,
+) -> Vec<TemplateMediaStream> {
+    let Some(streams) = ffprobe.get("streams").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let mut audio_streams = Vec::new();
+    for stream in streams {
+        if stream.get("codec_type").and_then(serde_json::Value::as_str) != Some("audio") {
+            continue;
+        }
+        let (language, title) = stream_tags(stream);
+        let codec = stream
+            .get("codec_long_name")
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| *value != "unknown")
+            .or_else(|| stream.get("codec_name").and_then(serde_json::Value::as_str))
+            .map(str::to_string);
+        let language = display_language(language, language_names);
+        audio_streams.push(TemplateMediaStream {
+            label: stream_label(&[language, title.or(codec)]),
+        });
+    }
+    audio_streams
+}
+
+/// The subtitle streams of an ffprobe document as dropdown labels, in
+/// stream order: language, then the stream title when present.
+fn parse_ffprobe_subtitle_streams(
+    ffprobe: &serde_json::Value,
+    language_names: &std::collections::HashMap<String, String>,
+) -> Vec<TemplateMediaStream> {
+    let Some(streams) = ffprobe.get("streams").and_then(serde_json::Value::as_array) else {
+        return Vec::new();
+    };
+    let mut subtitle_streams = Vec::new();
+    for stream in streams {
+        if stream.get("codec_type").and_then(serde_json::Value::as_str) != Some("subtitle") {
+            continue;
+        }
+        let (language, title) = stream_tags(stream);
+        let language = display_language(language, language_names);
+        subtitle_streams.push(TemplateMediaStream {
+            label: stream_label(&[language, title]),
+        });
+    }
+    subtitle_streams
 }
 
 pub async fn user_media_movie_detail(
@@ -642,6 +743,17 @@ pub async fn user_media_movie_detail(
                 );
             }
         };
+        // ISO language code -> display name for the stream dropdown labels;
+        // a failed lookup just falls back to the raw ffprobe tags.
+        let language_names: std::collections::HashMap<String, String> =
+            mk_lib_database::mk_lib_database_language::mk_lib_database_language_read(
+                &state.sqlx_pool_ro,
+            )
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .map(|row| (row.code.to_lowercase(), row.language))
+            .collect();
         let mut template_media_files: Vec<TemplateMediaFileList> = Vec::new();
         for file_row in file_rows {
             let file_name = file_row
@@ -650,19 +762,24 @@ pub async fn user_media_movie_detail(
                 .next()
                 .unwrap_or(&file_row.mm_media_path)
                 .to_string();
-            let (resolution, runtime) = match &file_row.mm_media_ffprobe_json {
-                Some(ffprobe) => (
-                    parse_ffprobe_resolution(ffprobe),
-                    parse_ffprobe_runtime(ffprobe),
-                ),
-                // not all files have ffprobe data
-                None => ("NA".to_string(), "NA".to_string()),
-            };
+            let (resolution, runtime, audio_streams, subtitle_streams) =
+                match &file_row.mm_media_ffprobe_json {
+                    Some(ffprobe) => (
+                        parse_ffprobe_resolution(ffprobe),
+                        parse_ffprobe_runtime(ffprobe),
+                        parse_ffprobe_audio_streams(ffprobe, &language_names),
+                        parse_ffprobe_subtitle_streams(ffprobe, &language_names),
+                    ),
+                    // not all files have ffprobe data
+                    None => ("NA".to_string(), "NA".to_string(), Vec::new(), Vec::new()),
+                };
             template_media_files.push(TemplateMediaFileList {
                 mm_media_guid: file_row.mm_media_guid,
                 file_name,
                 resolution,
                 runtime,
+                audio_streams,
+                subtitle_streams,
             });
         }
 
@@ -716,6 +833,99 @@ pub async fn user_media_movie_status(
         .await
         .unwrap();
         StatusCode::OK.into_response()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    fn language_map() -> HashMap<String, String> {
+        HashMap::from([
+            ("eng".to_string(), "English".to_string()),
+            ("spa".to_string(), "Spanish".to_string()),
+        ])
+    }
+
+    #[test]
+    fn audio_streams_by_language_title_and_codec() {
+        let ffprobe = json!({
+            "streams": [
+                { "codec_type": "video", "codec_name": "h264" },
+                { "codec_type": "audio", "codec_name": "ac3",
+                  "codec_long_name": "ATSC A/52 (AC-3)",
+                  "tags": { "language": "eng", "title": "5.1 Surround" } },
+                { "codec_type": "audio", "codec_name": "dts",
+                  "codec_long_name": "unknown",
+                  "tags": { "language": "spa" } },
+                { "codec_type": "audio", "codec_name": "ac3",
+                  "codec_long_name": "ATSC A/52 (AC-3)" },
+                { "codec_type": "audio" },
+            ],
+        });
+        let streams = parse_ffprobe_audio_streams(&ffprobe, &language_map());
+        assert_eq!(
+            streams.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(),
+            [
+                "English - 5.1 Surround",
+                "Spanish - dts",
+                "ATSC A/52 (AC-3)",
+                "Unknown"
+            ]
+        );
+    }
+
+    #[test]
+    fn audio_streams_unknown_language_falls_back_to_raw_code() {
+        let ffprobe = json!({
+            "streams": [
+                { "codec_type": "audio", "tags": { "language": "jpn" } },
+            ],
+        });
+        let streams = parse_ffprobe_audio_streams(&ffprobe, &language_map());
+        assert_eq!(streams.len(), 1);
+        assert_eq!(streams[0].label, "jpn");
+    }
+
+    #[test]
+    fn subtitle_streams_by_language_and_title() {
+        let ffprobe = json!({
+            "streams": [
+                { "codec_type": "video", "codec_name": "h264" },
+                { "codec_type": "audio", "codec_name": "ac3" },
+                { "codec_type": "subtitle", "codec_name": "subrip",
+                  "tags": { "language": "eng" } },
+                { "codec_type": "subtitle", "codec_name": "mov_text",
+                  "tags": { "language": "spa", "title": "Forced" } },
+                { "codec_type": "subtitle", "codec_name": "ass" },
+                { "codec_type": "data" },
+            ],
+        });
+        let streams = parse_ffprobe_subtitle_streams(&ffprobe, &language_map());
+        assert_eq!(
+            streams.iter().map(|s| s.label.as_str()).collect::<Vec<_>>(),
+            ["English", "Spanish - Forced", "Unknown"]
+        );
+    }
+
+    #[test]
+    fn stream_lists_empty_without_streams() {
+        let empty = json!({});
+        assert!(parse_ffprobe_audio_streams(&empty, &language_map()).is_empty());
+        assert!(parse_ffprobe_subtitle_streams(&empty, &language_map()).is_empty());
+        let no_streams = json!({ "streams": null });
+        assert!(parse_ffprobe_audio_streams(&no_streams, &language_map()).is_empty());
+        assert!(parse_ffprobe_subtitle_streams(&no_streams, &language_map()).is_empty());
+    }
+
+    #[test]
+    fn stream_label_joins_present_parts() {
+        assert_eq!(
+            stream_label(&[Some("English".to_string()), Some("AC-3".to_string())]),
+            "English - AC-3"
+        );
+        assert_eq!(stream_label(&[None, None]), "Unknown");
     }
 }
 

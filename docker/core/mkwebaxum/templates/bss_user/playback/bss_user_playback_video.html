@@ -8,6 +8,8 @@
     playback_mode: Option<String>   "direct" | "hls"
     media_source: Option<String>
     media_mime: Option<String>
+    track_query: String  validated "&audio=<n>&sub=<n>" fragment appended to
+                        the transcode start URL; empty when no tracks
 
   direct mode: #video_player is a Video.js v10 <video-player> element
   (registered by the /static/videojs/video.js module) whose <video-skin>
@@ -91,7 +93,7 @@
                 this.state = 'starting';
                 this.message = '';
                 try {
-                    const response = await fetch('/user/playback/hls/start?media={{ guid }}', { method: 'POST' });
+                    const response = await fetch('/user/playback/hls/start?media={{ guid }}{{ track_query }}', { method: 'POST' });
                     const payload = await response.json();
                     if (!response.ok || payload.ok !== true) {
                         throw new Error(payload.error || 'Could not start the transcode.');

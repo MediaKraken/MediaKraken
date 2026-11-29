@@ -54,12 +54,23 @@ struct UserPlaybackVideoTemplate {
     playback_mode: Option<String>,
     media_source: Option<String>,
     media_mime: Option<String>,
+    /// Query string with the validated track selection for the transcode
+    /// start request (`&audio=<n>&sub=<n>`), empty when none is set.
+    /// Direct mode ignores it: the browser player has no track API for a
+    /// single-file source.
+    track_query: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct PlaybackVideoQuery {
     /// media guid (`mm_media_guid`) of the file to play in the browser
     media: Option<uuid::Uuid>,
+    /// 0-based index of the audio stream to play, from the scanner's
+    /// ffprobe document; ignored when absent or out of range.
+    audio: Option<i32>,
+    /// 0-based index of the subtitle stream to play, from the scanner's
+    /// ffprobe document; ignored when absent or out of range.
+    sub: Option<i32>,
 }
 
 pub async fn user_playback_video(
@@ -84,35 +95,43 @@ pub async fn user_playback_video(
         return (StatusCode::UNAUTHORIZED, Html(reply_html).into_response());
     }
 
-    let (media_name, media_guid, playback_mode, media_source, media_mime) = match query.media {
-        Some(media_guid) => {
-            // The share header (smb:// / nfs://) is reconstructed from the
-            // share row so the playback mode matches the path the
-            // transcoder will actually open.
-            let (media_path, probe) = match resolve_media_path(&state, media_guid).await {
-                Ok(value) => value,
-                Err((status, body)) => return (status, body.into_response()),
-            };
-            let file_name = media_path
-                .rsplit('/')
-                .next()
-                .unwrap_or(&media_path)
-                .to_string();
-            (
-                Some(file_name),
-                Some(media_guid.to_string()),
-                Some(playback_mode_for_media(&media_path, probe.as_ref())),
-                Some(media_source_for_media(
-                    &media_path,
-                    probe.as_ref(),
-                    media_guid,
-                )),
-                direct_mime_for_probe(probe.as_ref()).map(str::to_string),
-            )
-        }
-        // the parameter-less form keeps working: plain player shell
-        None => (None, None, None, None, None),
-    };
+    let (media_name, media_guid, playback_mode, media_source, media_mime, track_query) =
+        match query.media {
+            Some(media_guid) => {
+                // The share header (smb:// / nfs://) is reconstructed from the
+                // share row so the playback mode matches the path the
+                // transcoder will actually open.
+                let (media_path, probe) = match resolve_media_path(&state, media_guid).await {
+                    Ok(value) => value,
+                    Err((status, body)) => return (status, body.into_response()),
+                };
+                let file_name = media_path
+                    .rsplit('/')
+                    .next()
+                    .unwrap_or(&media_path)
+                    .to_string();
+                // The track selection is validated against the probe so a
+                // stale or hand-edited link degrades to "no selection"
+                // instead of naming a stream that does not exist.
+                let (audio_count, subtitle_count) = probe_stream_counts(probe.as_ref());
+                let audio_track = validate_track_index(query.audio, audio_count);
+                let subtitle_track = validate_track_index(query.sub, subtitle_count);
+                (
+                    Some(file_name),
+                    Some(media_guid.to_string()),
+                    Some(playback_mode_for_media(&media_path, probe.as_ref())),
+                    Some(media_source_for_media(
+                        &media_path,
+                        probe.as_ref(),
+                        media_guid,
+                    )),
+                    direct_mime_for_probe(probe.as_ref()).map(str::to_string),
+                    track_query_for_selection(audio_track, subtitle_track),
+                )
+            }
+            // the parameter-less form keeps working: plain player shell
+            None => (None, None, None, None, None, String::new()),
+        };
 
     let template = UserPlaybackVideoTemplate {
         page_title: Some("MediaKraken Video Playback".to_string()),
@@ -121,6 +140,7 @@ pub async fn user_playback_video(
         playback_mode,
         media_source,
         media_mime,
+        track_query,
     };
     let reply_html = template.render().unwrap();
     (StatusCode::OK, Html(reply_html).into_response())
@@ -371,6 +391,52 @@ fn source_dimensions_from_probe(probe: Option<&serde_json::Value>) -> Option<(u3
     None
 }
 
+/// The audio/subtitle stream counts of a scanner ffprobe document, both
+/// zero when the document is missing or malformed.
+fn probe_stream_counts(probe: Option<&serde_json::Value>) -> (usize, usize) {
+    let Some(streams) = probe
+        .and_then(|probe| probe.get("streams"))
+        .and_then(serde_json::Value::as_array)
+    else {
+        return (0, 0);
+    };
+    let mut audio = 0;
+    let mut subtitle = 0;
+    for stream in streams {
+        match stream.get("codec_type").and_then(serde_json::Value::as_str) {
+            Some("audio") => audio += 1,
+            Some("subtitle") => subtitle += 1,
+            _ => {}
+        }
+    }
+    (audio, subtitle)
+}
+
+/// The requested track index, or `None` when absent, negative, or beyond
+/// the number of that kind of stream the probe declares — a stale or
+/// hand-edited link then degrades to "no selection".
+fn validate_track_index(index: Option<i32>, stream_count: usize) -> Option<i32> {
+    let index = index?;
+    if index < 0 || index >= i32::try_from(stream_count).unwrap_or(i32::MAX) {
+        return None;
+    }
+    Some(index)
+}
+
+/// The query fragment for a validated track selection, one
+/// `&audio=<n>` / `&sub=<n>` per selection that is set, empty when
+/// neither is. Values are validated `i32`s, so nothing needs escaping.
+fn track_query_for_selection(audio: Option<i32>, sub: Option<i32>) -> String {
+    let mut query = String::new();
+    if let Some(audio) = audio {
+        query.push_str(&format!("&audio={audio}"));
+    }
+    if let Some(sub) = sub {
+        query.push_str(&format!("&sub={sub}"));
+    }
+    query
+}
+
 /// Publishes an `FFMPEG/HlsStart` message to the mktranscode queue, asking
 /// the running consumer to begin (or restart) the HLS transcode session.
 pub async fn user_playback_hls_start(
@@ -408,6 +474,12 @@ pub async fn user_playback_hls_start(
     // The source dimensions come from the scanner's ffprobe pass, so the
     // transcode pod plans the ladder without probing the share itself.
     let source_dimensions = source_dimensions_from_probe(probe.as_ref());
+    // The track selection is validated against the probe so a stale or
+    // hand-edited link degrades to "no selection" instead of naming a
+    // stream that does not exist.
+    let (audio_count, subtitle_count) = probe_stream_counts(probe.as_ref());
+    let audio_track = validate_track_index(query.audio, audio_count);
+    let subtitle_track = validate_track_index(query.sub, subtitle_count);
 
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
@@ -429,6 +501,13 @@ pub async fn user_playback_hls_start(
     if let Some((width, height)) = source_dimensions {
         message["Source Width"] = json!(width);
         message["Source Height"] = json!(height);
+    }
+    // Additive keys: existing mktranscode builds ignore them.
+    if let Some(audio_track) = audio_track {
+        message["Audio Track"] = json!(audio_track);
+    }
+    if let Some(subtitle_track) = subtitle_track {
+        message["Subtitle Track"] = json!(subtitle_track);
     }
     // Collapse the publish result before the next await: the error type
     // (Box<dyn std::error::Error>) is not Send and must not live across it.
@@ -1003,5 +1082,48 @@ mod tests {
             media_source_for_media("/mediakraken/metadata/m/x.mkv", Some(&mkv), guid),
             format!("/user/playback/hls/{guid}/master.m3u8")
         );
+    }
+
+    #[test]
+    fn stream_counts_from_probe() {
+        let probe = json!({
+            "streams": [
+                { "codec_type": "video" },
+                { "codec_type": "audio" },
+                { "codec_type": "audio" },
+                { "codec_type": "subtitle" },
+                { "codec_type": "data" },
+            ],
+        });
+        assert_eq!(probe_stream_counts(Some(&probe)), (2, 1));
+        assert_eq!(probe_stream_counts(None), (0, 0));
+        assert_eq!(probe_stream_counts(Some(&json!({}))), (0, 0));
+        assert_eq!(
+            probe_stream_counts(Some(&json!({ "streams": null }))),
+            (0, 0)
+        );
+    }
+
+    #[test]
+    fn track_index_validation() {
+        // In-range passes, absent degrades to no selection.
+        assert_eq!(validate_track_index(Some(0), 1), Some(0));
+        assert_eq!(validate_track_index(Some(1), 3), Some(1));
+        assert_eq!(validate_track_index(None, 3), None);
+        // Negative, zero-count and out-of-range are ignored.
+        assert_eq!(validate_track_index(Some(-1), 3), None);
+        assert_eq!(validate_track_index(Some(0), 0), None);
+        assert_eq!(validate_track_index(Some(2), 2), None);
+    }
+
+    #[test]
+    fn track_query_built_from_selection() {
+        assert_eq!(
+            track_query_for_selection(Some(0), Some(1)),
+            "&audio=0&sub=1"
+        );
+        assert_eq!(track_query_for_selection(Some(2), None), "&audio=2");
+        assert_eq!(track_query_for_selection(None, Some(0)), "&sub=0");
+        assert_eq!(track_query_for_selection(None, None), "");
     }
 }

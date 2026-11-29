@@ -6,13 +6,8 @@ remote_inotify
 
 mkwebaxum
     add api endpoint for remote_inotify program above
-    movie media detail.....the media version sections needs to allow the play button to specify audio channels and/or subtitles if any are available
-    https://mk.mediakraken.media/user/metadata/person_detail/019c6465-06d7-7302-ad05-c90b7d5823d5 internal server error
-    metadata collections crashess
-        [mkstack-webapp-64c8b89b-dz4z2] 2026-11-28T18:17:12.835783940Z called `Result::unwrap()` on an `Err` value: Database(PgDatabaseError { severity: Error, code: "42601", message: "syntax error at or near \"order\"", detail: None, hint: None, position: Some(Original(372)), where: None, schema: None, table: None, column: None, data_type: None, constraint: None, file: Some("scan.l"), line: Some(1236), routine: Some("scanner_yyerror") })
-    metadata sports....select filter starts with...blows up
 
-mktransaction
+mktranscode
     accept audio channel and/or subtitles from play command
 
 

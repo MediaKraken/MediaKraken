@@ -305,7 +305,7 @@ pub async fn user_metadata_person_detail(
         // so the `->>` jsonb operator cannot be used on it; parse in Rust
         // like the list handler does.
         let row = sqlx::query_as::<_, MetaPersonDetailRow>(
-            r#"select coalesce(mm_metadata_person_meta_json, '{}'::jsonb),
+            r#"select coalesce(mm_metadata_person_meta_json, '{}'::jsonb) as mm_metadata_person_meta_json,
                       COALESCE(mm_metadata_person_name, '') as person_name,
                       mm_metadata_person_image
                from mm_metadata_person
