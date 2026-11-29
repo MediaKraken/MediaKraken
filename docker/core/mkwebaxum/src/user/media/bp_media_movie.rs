@@ -463,7 +463,6 @@ struct TemplateMediaMovieDetailContext<'a> {
     #[allow(dead_code)]
     template_metadata_name_alt: Option<String>,
     template_metadata_poster: String,
-    #[allow(dead_code)]
     template_metadata_backdrop: String,
     #[allow(dead_code)]
     template_metadata_rating: String,
@@ -706,6 +705,15 @@ pub async fn user_media_movie_detail(
             mm_poster = movie_metadata.mm_poster.clone();
         }
 
+        // Backdrop follows the poster convention: the icon sentinel means
+        // "no backdrop" so the template can branch on it.
+        let mut mm_backdrop: String = "/static/image/Movie-icon.png".to_string();
+        if let Some(backdrop) = movie_metadata.mm_backrop.as_deref()
+            && !backdrop.is_empty()
+        {
+            mm_backdrop = backdrop.to_string();
+        }
+
         let genres: Vec<Genre> = movie_metadata
             .mm_genre
             .as_array()
@@ -788,7 +796,7 @@ pub async fn user_media_movie_detail(
             template_metadata_guid: movie_metadata.mm_metadata_movie_guid,
             template_metadata_name_alt: movie_metadata.mm_metadata_movie_name_alt.clone(),
             template_metadata_poster: mm_poster,
-            template_metadata_backdrop: "/static/image/Movie-icon.png".to_string(),
+            template_metadata_backdrop: mm_backdrop,
             template_metadata_rating: "pg13".to_string(),
             template_metadata_star_rating: movie_metadata.mm_metadata_vote_average.unwrap_or(0.0)
                 as f32,

@@ -1,8 +1,6 @@
-remote_inotify
-    write rust program that will run on share hosts and send faninotify messages to mkwebaxum via api - must be logged in
-    find directories to parse from json file (design it)
-    specify IP for api access in above json file as well
-    usename, password as well in json file
+
+
+
 
 
 ********** don't do  below this line**********

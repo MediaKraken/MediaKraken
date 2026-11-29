@@ -1,0 +1,13 @@
+{
+  "api_ip": "10.0.1.50",
+  "api_port": 443,
+  "api_tls": true,
+  "origin": "https://mk.example.com",
+  "username": "remote_inotify",
+  "password": "CHANGE_ME",
+  "extensions": [],
+  "directories": [
+    { "path": "/mnt/nas/movies", "media_prefix": "movies" },
+    { "path": "/mnt/nas/tv", "media_prefix": "tv" }
+  ]
+}

@@ -25,6 +25,7 @@ members = [
     "mktmdbnetfetchbulk",
     "mktranscode",
     "mkwebaxum",
+    "remote_inotify",
 ]
 
 [profile.dev]
