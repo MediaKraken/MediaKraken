@@ -101,6 +101,11 @@ spec:
             - mountPath: /mediakraken/hls
               name: mkstack-hls-claim
               readOnly: true
+            # Transmission downloads volume: completed torrents live here;
+            # the admin torrent page streams them out read-only.
+            - mountPath: /transmission/downloads
+              name: mkstack-transmission-downloads-claim
+              readOnly: true
       restartPolicy: Always
       terminationGracePeriodSeconds: 30
       volumes:
@@ -113,3 +118,6 @@ spec:
         - name: mkstack-hls-claim
           persistentVolumeClaim:
             claimName: mkstack-hls-claim
+        - name: mkstack-transmission-downloads-claim
+          persistentVolumeClaim:
+            claimName: mkstack-transmission-downloads-claim

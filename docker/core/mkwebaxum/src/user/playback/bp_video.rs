@@ -806,8 +806,9 @@ pub async fn user_playback_stream(
 }
 
 /// Sequential reader streaming `length` bytes of `path` starting at `start`,
-/// in fixed-size chunks.
-struct MediaFileStream {
+/// in fixed-size chunks. `pub(crate)`: the admin torrent download handler
+/// reuses it to stream completed files.
+pub(crate) struct MediaFileStream {
     file: tokio::fs::File,
     /// bytes left to serve
     remaining: u64,
@@ -815,7 +816,7 @@ struct MediaFileStream {
 }
 
 impl MediaFileStream {
-    async fn open(path: &str, start: u64, length: u64) -> std::io::Result<Self> {
+    pub(crate) async fn open(path: &str, start: u64, length: u64) -> std::io::Result<Self> {
         let mut file = tokio::fs::File::open(path).await?;
         file.seek(SeekFrom::Start(start)).await?;
         Ok(Self {

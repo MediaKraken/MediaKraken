@@ -20,6 +20,15 @@ otherwise, prefer the safest minimal change.
 3. **No breaking changes** to public interfaces unless explicitly requested.
 4. **Never “guess” values** that must be exact (label pixel sizes, DPI, SQL schema, URLs). Use explicit constants.
 5. **Prefer clarity over cleverness.** Readability and maintenance > micro-optimizations.
+6. **Use MCP server when you can
+
+---
+## 0.5) Database schema
+mediakraken/public public.db_schema.txt
+musicbrainz musicbrainz.db_schema.txt
+
+---
+## 0.6) mk_lib_* are compiled and pushed to local kellnr registry
 
 ---
 

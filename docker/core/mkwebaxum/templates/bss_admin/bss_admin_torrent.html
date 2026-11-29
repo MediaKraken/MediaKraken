@@ -50,6 +50,7 @@
                                 <th class="px-4 py-2 text-left text-sm font-medium text-zinc-700 dark:text-zinc-200">Size</th>
                                 <th class="px-4 py-2 text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">Start</th>
                                 <th class="px-4 py-2 text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">Pause</th>
+                                <th class="px-4 py-2 text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">Download</th>
                                 <th class="px-4 py-2 text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">Delete</th>
                             </tr>
                         </thead>
@@ -81,6 +82,17 @@
                                         </button>
                                     </td>
                                     <td class="px-4 py-2 text-center">
+                                        <a
+                                            x-show="torrent.percent_done >= 1"
+                                            :href="'/admin/torrent_download/' + encodeURIComponent(torrent.name)"
+                                            aria-label="Download completed files for torrent"
+                                            class="bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded text-sm inline-flex items-center">
+                                            <span class="mr-1 inline-flex align-middle">{% include "icons/download.svg" %}</span>
+                                            Download
+                                        </a>
+                                        <span x-show="torrent.percent_done < 1" class="text-zinc-400 dark:text-zinc-500 text-sm" aria-hidden="true">&mdash;</span>
+                                    </td>
+                                    <td class="px-4 py-2 text-center">
                                         <button
                                             @click="confirmDelete(torrent)"
                                             :disabled="pendingId === torrent.id"
@@ -92,7 +104,7 @@
                                 </tr>
                             </template>
                             <tr x-show="torrents.length === 0">
-                                <td colspan="9" class="px-4 py-2 text-center text-zinc-500 dark:text-zinc-400">No torrents found.</td>
+                                <td colspan="10" class="px-4 py-2 text-center text-zinc-500 dark:text-zinc-400">No torrents found.</td>
                             </tr>
                         </tbody>
                     </table>

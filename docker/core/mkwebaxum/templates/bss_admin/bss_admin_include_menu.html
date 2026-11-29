@@ -36,6 +36,10 @@
         </a> <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath === '/admin/logging' }" :aria-current="activePath === '/admin/logging' ? 'page' : null" href="/admin/logging">
           {% include "icons/history.svg" %}
           <span class="ml-2 text-sm font-medium">Logging</span>
+        </a>
+        <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath === '/admin/monitoring' }" :aria-current="activePath === '/admin/monitoring' ? 'page' : null" href="/admin/monitoring">
+          {% include "icons/satellite.svg" %}
+          <span class="ml-2 text-sm font-medium">Monitoring</span>
         </a> <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath.startsWith('/admin/report_known_media') }" :aria-current="activePath.startsWith('/admin/report_known_media') ? 'page' : null" href="/admin/report_known_media/1">
           {% include "icons/clipboard_list.svg" %}
           <span class="ml-2 text-sm font-medium">Known Media</span>
@@ -50,7 +54,7 @@
           <span class="ml-2 text-sm font-medium">Server Links</span>
         </a> <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath.startsWith('/admin/s3') }" :aria-current="activePath.startsWith('/admin/s3') ? 'page' : null" href="/admin/s3">
           {% include "icons/server.svg" %}
-          <span class="ml-2 text-sm font-medium">S3 Storage</span>
+          <span class="ml-2 text-sm font-medium">Storage</span>
         </a> <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath === '/admin/torrent' }" :aria-current="activePath === '/admin/torrent' ? 'page' : null" href="/admin/torrent">
           {% include "icons/bolt.svg" %}
           <span class="ml-2 text-sm font-medium">Torrent Management</span>

@@ -1,11 +1,5 @@
-database effencianc
+database effenciancy
     look at mk_lib_database, mkwebaxum metadata queries and determine if materizlied views would be a benefit as metadata tables are sumwhat static in their data (updated once a week lets say)
-
-mkwebaxum
-    metadata collection 404
-    https://mk.mediakraken.media/admin/torrent add download for completed files
-    change s3 storage menu item to simply "Storage"
-    add admin menu item......'Monitoring".....blank page for now.
 
 ********** don't do  below this line**********
 

@@ -57,6 +57,7 @@ pub mod admin {
     pub mod bp_home;
     pub mod bp_library;
     pub mod bp_logging;
+    pub mod bp_monitoring;
     pub mod bp_reports;
     pub mod bp_s3;
     pub mod bp_server_links;
@@ -479,6 +480,10 @@ async fn main() {
         )
         .route_with_tsr("/admin/logging", get(admin::bp_logging::admin_logging))
         .route_with_tsr(
+            "/admin/monitoring",
+            get(admin::bp_monitoring::admin_monitoring),
+        )
+        .route_with_tsr(
             "/admin/library",
             get(admin::bp_library::admin_library).post(admin::bp_library::admin_library_share_add),
         )
@@ -534,6 +539,15 @@ async fn main() {
             "/admin/torrent_delete/{torrent_id}",
             post(admin::bp_torrent::admin_torrent_delete),
         )
+        .route(
+            // Catch-all: completed torrent files may sit in nested
+            // directories, so a single segment 404s. Plain `.route`
+            // (not `route_with_tsr`): the TSRedirection sibling
+            // `.../{*path}/` conflicts with the catch-all and panics at
+            // startup.
+            "/admin/torrent_download/{*path}",
+            get(admin::bp_torrent::admin_torrent_download),
+        )
         .route_with_tsr("/admin/user/{page}", get(admin::bp_user::admin_user))
         .route_with_tsr(
             "/admin/user/edit/{id}",
@@ -559,9 +573,12 @@ async fn main() {
             "/user/metadata/openlibrary/{page}",
             get(user_metadata::bp_meta_openlibrary::user_inter_openlibrary),
         )
-        .route_with_tsr(
+        .route(
             // Catch-all: OpenLibrary keys contain a slash (e.g.
             // `works/OL12345W`), so a single `{work_id}` segment 404s.
+            // Plain `.route` (not `route_with_tsr`): the TSRedirection
+            // sibling `.../{*work_id}/` conflicts with the catch-all and
+            // panics at startup.
             "/user/metadata/openlibrary_detail/{*work_id}",
             get(user_metadata::bp_meta_openlibrary::user_inter_openlibrary_detail),
         )

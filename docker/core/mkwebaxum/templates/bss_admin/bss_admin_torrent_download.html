@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="en">
+{% include "bss_include_header.html" %}
+<body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">
+
+<div class="flex min-h-screen flex-col">
+    {% include "bss_user/bss_user_include_menu.html" %}
+
+    <div class="flex flex-1">
+        {% include "bss_admin/bss_admin_include_menu.html" %}
+
+        <!-- Main content -->
+        <main class="flex-1 p-4">
+
+            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow rounded-lg overflow-hidden">
+                <div class="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+                        Torrent Files
+                        {% if current_path.is_empty() %}
+                        <span class="ml-2 text-sm font-normal text-zinc-500 dark:text-zinc-400">/</span>
+                        {% else %}
+                        <span class="ml-2 text-sm font-normal text-zinc-500 dark:text-zinc-400">/{{ current_path }}</span>
+                        {% endif %}
+                    </h2>
+                    <a href="/admin/torrent" aria-label="Back to Torrent Management" class="text-sm text-blue-600 dark:text-blue-400 hover:underline inline-flex items-center">
+                        &larr; Torrent Management
+                    </a>
+                </div>
+                <div class="overflow-x-auto">
+                    <table class="min-w-full divide-y divide-zinc-200 dark:divide-zinc-800">
+                        <thead class="bg-zinc-50 dark:bg-zinc-800">
+                            <tr>
+                                <th class="px-4 py-2 text-left text-sm font-medium text-zinc-700 dark:text-zinc-200">Name</th>
+                                <th class="px-4 py-2 text-left text-sm font-medium text-zinc-700 dark:text-zinc-200">Type</th>
+                                <th class="px-4 py-2 text-left text-sm font-medium text-zinc-700 dark:text-zinc-200">Size</th>
+                                <th class="px-4 py-2 text-center text-sm font-medium text-zinc-700 dark:text-zinc-200">Download</th>
+                            </tr>
+                        </thead>
+                        <tbody class="bg-white dark:bg-zinc-900 divide-y divide-zinc-200 dark:divide-zinc-800 text-zinc-700 dark:text-zinc-300">
+                            {% for item in items %}
+                            <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                                <td class="px-4 py-2 text-sm">
+                                    <a href="{{ item.link }}" class="text-blue-600 dark:text-blue-400 hover:underline">{{ item.name }}</a>
+                                </td>
+                                <td class="px-4 py-2 text-sm">
+                                    {% if item.is_dir %}Folder{% else %}File{% endif %}
+                                </td>
+                                <td class="px-4 py-2 text-sm">
+                                    {% if item.is_dir %}&mdash;{% else %}{{ item.size }}{% endif %}
+                                </td>
+                                <td class="px-4 py-2 text-center">
+                                    {% if item.is_dir %}
+                                    &mdash;
+                                    {% else %}
+                                    <a
+                                        href="{{ item.link }}"
+                                        aria-label="Download {{ item.name }}"
+                                        class="bg-green-500 hover:bg-green-600 text-white px-3 py-1 rounded text-sm inline-flex items-center">
+                                        <span class="mr-1 inline-flex align-middle">{% include "icons/download.svg" %}</span>
+                                        Download
+                                    </a>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                            {% if items.is_empty() %}
+                            <tr>
+                                <td colspan="4" class="px-4 py-2 text-center text-zinc-500 dark:text-zinc-400">Empty folder.</td>
+                            </tr>
+                            {% endif %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    {% include "bss_public/bss_public_footer.html" %}
+</div>
+
+</body>
+</html>
