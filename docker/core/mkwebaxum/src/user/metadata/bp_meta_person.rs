@@ -76,6 +76,13 @@ fn normalize_starts_with(raw: Option<&str>) -> Option<String> {
     Some("#".to_string())
 }
 
+/// Lower-cased value of `starts_with`. `normalize_starts_with` guarantees it
+/// is empty, `#`, or a single ASCII letter/digit, so this is exactly the
+/// first-character filter value the queries compare against.
+fn person_first_char(starts_with: &str) -> String {
+    starts_with.to_ascii_lowercase()
+}
+
 fn extract_person_image_path(raw: Option<String>) -> String {
     let Some(raw_image) = raw else {
         return String::new();
@@ -102,7 +109,15 @@ fn extract_person_image_path(raw: Option<String>) -> String {
     raw_image
 }
 
+/// Count people matching the A-Z / digit / `#` filter.
+///
+/// The letter/digit branch is an equality on
+/// `left(lower(coalesce(mm_metadata_person_name, '')), 1)`, which is indexed
+/// by `mm_metadata_person_idx_name_first`; equality stays exact under any
+/// database collation, unlike `upper(left(...))` (never indexable) or
+/// lower-bound ranges (collation-dependent).
 async fn metadata_person_count(pool: &PgPool, starts_with: &str) -> Result<i64, sqlx::Error> {
+    let first_char = person_first_char(starts_with);
     sqlx::query_scalar(
         r#"
         select count(*)::bigint
@@ -111,16 +126,17 @@ async fn metadata_person_count(pool: &PgPool, starts_with: &str) -> Result<i64, 
             $1 = ''
             or (
                 $1 = '#'
-                and upper(left(coalesce(mm_metadata_person_name, ''), 1)) !~ '^[A-Z0-9]'
+                and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
             )
             or (
                 $1 <> '#'
-                and upper(left(coalesce(mm_metadata_person_name, ''), 1)) = $1
+                and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
             )
          )
         "#,
     )
     .bind(starts_with)
+    .bind(&first_char)
     .fetch_one(pool)
     .await
 }
@@ -131,6 +147,7 @@ async fn metadata_person_read(
     db_offset: i64,
     pagination_count: i64,
 ) -> Result<Vec<MetadataPersonRow>, sqlx::Error> {
+    let first_char = person_first_char(starts_with);
     sqlx::query_as(
         r#"
         select mm_metadata_person_guid,
@@ -141,18 +158,19 @@ async fn metadata_person_read(
             $1 = ''
             or (
                 $1 = '#'
-                and upper(left(coalesce(mm_metadata_person_name, ''), 1)) !~ '^[A-Z0-9]'
+                and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
             )
             or (
                 $1 <> '#'
-                and upper(left(coalesce(mm_metadata_person_name, ''), 1)) = $1
+                and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
             )
          )
          order by mm_metadata_person_name asc
-         limit $2 offset $3
+         limit $3 offset $4
         "#,
     )
     .bind(starts_with)
+    .bind(&first_char)
     .bind(pagination_count)
     .bind(db_offset)
     .fetch_all(pool)

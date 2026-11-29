@@ -18,12 +18,12 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_compression = { version = "0.0.273", registry = "kellnr" }
-mk_lib_database = { version = "0.0.310", registry = "kellnr" }
-mk_lib_file = { version = "0.0.284", registry = "kellnr", features = ["s3"] }
-mk_lib_logging = { version = "0.0.275", registry = "kellnr" }
-mk_lib_network = { version = "0.0.276", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.279", registry = "kellnr" }
+mk_lib_compression = { version = "0.0.274", registry = "kellnr" }
+mk_lib_database = { version = "0.0.311", registry = "kellnr" }
+mk_lib_file = { version = "0.0.285", registry = "kellnr", features = ["s3"] }
+mk_lib_logging = { version = "0.0.276", registry = "kellnr" }
+mk_lib_network = { version = "0.0.277", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.280", registry = "kellnr" }
 
 anyhow = "1.0.102"
 async-compression = { version = "0.4.42", features = ["tokio", "gzip"] }

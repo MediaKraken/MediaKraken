@@ -1,7 +1,8 @@
+database effencianc
+    look at mk_lib_database, mkwebaxum metadata queries and determine if materizlied views would be a benefit as metadata tables are sumwhat static in their data (updated once a week lets say)
 
-
-
-
+mkwebaxum
+    metadata collection 404
 
 ********** don't do  below this line**********
 

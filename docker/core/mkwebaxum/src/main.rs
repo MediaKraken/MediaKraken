@@ -560,7 +560,9 @@ async fn main() {
             get(user_metadata::bp_meta_openlibrary::user_inter_openlibrary),
         )
         .route_with_tsr(
-            "/user/metadata/openlibrary_detail/{work_id}",
+            // Catch-all: OpenLibrary keys contain a slash (e.g.
+            // `works/OL12345W`), so a single `{work_id}` segment 404s.
+            "/user/metadata/openlibrary_detail/{*work_id}",
             get(user_metadata::bp_meta_openlibrary::user_inter_openlibrary_detail),
         )
         .route_with_tsr(

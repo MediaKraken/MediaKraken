@@ -1230,6 +1230,36 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 85).await?;
     }
 
+    if version_no < 86 {
+        // The login query filters on `username` before evaluating
+        // `crypt(password, ...)`, so without this index every login
+        // seq-scans the whole table.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_axum_users_username ON mm_axum_users USING btree (username);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 86).await?;
+    }
+
+    if version_no < 87 {
+        // The person A-Z / digit filter compares the first character of the
+        // name; index that exact expression so the letter/digit buckets use
+        // an index scan instead of a seq scan. The `lower()` index cannot
+        // serve it: the query must reference the indexed expression exactly,
+        // and equality on it is exact under any database collation.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_person_idx_name_first ON mm_metadata_person USING btree (left(lower(coalesce(mm_metadata_person_name, '')), 1));"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 87).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)
