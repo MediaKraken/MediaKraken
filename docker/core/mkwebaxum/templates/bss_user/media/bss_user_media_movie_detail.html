@@ -159,6 +159,11 @@
                                 <select x-model.number="sub"
                                     aria-label="Subtitles for {{ file.file_name }}"
                                     class="max-w-[11rem] truncate rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200">
+                                    <!-- -1 = "no selection": the playback handler drops
+                                         negative indices from the start request, and
+                                         the transcoder then maps no subtitle stream
+                                         into the HLS output. -->
+                                    <option value="-1">None</option>
                                     {% for track in file.subtitle_streams %}
                                     <option value="{{ loop.index0 }}">{{ track.label }}</option>
                                     {% endfor %}

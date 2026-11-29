@@ -4,9 +4,6 @@ remote_inotify
     specify IP for api access in above json file as well
     usename, password as well in json file
 
-mkwebaxum
-    add api endpoint for remote_inotify program above
-
 
 ********** don't do  below this line**********
 

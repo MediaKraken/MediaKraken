@@ -68,6 +68,7 @@ pub mod admin {
 
 #[path = "api"]
 pub mod api {
+    pub mod bp_api_inotify;
     pub mod bp_api_title_search;
 }
 
@@ -446,6 +447,10 @@ async fn main() {
             "/api/titlesearch/{title}",
             get(api::bp_api_title_search::api_title_search),
         )
+        // Remote inotify events from the share hosts' remote_inotify
+        // program (same registration position and session-auth pattern as
+        // title search; JSON in and out).
+        .route_with_tsr("/api/inotify", post(api::bp_api_inotify::api_inotify))
         .route_with_tsr("/admin", get(admin::bp_home::admin_home))
         .route_with_tsr("/admin/backup/{page}", get(admin::bp_backup::admin_backup))
         .route_with_tsr("/admin/cron", get(admin::bp_cron::admin_cron))
