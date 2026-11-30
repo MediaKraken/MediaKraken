@@ -96,6 +96,10 @@ struct AdminS3Template<'a> {
     template_objects: &'a Vec<BrowserObject>,
     template_truncated: &'a bool,
     template_longhorn_disks: &'a Vec<mk_lib_k8s::longhorn::LonghornDiskStats>,
+    template_longhorn_node_count: &'a u64,
+    template_longhorn_total: &'a u64,
+    template_longhorn_scheduled: &'a u64,
+    template_longhorn_available: &'a u64,
     template_longhorn_error: &'a Option<String>,
     page_title: Option<String>,
     signed_in: bool,
@@ -374,6 +378,24 @@ pub async fn admin_s3(
             }
         };
 
+    let longhorn_node_count = u64::try_from(
+        longhorn_disks
+            .iter()
+            .map(|disk| disk.node.as_str())
+            .collect::<std::collections::HashSet<_>>()
+            .len(),
+    )
+    .unwrap_or(0);
+    let longhorn_total: u64 = longhorn_disks.iter().map(|disk| disk.storage_maximum).sum();
+    let longhorn_scheduled: u64 = longhorn_disks
+        .iter()
+        .map(|disk| disk.storage_scheduled)
+        .sum();
+    let longhorn_available: u64 = longhorn_disks
+        .iter()
+        .map(|disk| disk.storage_available)
+        .sum();
+
     let breadcrumbs = build_breadcrumbs(&current_prefix);
     let browse_active = selected_bucket.is_some();
     let selected_bucket_string = selected_bucket.clone().unwrap_or_default();
@@ -394,6 +416,10 @@ pub async fn admin_s3(
         template_objects: &objects,
         template_truncated: &truncated,
         template_longhorn_disks: &longhorn_disks,
+        template_longhorn_node_count: &longhorn_node_count,
+        template_longhorn_total: &longhorn_total,
+        template_longhorn_scheduled: &longhorn_scheduled,
+        template_longhorn_available: &longhorn_available,
         template_longhorn_error: &longhorn_error,
         page_title: Some("MediaKraken Admin S3".to_string()),
         signed_in: current_user.is_authenticated(),
