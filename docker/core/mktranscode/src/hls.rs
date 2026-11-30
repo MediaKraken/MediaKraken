@@ -1,19 +1,21 @@
 //! Live HLS transcode sessions.
 //!
 //! A `HlsStart` message spawns one ffmpeg process per ABR rendition, each
-//! writing a live-style HLS playlist under `HLS_ROOT/<guid>/`. A repeated
-//! `HlsStart` reuses the tracked session instead of restarting it: the
-//! playlists a browser has loaded are only coherent with the on-disk
-//! segments while the same ffmpeg children keep writing them, so a
-//! mid-playback wipe leaves the player chasing deleted segments. The one
-//! exception is a changed audio/subtitle selection (`TrackSelection`): a
-//! new selection only takes effect in new ffmpeg children, and the page
-//! that requested it is a fresh player that does not need the old
-//! segments, so such a start restarts the session. The web app serves
-//! those files to the browser through a session-authenticated route; the
-//! playlists are not cached, so the growing stream is picked up as soon
-//! as segments appear. A `HlsStop` message kills the ffmpeg children and
-//! deletes the segment directory.
+//! writing a live-style HLS playlist under `HLS_ROOT/<guid>/<selection>/`
+//! (`selection` is the track selection's directory name, see
+//! [`selection_label`]). Sessions are keyed by (media guid, selection):
+//! players watching the same file with the same selection share one
+//! transcode, while a different audio/subtitle selection gets its own
+//! ffmpeg group instead of restarting a session other players are using.
+//!
+//! A repeated `HlsStart` reuses the tracked session instead of restarting
+//! it: the playlists a browser has loaded are only coherent with the
+//! on-disk segments while the same ffmpeg children keep writing them, so
+//! a mid-playback wipe leaves the player chasing deleted segments. Every
+//! start bumps the session's player count and every `HlsStop` lowers it;
+//! the ffmpeg children are killed and the segment directory deleted only
+//! when the last player goes away, so one page closing cannot cut the
+//! stream from the others.
 //!
 //! All segments live on the shared `mkstack-hls-claim` volume: mktranscode
 //! mounts it read-write, the web app mounts it read-only. Segments are a
@@ -23,7 +25,7 @@
 use mk_lib_common::mk_lib_common_ffmpeg;
 use serde_json::Value;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
@@ -48,10 +50,24 @@ pub fn is_supported_media_path(media_path: &str) -> bool {
 /// the same numbering the web app builds its dropdowns from — not global
 /// stream indices. `None` = no selection: ffmpeg keeps its default
 /// (best audio stream, no subtitles).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TrackSelection {
     pub audio: Option<u32>,
     pub subtitle: Option<u32>,
+}
+
+/// The selection's directory name under `HLS_ROOT/<guid>/` (and the URL
+/// path segment the web app uses for the same tree): `default`, `a<n>`,
+/// `s<n>`, or `a<n>s<m>`. The web app carries a copy of this format in
+/// `/user/playback/hls/{guid}/{selection}/...`; the two must stay in
+/// sync.
+pub fn selection_label(tracks: TrackSelection) -> String {
+    match (tracks.audio, tracks.subtitle) {
+        (None, None) => "default".to_string(),
+        (Some(audio), None) => format!("a{audio}"),
+        (None, Some(subtitle)) => format!("s{subtitle}"),
+        (Some(audio), Some(subtitle)) => format!("a{audio}s{subtitle}"),
+    }
 }
 
 /// The stream-class index carried under `key` of an `HlsStart` message,
@@ -90,21 +106,30 @@ impl RenditionPlan {
     }
 }
 
-/// One ffmpeg child per ABR rendition for a single media item.
+/// One ffmpeg child per ABR rendition for a single media item and track
+/// selection.
 struct HlsSession {
     /// The exact input path every ffmpeg child was spawned with; kept on
     /// the session so exit logs say which file the child actually tried
     /// to open.
     media_path: String,
-    /// The selection the ffmpeg children were spawned with; an
-    /// `HlsStart` with a different selection restarts the session.
-    tracks: TrackSelection,
+    /// How many players are currently using this session; the ffmpeg
+    /// children and their segment directory are removed only when it
+    /// reaches zero.
+    players: u32,
     children: Vec<Child>,
 }
 
 pub struct HlsManager {
-    sessions: HashMap<Uuid, HlsSession>,
+    sessions: HashMap<(Uuid, TrackSelection), HlsSession>,
     last_sweep: Instant,
+}
+
+/// Segment directory of one session: `HLS_ROOT/<guid>/<selection>/`.
+fn session_dir(guid: &Uuid, tracks: TrackSelection) -> PathBuf {
+    Path::new(HLS_ROOT)
+        .join(guid.to_string())
+        .join(selection_label(tracks))
 }
 
 fn plan_renditions(source_height: Option<u32>) -> Vec<RenditionPlan> {
@@ -294,25 +319,27 @@ impl HlsManager {
         }
     }
 
-    /// Removes the session and its segment directory. Best effort.
-    async fn remove_session(&mut self, guid: &Uuid) {
-        if let Some(mut session) = self.sessions.remove(guid) {
+    /// Removes the session for the given (guid, selection) key and its
+    /// segment directory. Best effort.
+    async fn remove_session(&mut self, key: &(Uuid, TrackSelection)) {
+        if let Some(mut session) = self.sessions.remove(key) {
             Self::kill_session(&mut session);
         }
-        let dir = Path::new(HLS_ROOT).join(guid.to_string());
+        let dir = session_dir(&key.0, key.1);
         if let Err(error) = tokio::fs::remove_dir_all(&dir).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
-            eprintln!("mktranscode: hls cleanup failed for {guid} ({error})");
+            eprintln!("mktranscode: hls cleanup failed for {} ({error})", key.0);
         }
     }
 
-    /// Starts the HLS session for `guid`, or reuses the one already tracked
-    /// when a repeated `HlsStart` arrives with the same track selection
-    /// (the page publishes one per Play click). `source_dimensions` is the
-    /// source video size from the scanner's ffprobe pass (carried in the
-    /// `HlsStart` message); when it is absent (unprobed media), the source
-    /// is probed directly instead. Returns the path of the master playlist.
+    /// Starts the HLS session for `(guid, tracks)`, or reuses the one
+    /// already tracked when a repeated `HlsStart` arrives (the page
+    /// publishes one per Play click). Either way the session's player
+    /// count is bumped. `source_dimensions` is the source video size from
+    /// the scanner's ffprobe pass (carried in the `HlsStart` message);
+    /// when it is absent (unprobed media), the source is probed directly
+    /// instead. Returns the path of the master playlist.
     pub async fn start(
         &mut self,
         guid: Uuid,
@@ -320,29 +347,29 @@ impl HlsManager {
         source_dimensions: Option<(u32, u32)>,
         tracks: TrackSelection,
     ) -> Result<String, String> {
-        let dir = Path::new(HLS_ROOT).join(guid.to_string());
+        let key = (guid, tracks);
+        let dir = session_dir(&guid, tracks);
         let master_path = dir.join("master.m3u8");
         // Get-or-create. A Play/Try-again click must not wipe a healthy
         // session: a tracked session's files are always coherent (the
         // playlists reference only the segments that were written, whether
         // the children are still running or already finished), while a
         // restart would delete segments the browser is about to request.
-        // A different selection is the exception: the new tracks only take
-        // effect in new ffmpeg children, and the page that requested them
-        // is a fresh player, so restart.
-        let reuse = self
-            .sessions
-            .get(&guid)
-            .is_some_and(|session| session.tracks == tracks)
-            && tokio::fs::metadata(&master_path).await.is_ok();
-        if reuse {
-            eprintln!("mktranscode: hls session reused for {guid} (input {media_path})");
+        if let Some(session) = self.sessions.get_mut(&key)
+            && tokio::fs::metadata(&master_path).await.is_ok()
+        {
+            session.players += 1;
+            eprintln!(
+                "mktranscode: hls session reused for {guid} {} (player {}) (input {media_path})",
+                selection_label(tracks),
+                session.players
+            );
             return Ok(master_path.to_string_lossy().into_owned());
         }
 
-        // No tracked session (first start, or the transcode pod restarted
+        // No reusable session (first start, or the transcode pod restarted
         // and lost the in-memory map): start from a clean slate.
-        self.remove_session(&guid).await;
+        self.remove_session(&key).await;
 
         if let Err(error) = tokio::fs::create_dir_all(&dir).await {
             return Err(format!("create session directory: {error}"));
@@ -356,7 +383,7 @@ impl HlsManager {
 
         let mut session = HlsSession {
             media_path: media_path.to_string(),
-            tracks,
+            players: 1,
             children: Vec::new(),
         };
         for rendition in &renditions {
@@ -395,20 +422,24 @@ impl HlsManager {
             return Err(format!("write master playlist: {error}"));
         }
 
-        self.sessions.insert(guid, session);
+        self.sessions.insert(key, session);
         self.sweep_expired().await;
         Ok(dir.join("master.m3u8").to_string_lossy().into_owned())
     }
 
-    /// Stops the session for `guid` and deletes its segment directory.
-    /// Returns true when a live session was actually running.
-    pub async fn stop(&mut self, guid: &Uuid) -> bool {
-        let Some(mut session) = self.sessions.remove(guid) else {
+    /// Registers one player leaving the `(guid, tracks)` session. The
+    /// ffmpeg children are killed and the segment directory deleted only
+    /// when the last player goes away; other selections of the same file
+    /// are untouched. Returns true when the session was actually torn
+    /// down.
+    pub async fn stop(&mut self, guid: &Uuid, tracks: TrackSelection) -> bool {
+        let key = (*guid, tracks);
+        let Some(session) = self.sessions.get_mut(&key) else {
             // No live session (e.g. the pod restarted while the browser was
             // still playing); still remove the on-disk segments so a stale
             // page close frees the working set instead of waiting for the
             // age sweep.
-            let dir = Path::new(HLS_ROOT).join(guid.to_string());
+            let dir = session_dir(guid, tracks);
             if let Err(error) = tokio::fs::remove_dir_all(&dir).await
                 && error.kind() != std::io::ErrorKind::NotFound
             {
@@ -416,12 +447,22 @@ impl HlsManager {
             }
             return false;
         };
+        session.players = session.players.saturating_sub(1);
+        if session.players > 0 {
+            eprintln!(
+                "mktranscode: hls session for {guid} {} kept for {} more player(s)",
+                selection_label(tracks),
+                session.players
+            );
+            return false;
+        }
+        let Some(mut session) = self.sessions.remove(&key) else {
+            // Cannot happen: the count reached zero above while the
+            // session was still tracked.
+            return false;
+        };
         Self::kill_session(&mut session);
-        // The directory is removed even without a live session (e.g. the
-        // pod restarted while the browser was still playing) so a stale
-        // page close frees the working set instead of waiting for the age
-        // sweep.
-        let dir = Path::new(HLS_ROOT).join(guid.to_string());
+        let dir = session_dir(guid, tracks);
         if let Err(error) = tokio::fs::remove_dir_all(&dir).await
             && error.kind() != std::io::ErrorKind::NotFound
         {
@@ -434,12 +475,13 @@ impl HlsManager {
     /// normally (end of media) keep their segments until a stop message or
     /// the age sweep removes them.
     pub async fn reap(&mut self) {
-        for (guid, session) in self.sessions.iter_mut() {
+        for ((guid, tracks), session) in self.sessions.iter_mut() {
             session.children.retain_mut(|child| match child.try_wait() {
                 Ok(Some(status)) => {
                     eprintln!(
-                        "mktranscode: hls ffmpeg for {guid} exited with {status} \
+                        "mktranscode: hls ffmpeg for {guid} {} exited with {status} \
                          (input {})",
+                        selection_label(*tracks),
                         session.media_path
                     );
                     false
@@ -457,7 +499,10 @@ impl HlsManager {
     /// Deletes session directories that were not written to within
     /// `HLS_SWEEP_AGE`, covering stops that never arrived (browser crash,
     /// pod restart). Active sessions are protected: segment writes keep the
-    /// directory mtime fresh.
+    /// selection directory's mtime fresh. Because segments live one level
+    /// deeper than before (`HLS_ROOT/<guid>/<selection>/`), the sweep looks
+    /// at every selection directory and then removes guid directories left
+    /// empty.
     async fn sweep_expired(&mut self) {
         if self.last_sweep.elapsed() < HLS_SWEEP_INTERVAL {
             return;
@@ -470,18 +515,42 @@ impl HlsManager {
             Ok(Some(entry)) => Some(entry),
             _ => None,
         } {
-            let path = entry.path();
-            if !path.is_dir() {
+            let guid_path = entry.path();
+            if !guid_path.is_dir() {
                 continue;
             }
-            if let Some(age) = directory_age(&path).await
-                && age > HLS_SWEEP_AGE
-            {
-                eprintln!(
-                    "mktranscode: hls sweep removing stale directory {:?} (age {:?})",
-                    path, age
-                );
-                let _ = tokio::fs::remove_dir_all(&path).await;
+            let Ok(mut selections) = tokio::fs::read_dir(&guid_path).await else {
+                continue;
+            };
+            while let Some(selection) = match selections.next_entry().await {
+                Ok(Some(entry)) => Some(entry),
+                _ => None,
+            } {
+                let selection_path = selection.path();
+                if !selection_path.is_dir() {
+                    continue;
+                }
+                if let Some(age) = directory_age(&selection_path).await
+                    && age > HLS_SWEEP_AGE
+                {
+                    eprintln!(
+                        "mktranscode: hls sweep removing stale directory {:?} (age {:?})",
+                        selection_path, age
+                    );
+                    let _ = tokio::fs::remove_dir_all(&selection_path).await;
+                }
+            }
+            // Drop the guid directory once no selection is left in it; a
+            // failed read_dir just waits for the next sweep.
+            let Ok(mut remaining) = tokio::fs::read_dir(&guid_path).await else {
+                continue;
+            };
+            let empty = remaining
+                .next_entry()
+                .await
+                .is_ok_and(|entry| entry.is_none());
+            if empty {
+                let _ = tokio::fs::remove_dir(&guid_path).await;
             }
         }
     }
@@ -489,9 +558,10 @@ impl HlsManager {
     /// Terminates every running session. Used on shutdown; segment
     /// directories are left for the next consumer's age sweep.
     pub fn shutdown(&mut self) {
-        for (guid, session) in self.sessions.iter_mut() {
+        for ((guid, tracks), session) in self.sessions.iter_mut() {
             eprintln!(
-                "mktranscode: hls session {guid} terminated on shutdown (input {})",
+                "mktranscode: hls session {guid} {} terminated on shutdown (input {})",
+                selection_label(*tracks),
                 session.media_path
             );
             Self::kill_session(session);
@@ -622,6 +692,38 @@ mod tests {
         let joined = args.join(" ");
         assert!(joined.contains("-map 0:a? "));
         assert!(!joined.contains("0:s:"));
+    }
+
+    #[test]
+    fn selection_labels() {
+        assert_eq!(
+            selection_label(TrackSelection {
+                audio: None,
+                subtitle: None
+            }),
+            "default"
+        );
+        assert_eq!(
+            selection_label(TrackSelection {
+                audio: Some(1),
+                subtitle: None
+            }),
+            "a1"
+        );
+        assert_eq!(
+            selection_label(TrackSelection {
+                audio: None,
+                subtitle: Some(2)
+            }),
+            "s2"
+        );
+        assert_eq!(
+            selection_label(TrackSelection {
+                audio: Some(1),
+                subtitle: Some(2)
+            }),
+            "a1s2"
+        );
     }
 
     #[test]

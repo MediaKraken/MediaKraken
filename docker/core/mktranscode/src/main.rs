@@ -490,8 +490,25 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             json_message["Media UUID"].as_str().unwrap_or_default();
                         match uuid::Uuid::parse_str(media_uuid_str) {
                             Ok(media_uuid) => {
-                                if hls_manager.stop(&media_uuid).await {
-                                    eprintln!("mktranscode: hls session stopped for {media_uuid}");
+                                // The selection the stopping player was using
+                                // (additive keys, absent on older web apps,
+                                // in which case the default selection is
+                                // stopped).
+                                let tracks = hls::TrackSelection {
+                                    audio: hls::track_index_from_message(
+                                        &json_message,
+                                        "Audio Track",
+                                    ),
+                                    subtitle: hls::track_index_from_message(
+                                        &json_message,
+                                        "Subtitle Track",
+                                    ),
+                                };
+                                if hls_manager.stop(&media_uuid, tracks).await {
+                                    eprintln!(
+                                        "mktranscode: hls session stopped for {media_uuid} {}",
+                                        hls::selection_label(tracks)
+                                    );
                                 }
                             }
                             Err(_) => eprintln!(

@@ -125,6 +125,7 @@ pub async fn user_playback_video(
                         &media_path,
                         probe.as_ref(),
                         media_guid,
+                        &hls_selection_label(audio_track, subtitle_track),
                     )),
                     direct_mime_for_probe(probe.as_ref()).map(str::to_string),
                     track_query_for_selection(audio_track, subtitle_track),
@@ -167,14 +168,17 @@ fn playback_mode_for_media(media_path: &str, probe: Option<&serde_json::Value>) 
     }
 }
 
-/// The player source URL for a media file, by playback mode.
+/// The player source URL for a media file, by playback mode. `selection`
+/// is the validated track selection's directory label; it only matters in
+/// HLS mode, where the segment route serves one transcode per selection.
 fn media_source_for_media(
     media_path: &str,
     probe: Option<&serde_json::Value>,
     media_guid: uuid::Uuid,
+    selection: &str,
 ) -> String {
     if playback_mode_for_media(media_path, probe) == "hls" {
-        format!("/user/playback/hls/{media_guid}/master.m3u8")
+        format!("/user/playback/hls/{media_guid}/{selection}/master.m3u8")
     } else {
         format!("/user/playback/stream/{media_guid}")
     }
@@ -250,6 +254,44 @@ fn valid_hls_segment_name(name: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
         && (name.ends_with(".m3u8") || name.ends_with(".ts"))
+}
+
+/// The directory name the transcode pod writes each selection's segments
+/// under `HLS_ROOT/<guid>/` and that the segment route carries as a path
+/// segment: `default`, `a<n>`, `s<n>`, or `a<n>s<m>`. The web app is the
+/// single source of this format for the URL; mktranscode keeps its own
+/// copy of it (`hls::selection_label`) and the two must stay in sync.
+fn hls_selection_label(audio: Option<i32>, sub: Option<i32>) -> String {
+    match (audio, sub) {
+        (None, None) => "default".to_string(),
+        (Some(audio), None) => format!("a{audio}"),
+        (None, Some(sub)) => format!("s{sub}"),
+        (Some(audio), Some(sub)) => format!("a{audio}s{sub}"),
+    }
+}
+
+/// Only the selection labels `hls_selection_label` can produce are served:
+/// `default`, `a<n>`, `s<n>`, or `a<n>s<m>`.
+fn valid_hls_selection(selection: &str) -> bool {
+    if selection == "default" {
+        return true;
+    }
+    let digits = |part: &str| !part.is_empty() && part.bytes().all(|c| c.is_ascii_digit());
+    let single = |part: &str| {
+        let Some((letter, index)) = part.split_at_checked(1) else {
+            return false;
+        };
+        (letter == "a" || letter == "s") && digits(index)
+    };
+    if single(selection) {
+        return true;
+    }
+    // `a<n>s<m>`: split at the first `s`; the index before it must be
+    // non-empty, which `s_pos >= 2` enforces.
+    let Some(s_pos) = selection.find('s') else {
+        return false;
+    };
+    s_pos >= 2 && single(&selection[..s_pos]) && single(&selection[s_pos..])
 }
 
 /// Resolves the stored path and the scanner's ffprobe document for
@@ -537,6 +579,7 @@ pub async fn user_playback_hls_start(
 /// never read. A failed publish only delays cleanup (the transcode pod
 /// sweeps stale session directories by age).
 pub async fn user_playback_hls_stop(
+    State(state): State<AppState>,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Query(query): Query<PlaybackVideoQuery>,
@@ -563,22 +606,44 @@ pub async fn user_playback_hls_stop(
         )
             .into_response();
     };
+    // Resolve the selection the stopping player used, validated exactly
+    // the way the start endpoint validates it, so the stop always lowers
+    // the count of the session the start bumped. The beacon is
+    // best-effort: any resolution failure degrades to "no selection"
+    // rather than dropping the beacon.
+    let (audio_track, subtitle_track) = match resolve_media_path(&state, media_guid).await {
+        Ok((_, probe)) => {
+            let (audio_count, subtitle_count) = probe_stream_counts(probe.as_ref());
+            (
+                validate_track_index(query.audio, audio_count),
+                validate_track_index(query.sub, subtitle_count),
+            )
+        }
+        Err(_) => (None, None),
+    };
 
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
             Ok(connection) => connection,
             Err(_) => return (StatusCode::OK, Json(json!({"ok": false}))).into_response(),
         };
+    let mut message = json!({
+        "Type": "FFMPEG",
+        "Subtype": "HlsStop",
+        "Media UUID": media_guid,
+    });
+    // Additive keys: existing mktranscode builds ignore them.
+    if let Some(audio_track) = audio_track {
+        message["Audio Track"] = json!(audio_track);
+    }
+    if let Some(subtitle_track) = subtitle_track {
+        message["Subtitle Track"] = json!(subtitle_track);
+    }
     let publish_ok = matches!(
         mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
             &rabbit_connection,
             "mktranscode",
-            json!({
-                "Type": "FFMPEG",
-                "Subtype": "HlsStop",
-                "Media UUID": media_guid,
-            })
-            .to_string(),
+            message.to_string(),
         )
         .await,
         Ok(())
@@ -593,7 +658,7 @@ pub async fn user_playback_hls_stop(
 pub async fn user_playback_hls_segment(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
-    Path((media_guid, file_name)): Path<(uuid::Uuid, String)>,
+    Path((media_guid, selection, file_name)): Path<(uuid::Uuid, String, String)>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
@@ -611,11 +676,11 @@ pub async fn user_playback_hls_segment(
         return (StatusCode::UNAUTHORIZED, Html(reply_html)).into_response();
     }
 
-    if !valid_hls_segment_name(&file_name) {
+    if !valid_hls_selection(&selection) || !valid_hls_segment_name(&file_name) {
         return (StatusCode::BAD_REQUEST, Html(String::from("Bad request"))).into_response();
     }
 
-    let file_path = format!("{HLS_ROOT}/{media_guid}/{file_name}");
+    let file_path = format!("{HLS_ROOT}/{media_guid}/{selection}/{file_name}");
     let Ok(file_metadata) = tokio::fs::metadata(&file_path).await else {
         return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
     };
@@ -873,6 +938,27 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn selection_labels() {
+        assert_eq!(hls_selection_label(None, None), "default");
+        assert_eq!(hls_selection_label(Some(1), None), "a1");
+        assert_eq!(hls_selection_label(None, Some(2)), "s2");
+        assert_eq!(hls_selection_label(Some(1), Some(2)), "a1s2");
+    }
+
+    #[test]
+    fn selection_validation() {
+        for selection in ["default", "a0", "a1", "s0", "s2", "a1s2", "a12s3"] {
+            assert!(valid_hls_selection(selection), "{selection} should pass");
+        }
+        for selection in [
+            "", "a", "s", "as", "a1s", "as1", "b1", "a1b2", "a-1", "a 1", "a1.s2", "default/",
+            "../", "a1s2s3", "s1a2",
+        ] {
+            assert!(!valid_hls_selection(selection), "{selection} should fail");
+        }
+    }
+
     /// A minimal ffprobe document with the given `format_name` and streams.
     fn probe_with_format(format_name: &str, streams: serde_json::Value) -> serde_json::Value {
         json!({
@@ -1073,12 +1159,31 @@ mod tests {
         // A .mkv that probes as MP4 plays direct; a .mkv that probes as
         // Matroska transcodes — the extension never decides.
         assert_eq!(
-            media_source_for_media("/mediakraken/metadata/m/x.mkv", Some(&mp4), guid),
+            media_source_for_media(
+                "/mediakraken/metadata/m/x.mkv",
+                Some(&mp4),
+                guid,
+                &hls_selection_label(Some(1), Some(2))
+            ),
             format!("/user/playback/stream/{guid}")
         );
         assert_eq!(
-            media_source_for_media("/mediakraken/metadata/m/x.mkv", Some(&mkv), guid),
-            format!("/user/playback/hls/{guid}/master.m3u8")
+            media_source_for_media(
+                "/mediakraken/metadata/m/x.mkv",
+                Some(&mkv),
+                guid,
+                &hls_selection_label(Some(1), Some(2))
+            ),
+            format!("/user/playback/hls/{guid}/a1s2/master.m3u8")
+        );
+        assert_eq!(
+            media_source_for_media(
+                "/mediakraken/metadata/m/x.mkv",
+                Some(&mkv),
+                guid,
+                &hls_selection_label(None, None)
+            ),
+            format!("/user/playback/hls/{guid}/default/master.m3u8")
         );
     }
 
