@@ -5,7 +5,7 @@ mkwebaxum
     move all added db queries to mk_lib_database so queries can be reused across apps
     https://mk.mediakraken.media/user/metadata/collection/1 500
     can we get more detail that just the url?  {"level":"error","message":"HTTP 500 response","method":"GET","module":"mkwebapp::loki_errors","path":"/user/metadata/collection/1","status":500} 
-    admin  - monitoring..........add resources section, show all nodes in cluster, whether control or worker, then cpu/mem usage, cpu/mem available, cpu/mem requested
+    admin button should only show up when a user is signed in.......and is flagged as admin
 
 ********** don't do  below this line**********
 

@@ -94,6 +94,16 @@ pub mod filters {
     }
 
     #[askama::filter_fn]
+    pub fn cpu_format<T: std::fmt::Display>(
+        s: T,
+        _env: &dyn askama::Values,
+    ) -> askama::Result<String> {
+        let raw = s.to_string();
+        let millis: u64 = raw.parse().unwrap_or(0);
+        Ok(format!("{:.1} cores", millis as f64 / 1000.0))
+    }
+
+    #[askama::filter_fn]
     pub fn unquote_json<T: std::fmt::Display>(
         s: T,
         _env: &dyn askama::Values,

@@ -2,3 +2,4 @@
 #![allow(unused_assignments)]
 #![expect(unused)]
 pub mod longhorn;
+pub mod resources;

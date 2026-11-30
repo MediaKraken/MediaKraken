@@ -1,0 +1,40 @@
+# The webapp (namespace mediakraken, Pod runs as the default ServiceAccount
+# because the Deployment sets no serviceAccountName) reads cluster node
+# resources via the Kubernetes API for the admin Monitoring page:
+#   GET /api/v1/nodes
+#   GET /api/v1/pods
+#   GET /apis/metrics.k8s.io/v1beta1/nodes
+# This grants that read-only access and nothing more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mkstack-webapp-node-resources
+rules:
+  - apiGroups:
+      - ""
+    resources:
+      - nodes
+      - pods
+    verbs:
+      - get
+      - list
+  - apiGroups:
+      - metrics.k8s.io
+    resources:
+      - nodes
+    verbs:
+      - get
+      - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mkstack-webapp-node-resources
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: mediakraken
+roleRef:
+  kind: ClusterRole
+  name: mkstack-webapp-node-resources
+  apiGroup: rbac.authorization.k8s.io

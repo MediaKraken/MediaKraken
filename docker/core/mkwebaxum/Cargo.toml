@@ -21,7 +21,7 @@ opt-level = 2
 mk_lib_common = { version = "0.0.281", registry = "kellnr" }
 mk_lib_database = { version = "0.0.317", registry = "kellnr" }
 mk_lib_hardware = { version = "0.0.287", registry = "kellnr" }
-mk_lib_k8s = { version = "0.0.7", registry = "kellnr" }
+mk_lib_k8s = { version = "0.0.11", registry = "kellnr" }
 mk_lib_logging = { version = "0.0.282", registry = "kellnr" }
 mk_lib_metadata = { version = "0.0.294", registry = "kellnr" }
 mk_lib_network = { version = "0.0.283", registry = "kellnr" }

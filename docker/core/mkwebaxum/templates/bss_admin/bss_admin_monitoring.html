@@ -1,26 +1,117 @@
 <!DOCTYPE html>
 <html lang="en">
 {% include "bss_include_header.html" %}
+
 <body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">
 
 <div class="flex min-h-screen flex-col">
-    {% include "bss_user/bss_user_include_menu.html" %}
+  {% include "bss_user/bss_user_include_menu.html" %}
 
-    <div class="flex flex-1">
-        {% include "bss_admin/bss_admin_include_menu.html" %}
+  <div class="flex flex-1">
+    {% include "bss_admin/bss_admin_include_menu.html" %}
 
-        <!-- Main content -->
-        <main class="flex-1 p-4">
+    <!-- Main content -->
+    <main class="flex-1 p-6">
 
-            <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 shadow rounded-lg p-6">
-                <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">Monitoring</h2>
-                <p class="mt-2 text-sm text-zinc-500 dark:text-zinc-400">Nothing to show here yet.</p>
-            </div>
+      <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow">
 
-        </main>
-    </div>
+        <!-- Header -->
+        <div class="border-b border-zinc-200 dark:border-zinc-800 p-4 space-y-1">
+          <h1 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            Monitoring
+          </h1>
+          {% if let Some(error) = template_error %}
+          <p class="text-sm text-red-600 dark:text-red-400">
+            <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>
+            {{ error }}
+          </p>
+          {% endif %}
+        </div>
 
-    {% include "bss_public/bss_public_footer.html" %}
+        <!-- Cluster resources -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            Cluster Resources
+          </h2>
+
+          <div class="overflow-x-auto">
+            <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+              <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                  <th class="px-3 py-2">Node</th>
+                  <th class="px-3 py-2">Role</th>
+                  <th class="px-3 py-2 text-right">CPU Usage</th>
+                  <th class="px-3 py-2 text-right">CPU Available</th>
+                  <th class="px-3 py-2 text-right">CPU Requested</th>
+                  <th class="px-3 py-2 text-right">Memory Usage</th>
+                  <th class="px-3 py-2 text-right">Memory Available</th>
+                  <th class="px-3 py-2 text-right">Memory Requested</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {% for node in template_nodes %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <td class="px-3 py-2 font-medium text-zinc-900 dark:text-zinc-100">{{ node.name }}</td>
+                  <td class="px-3 py-2">
+                    {% if node.role.as_str() == "control-plane" %}
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/40 dark:text-indigo-300">
+                      control-plane
+                    </span>
+                    {% else %}
+                    <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                      worker
+                    </span>
+                    {% endif %}
+                  </td>
+                  <td class="px-3 py-2 text-right">
+                    {% if let Some(usage) = node.cpu_usage %}
+                    {{ usage|cpu_format }}
+                    {% else %}
+                    <span class="text-zinc-400">&mdash;</span>
+                    {% endif %}
+                  </td>
+                  <td class="px-3 py-2 text-right">{{ node.cpu_allocatable|cpu_format }}</td>
+                  <td class="px-3 py-2 text-right">{{ node.cpu_requested|cpu_format }}</td>
+                  <td class="px-3 py-2 text-right">
+                    {% if let Some(usage) = node.mem_usage %}
+                    {{ usage|byte_format }}
+                    {% else %}
+                    <span class="text-zinc-400">&mdash;</span>
+                    {% endif %}
+                  </td>
+                  <td class="px-3 py-2 text-right">{{ node.mem_allocatable|byte_format }}</td>
+                  <td class="px-3 py-2 text-right">{{ node.mem_requested|byte_format }}</td>
+                </tr>
+                {% endfor %}
+                {% if template_nodes.is_empty() %}
+                <tr>
+                  <td colspan="8" class="px-3 py-4 text-center text-zinc-500 dark:text-zinc-400">
+                    No node data available.
+                  </td>
+                </tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+
+          {% if !template_usage_available && !template_nodes.is_empty() %}
+          <p class="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            {% if let Some(reason) = template_usage_error %}
+            Live usage columns show &mdash;: {{ reason }}
+            {% else %}
+            Live usage columns show &mdash; because the metrics.k8s.io API (metrics-server) is
+            not available in this cluster.
+            {% endif %}
+          </p>
+          {% endif %}
+        </div>
+
+      </section>
+
+    </main>
+  </div>
+
+  {% include "bss_public/bss_public_footer.html" %}
 </div>
 
 </body>
