@@ -18,10 +18,10 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.311", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.276", registry = "kellnr" }
-mk_lib_network = { version = "0.0.277", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.280", registry = "kellnr" }
+mk_lib_database = { version = "0.0.317", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.282", registry = "kellnr" }
+mk_lib_network = { version = "0.0.283", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.286", registry = "kellnr" }
 
 chrono = { version = "0.4.45", features = ["serde"] }
 ipnet = "2.11.0"

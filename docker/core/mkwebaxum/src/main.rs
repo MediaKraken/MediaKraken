@@ -355,6 +355,11 @@ async fn rate_limit_auth(State(state): State<AppState>, req: Request, next: Next
 
 #[tokio::main]
 async fn main() {
+    // The dependency graph links both the `ring` and `aws-lc-rs` rustls
+    // crypto providers (e.g. kube's reqwest stack vs. the AWS SDK), so rustls
+    // cannot pick one automatically and would panic on first TLS use. Install
+    // the process-level default before anything touches TLS.
+    let _ = rustls::crypto::ring::default_provider().install_default();
     // Capture tracing events on stdout (RUST_LOG, default "info") and forward
     // every ERROR-level event to Loki, so endpoint failures reach the log
     // backend with their actual cause.

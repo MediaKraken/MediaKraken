@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_k8s"
-version = "0.0.1"
+version = "0.0.7"
 edition = "2024"
 
 [profile.release]

@@ -115,6 +115,52 @@
         </div>
       </div>
 
+      <!-- Longhorn disks -->
+      <div class="border-t border-zinc-200 dark:border-zinc-800 p-6">
+        <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+          Longhorn Disks
+        </h2>
+
+        {% if let Some(error) = template_longhorn_error %}
+        <p class="text-sm text-red-600 dark:text-red-400 mb-3">
+          <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>
+          {{ error }}
+        </p>
+        {% endif %}
+
+        <div class="overflow-x-auto">
+          <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+            <thead class="bg-zinc-50 dark:bg-zinc-800">
+              <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                <th class="px-3 py-2">Node</th>
+                <th class="px-3 py-2">Disk</th>
+                <th class="px-3 py-2 text-right">Total</th>
+                <th class="px-3 py-2 text-right">Scheduled</th>
+                <th class="px-3 py-2 text-right">Available</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+              {% for disk in template_longhorn_disks %}
+              <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                <td class="px-3 py-2 font-medium text-zinc-900 dark:text-zinc-100">{{ disk.node }}</td>
+                <td class="px-3 py-2">{{ disk.disk_id }}</td>
+                <td class="px-3 py-2 text-right">{{ disk.storage_maximum|byte_format }}</td>
+                <td class="px-3 py-2 text-right">{{ disk.storage_scheduled|byte_format }}</td>
+                <td class="px-3 py-2 text-right">{{ disk.storage_available|byte_format }}</td>
+              </tr>
+              {% endfor %}
+              {% if template_longhorn_disks.is_empty() %}
+              <tr>
+                <td colspan="5" class="px-3 py-4 text-center text-zinc-500 dark:text-zinc-400">
+                  No disks reported.
+                </td>
+              </tr>
+              {% endif %}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- Browser -->
       {% if template_browse_active %}
       <div class="border-t border-zinc-200 dark:border-zinc-800 p-6">

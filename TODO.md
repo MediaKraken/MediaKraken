@@ -1,6 +1,10 @@
 database effenciancy
     look at mk_lib_database, mkwebaxum metadata queries and determine if materizlied views would be a benefit as metadata tables are sumwhat static in their data (updated once a week lets say)
 
+mkwebaxum
+    move all added db queries to mk_lib_database so queries can be reused across apps
+
+
 ********** don't do  below this line**********
 
 show search_path

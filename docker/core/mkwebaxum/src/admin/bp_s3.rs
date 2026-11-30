@@ -95,6 +95,8 @@ struct AdminS3Template<'a> {
     template_folders: &'a Vec<BrowserFolder>,
     template_objects: &'a Vec<BrowserObject>,
     template_truncated: &'a bool,
+    template_longhorn_disks: &'a Vec<mk_lib_k8s::longhorn::LonghornDiskStats>,
+    template_longhorn_error: &'a Option<String>,
     page_title: Option<String>,
     signed_in: bool,
 }
@@ -360,6 +362,18 @@ pub async fn admin_s3(
         None => (None, None),
     };
 
+    let (longhorn_disks, longhorn_error) =
+        match mk_lib_k8s::longhorn::mk_k8s_longhorn_disk_stats().await {
+            Ok(disks) => (disks, None),
+            Err(err) => {
+                tracing::warn!(error = %err, "failed to read Longhorn node disk stats");
+                (
+                    Vec::new(),
+                    Some("Unable to query Longhorn storage stats".to_string()),
+                )
+            }
+        };
+
     let breadcrumbs = build_breadcrumbs(&current_prefix);
     let browse_active = selected_bucket.is_some();
     let selected_bucket_string = selected_bucket.clone().unwrap_or_default();
@@ -379,6 +393,8 @@ pub async fn admin_s3(
         template_folders: &folders,
         template_objects: &objects,
         template_truncated: &truncated,
+        template_longhorn_disks: &longhorn_disks,
+        template_longhorn_error: &longhorn_error,
         page_title: Some("MediaKraken Admin S3".to_string()),
         signed_in: current_user.is_authenticated(),
     };

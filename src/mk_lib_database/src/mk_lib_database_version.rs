@@ -2,7 +2,7 @@ use crate::mk_lib_database_postgresql;
 use crate::mk_lib_database_version_schema;
 use tokio::time::{Duration, sleep};
 
-pub static DATABASE_VERSION: i32 = 85;
+pub static DATABASE_VERSION: i32 = 87;
 
 pub async fn mk_lib_database_postgresql_version(
     sqlx_pool: &sqlx::PgPool,
@@ -50,9 +50,11 @@ pub async fn mk_lib_database_version_check(
         return Err(sqlx::Error::PoolTimedOut);
     }
 
-    // start version check
+    // start version check. The database is acceptable when it is at the
+    // compiled version or newer (DATABASE_VERSION <= version_no); only a
+    // database older than the compiled version triggers an upgrade or wait.
     let version_no: i32 = mk_lib_database_version(sqlx_pool).await?;
-    let mut version_match: bool = DATABASE_VERSION == version_no;
+    let mut version_match: bool = DATABASE_VERSION <= version_no;
 
     if !version_match {
         if update_schema {
@@ -66,7 +68,7 @@ pub async fn mk_lib_database_version_check(
             while start_wait.elapsed() < version_wait_timeout {
                 sleep(Duration::from_secs(5)).await;
                 let current_version: i32 = mk_lib_database_version(sqlx_pool).await?;
-                if DATABASE_VERSION == current_version {
+                if DATABASE_VERSION <= current_version {
                     version_match = true;
                     break;
                 }

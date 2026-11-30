@@ -1,0 +1,32 @@
+# The webapp (namespace mediakraken, Pod runs as the default ServiceAccount
+# because the Deployment sets no serviceAccountName) reads Longhorn node
+# storage stats via the Kubernetes API for the admin Storage page:
+#   GET /apis/longhorn.io/v1beta2/namespaces/longhorn-system/nodes
+# This grants that read-only access and nothing more.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mkstack-webapp-longhorn-nodes
+  namespace: longhorn-system
+rules:
+  - apiGroups:
+      - longhorn.io
+    resources:
+      - nodes
+    verbs:
+      - get
+      - list
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mkstack-webapp-longhorn-nodes
+  namespace: longhorn-system
+subjects:
+  - kind: ServiceAccount
+    name: default
+    namespace: mediakraken
+roleRef:
+  kind: Role
+  name: mkstack-webapp-longhorn-nodes
+  apiGroup: rbac.authorization.k8s.io
