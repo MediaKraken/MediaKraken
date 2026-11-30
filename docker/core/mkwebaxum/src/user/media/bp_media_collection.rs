@@ -11,7 +11,7 @@ use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use mk_lib_common::mk_lib_common_pagination;
 use serde::Deserialize;
-use sqlx::{FromRow, postgres::PgPool};
+use sqlx::postgres::PgPool;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
@@ -26,12 +26,10 @@ struct TemplateError500Context {
     signed_in: bool,
 }
 
-#[derive(Debug, Deserialize, FromRow)]
-struct MetadataCollectionRow {
-    mm_metadata_collection_guid: uuid::Uuid,
-    mm_metadata_collection_name: String,
-    mm_metadata_collection_imagelocal_json: serde_json::Value,
-}
+/// One collection row on the list page (provided by the database library).
+type MetadataCollectionRow =
+    mk_lib_database::database_metadata::mk_lib_database_metadata_collection::
+        DBMetaCollectionFilterList;
 
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_movie_collection.html")]
@@ -48,6 +46,7 @@ struct TemplateMediaCollectionContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -80,35 +79,9 @@ fn normalize_starts_with(raw: Option<&str>) -> Option<String> {
 /// scan is fine and no index is added.
 async fn metadata_collection_count(pool: &PgPool, starts_with: &str) -> Result<i64, sqlx::Error> {
     let first_char = starts_with.to_ascii_lowercase();
-    sqlx::query_scalar(
-        r#"
-        select count(*)::bigint
-          from mm_metadata_collection
-         where (
-            $1 = ''
-            or (
-                $1 = '#'
-                and left(lower(case
-                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
-                    then coalesce(mm_metadata_collection_name->>'name', '')
-                    else coalesce(mm_metadata_collection_name #>> '{}', '')
-                end), 1) !~ '^[a-z0-9]'
-            )
-            or (
-                $1 <> '#'
-                and left(lower(case
-                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
-                    then coalesce(mm_metadata_collection_name->>'name', '')
-                    else coalesce(mm_metadata_collection_name #>> '{}', '')
-                end), 1) = $2
-            )
-         )
-        "#,
-    )
-    .bind(starts_with)
-    .bind(&first_char)
-    .fetch_one(pool)
-    .await
+    mk_lib_database::database_metadata::mk_lib_database_metadata_collection::
+        mk_lib_database_metadata_collection_filter_count(pool, starts_with, &first_char)
+        .await
 }
 
 async fn metadata_collection_read(
@@ -118,45 +91,15 @@ async fn metadata_collection_read(
     pagination_count: i64,
 ) -> Result<Vec<MetadataCollectionRow>, sqlx::Error> {
     let first_char = starts_with.to_ascii_lowercase();
-    sqlx::query_as(
-        r#"
-        select mm_metadata_collection_guid,
-               case
-                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
-                    then coalesce(mm_metadata_collection_name->>'name', '')
-                    else coalesce(mm_metadata_collection_name #>> '{}', '')
-                end as mm_metadata_collection_name,
-               mm_metadata_collection_imagelocal_json
-          from mm_metadata_collection
-         where (
-            $1 = ''
-            or (
-                $1 = '#'
-                and left(lower(case
-                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
-                    then coalesce(mm_metadata_collection_name->>'name', '')
-                    else coalesce(mm_metadata_collection_name #>> '{}', '')
-                end), 1) !~ '^[a-z0-9]'
-            )
-            or (
-                $1 <> '#'
-                and left(lower(case
-                    when jsonb_typeof(mm_metadata_collection_name) = 'object'
-                    then coalesce(mm_metadata_collection_name->>'name', '')
-                    else coalesce(mm_metadata_collection_name #>> '{}', '')
-                end), 1) = $2
-            )
-         )
-         order by mm_metadata_collection_name asc
-         limit $3 offset $4
-        "#,
-    )
-    .bind(starts_with)
-    .bind(&first_char)
-    .bind(pagination_count)
-    .bind(db_offset)
-    .fetch_all(pool)
-    .await
+    mk_lib_database::database_metadata::mk_lib_database_metadata_collection::
+        mk_lib_database_metadata_collection_filter_read(
+            pool,
+            starts_with,
+            &first_char,
+            db_offset,
+            pagination_count,
+        )
+        .await
 }
 
 pub async fn user_media_collection(
@@ -194,7 +137,8 @@ pub async fn user_media_collection(
         .await
         {
             Ok(total) => total,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "collection filter count query failed");
                 let template = TemplateError500Context {
                     is_admin: false,
                     signed_in: current_user.is_authenticated(),
@@ -224,7 +168,8 @@ pub async fn user_media_collection(
         .await
         {
             Ok(rows) => rows,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "collection filter read query failed");
                 let template = TemplateError500Context {
                     is_admin: false,
                     signed_in: current_user.is_authenticated(),
@@ -239,6 +184,8 @@ pub async fn user_media_collection(
         let template_data_exists = !collection_list.is_empty();
         let page_usize = page as usize;
         let template = TemplateMediaCollectionContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &collection_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -257,18 +204,13 @@ pub async fn user_media_collection(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaCollectionDetailRow {
-    mm_metadata_collection_json: serde_json::Value,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_movie_collection_detail.html")]
 struct TemplateMediaCollectionDetailContext {
     template_data: serde_json::Value,
     template_data_exists: bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_collection_detail(
@@ -292,16 +234,9 @@ pub async fn user_media_collection_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaCollectionDetailRow>(
-            r#"select mm_metadata_collection_json,
-                      COALESCE(mm_metadata_collection_imagelocal->>'Poster',
-                               mm_metadata_collection_imagelocal->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_collection
-               where mm_metadata_collection_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_collection::
+            mk_lib_database_metadata_collection_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::collection(
                 &row.mm_metadata_collection_json,
@@ -313,7 +248,8 @@ pub async fn user_media_collection_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "collection detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -321,6 +257,8 @@ pub async fn user_media_collection_detail(
             }
         };
         let template = TemplateMediaCollectionDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             template_data_exists: true,
             page_title: Some("MediaKraken Collection Detail".to_string()),

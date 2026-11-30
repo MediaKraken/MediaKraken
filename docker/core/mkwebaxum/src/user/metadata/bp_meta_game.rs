@@ -38,6 +38,7 @@ struct TemplateMetaGameContext<'a> {
     pub status_options: &'a Vec<FilterOption>,
     pub genre_options: &'a Vec<FilterOption>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -189,89 +190,11 @@ aria-label="Next">&raquo;</a></li>"#,
 /// `gi_gc_category` is selected as NULL because the live schema has no
 /// such column (the shared-lib query referencing it fails at plan time,
 /// so the list lives here, same approach as the media movie list).
-#[derive(Debug, sqlx::FromRow)]
-struct MetaGameListRow {
-    gi_game_info_id: uuid::Uuid,
-    gi_game_info_name: String,
-    gi_year: Option<String>,
-    gs_game_system_name: String,
-    gi_gc_category: Option<String>,
-}
-
-/// Count games using the list filters (`starts_with` is "", "#", or a
-/// single letter; an empty status disables the status filter).
-async fn meta_game_filter_count(
-    sqlx_pool: &PgPool,
-    starts_with: &str,
-    status_filter: &str,
-) -> Result<i64, sqlx::Error> {
-    let row: (i64,) = sqlx::query_as(
-        r#"select count(*)
-           from mm_metadata_game_software_info
-           where (
-                $1 = ''
-                or ($1 = '#' and left(lower(gi_game_info_name), 1) !~ '^[a-z0-9]$')
-                or ($1 <> '#' and lower(gi_game_info_name) like lower($1) || '%')
-              )
-           and (
-                $2 = ''
-                or ($2 = 'favorite' and coalesce((gi_game_info_json->'user_status'->>'favorite')::boolean, false))
-                or ($2 = 'watched' and coalesce((gi_game_info_json->'user_status'->>'watched')::boolean, false))
-                or ($2 = 'unwatched' and not coalesce((gi_game_info_json->'user_status'->>'watched')::boolean, false))
-                or ($2 = 'good' and coalesce((gi_game_info_json->'user_status'->>'good')::boolean, false))
-                or ($2 = 'bad' and coalesce((gi_game_info_json->'user_status'->>'bad')::boolean, false))
-                or ($2 = 'trash' and coalesce((gi_game_info_json->'user_status'->>'trash')::boolean, false))
-              )"#,
-    )
-    .bind(starts_with)
-    .bind(status_filter)
-    .fetch_one(sqlx_pool)
-    .await?;
-    Ok(row.0)
-}
-
-/// Read games using the list filters, name ordered, paginated.
-async fn meta_game_filter_read(
-    sqlx_pool: &PgPool,
-    starts_with: &str,
-    status_filter: &str,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<MetaGameListRow>, sqlx::Error> {
-    let rows: Vec<MetaGameListRow> = sqlx::query_as(
-        r#"select gi.gi_game_info_id,
-           coalesce(gi.gi_game_info_name, '') as gi_game_info_name,
-           gi.gi_game_info_json->'machine'->>'year' as gi_year,
-           coalesce(gs.gs_game_system_name, '') as gs_game_system_name,
-           null::text as gi_gc_category
-           from mm_metadata_game_software_info gi
-           left join mm_metadata_game_systems_info gs
-             on gs.gs_game_system_id = gi.gi_game_info_system_id
-           where (
-                $1 = ''
-                or ($1 = '#' and left(lower(gi.gi_game_info_name), 1) !~ '^[a-z0-9]$')
-                or ($1 <> '#' and lower(gi.gi_game_info_name) like lower($1) || '%')
-              )
-           and (
-                $2 = ''
-                or ($2 = 'favorite' and coalesce((gi.gi_game_info_json->'user_status'->>'favorite')::boolean, false))
-                or ($2 = 'watched' and coalesce((gi.gi_game_info_json->'user_status'->>'watched')::boolean, false))
-                or ($2 = 'unwatched' and not coalesce((gi.gi_game_info_json->'user_status'->>'watched')::boolean, false))
-                or ($2 = 'good' and coalesce((gi.gi_game_info_json->'user_status'->>'good')::boolean, false))
-                or ($2 = 'bad' and coalesce((gi.gi_game_info_json->'user_status'->>'bad')::boolean, false))
-                or ($2 = 'trash' and coalesce((gi.gi_game_info_json->'user_status'->>'trash')::boolean, false))
-              )
-           order by lower(coalesce(gi.gi_game_info_name, '')), gi_year, gi.gi_game_info_id
-           offset $3 limit $4"#,
-    )
-    .bind(starts_with)
-    .bind(status_filter)
-    .bind(offset)
-    .bind(limit)
-    .fetch_all(sqlx_pool)
-    .await?;
-    Ok(rows)
-}
+/// One game row on the metadata game list page (provided by the database
+/// library; the shared-lib queries there still reference the nonexistent
+/// `gi_gc_category` column).
+type MetaGameListRow =
+    mk_lib_database::database_metadata::mk_lib_database_metadata_game::DBMetaGameFilterList;
 
 pub async fn user_metadata_game(
     State(state): State<AppState>,
@@ -305,18 +228,23 @@ pub async fn user_metadata_game(
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let starts_with_value = starts_with.clone().unwrap_or_default();
         let status_value = status_filter.clone().unwrap_or_default();
-        let total_items: i64 =
-            match meta_game_filter_count(&state.sqlx_pool_ro, &starts_with_value, &status_value)
-                .await
-            {
-                Ok(total) => total,
-                Err(_) => {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Html(String::from("Internal server error")).into_response(),
-                    );
-                }
-            };
+        let total_items: i64 = match mk_lib_database::database_metadata::
+            mk_lib_database_metadata_game::mk_lib_database_metadata_game_filter_count(
+                &state.sqlx_pool_ro,
+                &starts_with_value,
+                &status_value,
+            )
+            .await
+        {
+            Ok(total) => total,
+            Err(error) => {
+                tracing::error!(%error, "game filter count query failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")).into_response(),
+                );
+            }
+        };
         let pagination_html = build_game_pagination(
             total_items,
             page,
@@ -326,17 +254,19 @@ pub async fn user_metadata_game(
             status_filter.as_deref(),
         )
         .unwrap();
-        let game_list = match meta_game_filter_read(
-            &state.sqlx_pool_ro,
-            &starts_with_value,
-            &status_value,
-            db_offset,
-            pagination_count,
-        )
-        .await
+        let game_list = match mk_lib_database::database_metadata::
+            mk_lib_database_metadata_game::mk_lib_database_metadata_game_filter_read(
+                &state.sqlx_pool_ro,
+                &starts_with_value,
+                &status_value,
+                db_offset,
+                pagination_count,
+            )
+            .await
         {
             Ok(list) => list,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "game filter read query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -387,6 +317,8 @@ pub async fn user_metadata_game(
         }
         let page_usize = page as usize;
         let template = TemplateMetaGameContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &game_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -408,19 +340,12 @@ pub async fn user_metadata_game(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MetaGameDetailRow {
-    gi_game_info_json: serde_json::Value,
-    game_name: String,
-    platform: String,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_game_detail.html")]
 struct TemplateMetaGameDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_game_detail(
@@ -444,20 +369,9 @@ pub async fn user_metadata_game_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MetaGameDetailRow>(
-            r#"select gi.gi_game_info_json,
-                      COALESCE(gi.gi_game_info_name, '') as game_name,
-                      COALESCE(gs.gs_game_system_name, '') as platform,
-                      COALESCE(gi.gi_game_info_localimage->>'Poster',
-                               gi.gi_game_info_localimage->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_game_software_info gi
-               left join mm_metadata_game_systems_info gs
-                 on gs.gs_game_system_id = gi.gi_game_info_system_id
-               where gi.gi_game_info_id = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_game::
+            mk_lib_database_metadata_game_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::game(
                 &row.gi_game_info_json,
@@ -471,7 +385,8 @@ pub async fn user_metadata_game_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "game detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -479,6 +394,8 @@ pub async fn user_metadata_game_detail(
             }
         };
         let template = TemplateMetaGameDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Metadata Game Detail".to_string()),
         };

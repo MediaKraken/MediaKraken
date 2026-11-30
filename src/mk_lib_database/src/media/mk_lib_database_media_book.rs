@@ -69,3 +69,35 @@ pub async fn mk_lib_database_media_book_count(
         Ok(row.0)
     }
 }
+
+/// Read the book metadata titles that have local media, name ordered,
+/// paginated. The cover is the local poster path prefixed with
+/// `/metadata`; `''` means no cover.
+///
+/// The pre-existing `mk_lib_database_media_book_read` does not select the
+/// cover column and searches with the pgroonga operator, so it cannot be
+/// used for the media book list.
+pub async fn mk_lib_database_media_book_list(
+    sqlx_pool: &sqlx::PgPool,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMediaBookList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select b.mm_metadata_book_guid,
+           b.mm_metadata_book_name,
+           CASE WHEN COALESCE(b.mm_metadata_book_localimage->>'Poster',
+                             b.mm_metadata_book_localimage->'Images'->>'Poster', '') = ''
+                THEN ''
+                ELSE '/metadata' || COALESCE(b.mm_metadata_book_localimage->>'Poster',
+                                             b.mm_metadata_book_localimage->'Images'->>'Poster')
+           END as mm_metadata_book_cover
+           from mm_metadata_book b, mm_media m
+           where m.mm_media_metadata_guid = b.mm_metadata_book_guid
+           order by LOWER(b.mm_metadata_book_name)
+           offset $1 limit $2"#,
+    )
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}

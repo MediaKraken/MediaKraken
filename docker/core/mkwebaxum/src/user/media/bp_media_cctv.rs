@@ -28,6 +28,7 @@ struct TemplateCctvContext<'a> {
     template_data: &'a Vec<TemplateCctvCamera>,
     template_data_exists: &'a bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_cctv(
@@ -56,6 +57,8 @@ pub async fn user_media_cctv(
             template_data_exists = true;
         }
         let template = TemplateCctvContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &camera_list,
             template_data_exists: &template_data_exists,
             page_title: Some("MediaKraken CCTV".to_string()),

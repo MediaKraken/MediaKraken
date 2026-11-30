@@ -30,6 +30,7 @@ struct TemplateMediaTVContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_tv(
@@ -59,13 +60,20 @@ pub async fn user_media_tv(
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let total_pages: i64 =
-        mk_lib_database::database_media::mk_lib_database_media_tv::mk_lib_database_media_tv_count(
-            &state.sqlx_pool_ro,
-            String::new(),
-        )
-        .await
-        .unwrap();
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+            match mk_lib_database::database_media::mk_lib_database_media_tv::
+                mk_lib_database_media_tv_count(&state.sqlx_pool_ro, String::new())
+                    .await
+            {
+                Ok(total) => total,
+                Err(error) => {
+                    tracing::error!(%error, "media tv count query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
+        let pagination_html = match mk_lib_common_pagination::mk_lib_common_paginate(
             total_pages,
             page,
             "/user/media/tv".to_string(),
@@ -73,22 +81,43 @@ pub async fn user_media_tv(
             pagination_count,
         )
         .await
-        .unwrap();
+        {
+            Ok(html) => html,
+            Err(error) => {
+                tracing::error!(%error, "media tv pagination build failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")).into_response(),
+                );
+            }
+        };
         let tv_list =
-        mk_lib_database::database_media::mk_lib_database_media_tv::mk_lib_database_media_tv_read(
-            &state.sqlx_pool_ro,
-            String::new(),
-            db_offset,
-            pagination_count,
-        )
-        .await
-        .unwrap();
+            match mk_lib_database::database_media::mk_lib_database_media_tv::
+                mk_lib_database_media_tv_read(
+                    &state.sqlx_pool_ro,
+                    String::new(),
+                    db_offset,
+                    pagination_count,
+                )
+                .await
+            {
+                Ok(list) => list,
+                Err(error) => {
+                    tracing::error!(%error, "media tv read query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let mut template_data_exists = false;
         if !tv_list.is_empty() {
             template_data_exists = true;
         }
         let page_usize = page as usize;
         let template = TemplateMediaTVContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &tv_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -101,19 +130,13 @@ pub async fn user_media_tv(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaTVDetailRow {
-    mm_metadata_tvshow_json: serde_json::Value,
-    show_name: String,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_tv_detail.html")]
 struct TemplateMediaTVDetailContext {
     template_data: serde_json::Value,
     template_data_exists: bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_tv_detail(
@@ -137,17 +160,9 @@ pub async fn user_media_tv_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaTVDetailRow>(
-            r#"select mm_metadata_tvshow_json,
-                      COALESCE(mm_metadata_tvshow_name, '') as show_name,
-                      COALESCE(mm_metadata_tvshow_localimage_json->>'Poster',
-                               mm_metadata_tvshow_localimage_json->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_tvshow
-               where mm_metadata_tvshow_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_tv::
+            mk_lib_database_metadata_tv_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::tv(
                 &row.mm_metadata_tvshow_json,
@@ -160,7 +175,8 @@ pub async fn user_media_tv_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "media tv detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -168,6 +184,8 @@ pub async fn user_media_tv_detail(
             }
         };
         let template = TemplateMediaTVDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             template_data_exists: true,
             page_title: Some("MediaKraken TV Show Detail".to_string()),

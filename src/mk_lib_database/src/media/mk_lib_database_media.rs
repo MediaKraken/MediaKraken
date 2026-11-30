@@ -591,3 +591,107 @@ fn upsert_media_user_stat(
         user_stats.insert(stat_key.to_string(), stat_value);
     }
 }
+
+/// Count media of any type added since `date_added` (a `%Y-%m-%d` string
+/// compared against `mm_media_json->>'DateAdded'`).
+pub async fn mk_lib_database_media_new_all_count(
+    sqlx_pool: &sqlx::PgPool,
+    date_added: &str,
+) -> Result<i64, sqlx::Error> {
+    let row: (i64,) = sqlx::query_as(
+        r#"select count(*)
+           from mm_media
+           where mm_media_json->>'DateAdded' >= $1"#,
+    )
+    .bind(date_added)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(row.0)
+}
+
+/// One row of the new-media list: a media file of any type added since
+/// `date_added`. The media table carries no name column, so the caller
+/// derives the display title from the path.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaNewAllList {
+    pub mm_media_guid: uuid::Uuid,
+    pub mm_media_metadata_guid: Option<uuid::Uuid>,
+    pub mm_media_path: String,
+    pub mm_media_class_enum: i16,
+    pub date_added: String,
+}
+
+/// Read media of any type added since `date_added`, newest first,
+/// paginated.
+pub async fn mk_lib_database_media_new_all_read(
+    sqlx_pool: &sqlx::PgPool,
+    date_added: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMediaNewAllList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_media_guid,
+           mm_media_metadata_guid,
+           coalesce(mm_media_path, '') as mm_media_path,
+           coalesce(mm_media_class_enum, 0) as mm_media_class_enum,
+           coalesce(mm_media_json->>'DateAdded', '') as date_added
+           from mm_media
+           where mm_media_json->>'DateAdded' >= $1
+           order by date_added desc, mm_media_path
+           offset $2 limit $3"#,
+    )
+    .bind(date_added)
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// The stored path, the scanner's ffprobe document and the owning share
+/// guid of a media guid. The path is stored relative to the share root;
+/// the caller rebuilds the connection header from the share row.
+pub async fn mk_lib_database_media_path_probe_share_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    media_guid: Uuid,
+) -> Result<(String, Option<serde_json::Value>, Uuid), sqlx::Error> {
+    let row: (String, Option<serde_json::Value>, Uuid) = sqlx::query_as(
+        r#"select mm_media_path, mm_media_ffprobe_json, mm_media_share_guid
+           from mm_media
+           where mm_media_guid = $1"#,
+    )
+    .bind(media_guid)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(row)
+}
+
+/// The stored path and the scanner's ffprobe document of a media guid.
+pub async fn mk_lib_database_media_path_probe_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    media_guid: Uuid,
+) -> Result<Option<(String, Option<serde_json::Value>)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_media_path, mm_media_ffprobe_json
+           from mm_media
+           where mm_media_guid = $1"#,
+    )
+    .bind(media_guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}
+
+/// The guid and stored blake3 hash of the media row for an exact share
+/// path (the inotify handler resolves changed files this way).
+pub async fn mk_lib_database_media_guid_blake3_by_path(
+    sqlx_pool: &sqlx::PgPool,
+    path: &str,
+) -> Result<Option<(Uuid, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_media_guid, mm_media_blake3
+           from mm_media
+           where mm_media_path = $1 limit 1"#,
+    )
+    .bind(path)
+    .fetch_optional(sqlx_pool)
+    .await
+}

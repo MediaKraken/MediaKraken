@@ -185,3 +185,123 @@ pub async fn mk_lib_database_meta_collection_insert(
     transaction.commit().await?;
     Ok(new_guid)
 }
+
+/// The display name extracted from the jsonb `mm_metadata_collection_name`
+/// column: the sync writes an object (`{"name": ...}`), so prefer
+/// `->>'name'`, falling back to `#>> '{}'` so a scalar-string row still
+/// yields its unquoted value; a NULL name becomes `''`.
+const COLLECTION_DISPLAY_NAME_SQL: &str = "case
+    when jsonb_typeof(mm_metadata_collection_name) = 'object'
+    then coalesce(mm_metadata_collection_name->>'name', '')
+    else coalesce(mm_metadata_collection_name #>> '{}', '')
+end";
+
+/// Count collections matching the A-Z / digit / `#` filter.
+///
+/// `starts_with` is "", "#", or a single ASCII letter/digit (any case);
+/// `first_char` is the lower-cased value of the letter/digit branch. The
+/// letter/digit branch is an equality on the first character of the
+/// lowercased display name, which stays exact under any database
+/// collation. `mm_metadata_collection` is a small table, so a plain
+/// scan is fine and no index is added.
+pub async fn mk_lib_database_metadata_collection_filter_count(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    first_char: &str,
+) -> Result<i64, sqlx::Error> {
+    let sql = format!(
+        r#"select count(*)::bigint
+           from mm_metadata_collection
+           where (
+              $1 = ''
+              or (
+                  $1 = '#'
+                  and left(lower({name}), 1) !~ '^[a-z0-9]'
+              )
+              or (
+                  $1 <> '#'
+                  and left(lower({name}), 1) = $2
+              )
+           )"#,
+        name = COLLECTION_DISPLAY_NAME_SQL,
+    );
+    let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+        .bind(starts_with)
+        .bind(first_char)
+        .fetch_one(sqlx_pool)
+        .await?;
+    Ok(count)
+}
+
+/// One row of the A-Z / digit / `#` filtered collection list. The name is
+/// the extracted display name; the image data is the full
+/// `mm_metadata_collection_imagelocal_json` jsonb.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaCollectionFilterList {
+    pub mm_metadata_collection_guid: uuid::Uuid,
+    pub mm_metadata_collection_name: String,
+    pub mm_metadata_collection_imagelocal_json: serde_json::Value,
+}
+
+/// Read collections matching the A-Z / digit / `#` filter, name ordered,
+/// paginated.
+pub async fn mk_lib_database_metadata_collection_filter_read(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    first_char: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMetaCollectionFilterList>, sqlx::Error> {
+    let sql = format!(
+        r#"select mm_metadata_collection_guid,
+           {name} as mm_metadata_collection_name,
+           mm_metadata_collection_imagelocal_json
+           from mm_metadata_collection
+           where (
+              $1 = ''
+              or (
+                  $1 = '#'
+                  and left(lower({name}), 1) !~ '^[a-z0-9]'
+              )
+              or (
+                  $1 <> '#'
+                  and left(lower({name}), 1) = $2
+              )
+           )
+           order by mm_metadata_collection_name asc
+           limit $3 offset $4"#,
+        name = COLLECTION_DISPLAY_NAME_SQL,
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(starts_with)
+        .bind(first_char)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(sqlx_pool)
+        .await
+}
+
+/// Collection detail: the full metadata json plus the poster cover path.
+/// Note the cover comes from the `mm_metadata_collection_imagelocal` column
+/// (not `imagelocal_json`, which the list uses).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaCollectionDetail {
+    pub mm_metadata_collection_json: serde_json::Value,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_collection_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaCollectionDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_collection_json,
+           COALESCE(mm_metadata_collection_imagelocal->>'Poster',
+                    mm_metadata_collection_imagelocal->'Images'->>'Poster', '') as cover_path
+           from mm_metadata_collection
+           where mm_metadata_collection_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

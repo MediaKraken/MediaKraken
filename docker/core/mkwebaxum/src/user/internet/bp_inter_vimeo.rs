@@ -76,6 +76,7 @@ struct UserInternetVimeoTemplate {
     pagination_prev: Option<usize>,
     pagination_next: Option<usize>,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_vimeo(
@@ -135,6 +136,8 @@ pub async fn user_inter_vimeo(
     };
 
     let template = UserInternetVimeoTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         videos,
         has_videos,
         query,
@@ -157,6 +160,7 @@ struct UserInternetVimeoDetailTemplate {
     embed_url: String,
     watch_url: String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_vimeo_detail(
@@ -185,6 +189,8 @@ pub async fn user_inter_vimeo_detail(
     }
 
     let template = UserInternetVimeoDetailTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         embed_url: format!("https://player.vimeo.com/video/{video_id}?autoplay=0"),
         watch_url: format!("https://vimeo.com/{video_id}"),
         video_id,

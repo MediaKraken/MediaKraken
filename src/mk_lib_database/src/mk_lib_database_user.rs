@@ -455,3 +455,174 @@ mod tests {
         assert!(json.contains("\"username\":\"test\""));
     }
 }
+
+/// The id of the user with the given username, or `None` when the
+/// username is unknown.
+pub async fn mk_lib_database_user_id_by_username(
+    sqlx_pool: &sqlx::PgPool,
+    username: &str,
+) -> Result<Option<i64>, sqlx::Error> {
+    let row: Option<(i64,)> =
+        sqlx::query_as(r#"select id from mm_axum_users where username = $1 limit 1"#)
+            .bind(username)
+            .fetch_optional(sqlx_pool)
+            .await?;
+    Ok(row.map(|r| r.0))
+}
+
+/// One row of the admin user page: the user itself plus two derived
+/// flags.
+/// - `is_admin`: holds the `Admin::View` token in mm_axum_user_permissions.
+/// - `is_active`: has an unexpired mm_session row for this user (signed
+///   in). The session JSON in mm_session is written by axum-session
+///   (serde_json), so it is always valid jsonb; the authenticated user id
+///   lives under `data.user_auth_session_id` (the default AuthConfig
+///   session_id key).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBAdminUserRow {
+    pub id: i64,
+    pub anonymous: bool,
+    pub username: String,
+    pub email: Option<String>,
+    pub last_signin: Option<DateTime<Utc>>,
+    pub last_signoff: Option<DateTime<Utc>>,
+    pub is_admin: bool,
+    pub is_active: bool,
+}
+
+/// The shared select list of the admin user queries.
+const ADMIN_USER_SELECT_SQL: &str = r#"select u.id, u.anonymous, u.username, u.email, u.last_signin, u.last_signoff,
+    exists (select 1 from mm_axum_user_permissions p
+            where p.user_id = u.id and p.token = 'Admin::View') as is_admin,
+    exists (select 1 from mm_session s
+            where s.expires > extract(epoch from now())::bigint
+              and s.session::jsonb -> 'data' ->> 'user_auth_session_id' = u.id::text) as is_active
+    from mm_axum_users u"#;
+
+/// The admin user list, username ordered, paginated.
+pub async fn mk_lib_database_admin_user_list(
+    sqlx_pool: &sqlx::PgPool,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBAdminUserRow>, sqlx::Error> {
+    let sql = format!(
+        "{select_sql} order by lower(u.username) offset $1 limit $2",
+        select_sql = ADMIN_USER_SELECT_SQL
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(offset)
+        .bind(limit)
+        .fetch_all(sqlx_pool)
+        .await
+}
+
+/// One admin user row by id.
+pub async fn mk_lib_database_admin_user_by_id(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<Option<DBAdminUserRow>, sqlx::Error> {
+    let sql = format!(
+        "{select_sql} where u.id = $1",
+        select_sql = ADMIN_USER_SELECT_SQL
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(user_id)
+        .fetch_optional(sqlx_pool)
+        .await
+}
+
+/// Number of users holding the `Admin::View` token.
+pub async fn mk_lib_database_admin_user_admin_count(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<i64, sqlx::Error> {
+    let (count,): (i64,) = sqlx::query_as(
+        r#"select count(*) from mm_axum_user_permissions p
+           join mm_axum_users u on u.id = p.user_id
+           where p.token = 'Admin::View'"#,
+    )
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(count)
+}
+
+/// Whether the username is taken by another user.
+pub async fn mk_lib_database_user_username_taken(
+    sqlx_pool: &sqlx::PgPool,
+    username: &str,
+    exclude_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let (taken,): (bool,) = sqlx::query_as(
+        "select exists(select 1 from mm_axum_users where username = $1 and id <> $2)",
+    )
+    .bind(username)
+    .bind(exclude_id)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(taken)
+}
+
+/// Update a user's username and email (no password change).
+pub async fn mk_lib_database_user_update(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+    username: &str,
+    email: &Option<String>,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(r#"update mm_axum_users set username = $1, email = $2 where id = $3"#)
+        .bind(username)
+        .bind(email)
+        .bind(user_id)
+        .execute(sqlx_pool)
+        .await?;
+    Ok(())
+}
+
+/// Update a user's username, email and password (bcrypt).
+pub async fn mk_lib_database_user_update_with_password(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+    username: &str,
+    email: &Option<String>,
+    password: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"update mm_axum_users
+           set username = $1, email = $2, password = crypt($3, gen_salt('bf', 10))
+           where id = $4"#,
+    )
+    .bind(username)
+    .bind(email)
+    .bind(password)
+    .bind(user_id)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(())
+}
+
+/// Remove the `Admin::View` permission from a user.
+pub async fn mk_lib_database_user_remove_admin(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "delete from mm_axum_user_permissions where user_id = $1 and token = 'Admin::View'",
+    )
+    .bind(user_id)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(())
+}
+
+/// Currently valid session rows (not expired, or no expiry): the expiry
+/// epoch and the raw session JSON, expiry ordered (NULLs last).
+pub async fn mk_lib_database_user_active_sessions(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<(Option<i64>, String)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT expires, session FROM mm_session
+           WHERE expires IS NULL OR expires > (extract(epoch from now()))::bigint
+           ORDER BY expires NULLS LAST"#,
+    )
+    .fetch_all(sqlx_pool)
+    .await
+}

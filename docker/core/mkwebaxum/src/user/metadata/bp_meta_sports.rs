@@ -43,6 +43,7 @@ struct TemplateMetaSportsContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -147,6 +148,8 @@ pub async fn user_metadata_sports(
         let template_data_exists = !sports_list.is_empty();
         let page_usize = page as usize;
         let template = TemplateMetaSportsContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &sports_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -178,18 +181,13 @@ pub async fn user_metadata_sports(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MetaSportsDetailRow {
-    mm_metadata_sports_json: serde_json::Value,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_sports_detail.html")]
 struct TemplateMetaSportsDetailContext<'a> {
     template_data: &'a serde_json::Value,
     template_data_exists: &'a bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_sports_detail(
@@ -213,16 +211,9 @@ pub async fn user_metadata_sports_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MetaSportsDetailRow>(
-            r#"select mm_metadata_sports_json,
-                      COALESCE(mm_metadata_sports_image_json->'Images'->'thesportsdb'->>'Poster',
-                               mm_metadata_sports_image_json->>'Poster', '') as cover_path
-               from mm_metadata_sports
-               where mm_metadata_sports_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_sports::
+            mk_lib_database_metadata_sports_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => {
                 crate::user::detail_map::sports(&row.mm_metadata_sports_json, &row.cover_path)
@@ -233,7 +224,8 @@ pub async fn user_metadata_sports_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "sports detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -241,6 +233,8 @@ pub async fn user_metadata_sports_detail(
             }
         };
         let template = TemplateMetaSportsDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &template_data,
             template_data_exists: &true,
             page_title: Some("MediaKraken Metadata Sports Detail".to_string()),

@@ -29,6 +29,7 @@ struct TemplateMediaGameContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_game(
@@ -58,13 +59,20 @@ pub async fn user_media_game(
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let total_pages: i64 =
-        mk_lib_database::database_media::mk_lib_database_media_game::mk_lib_database_media_game_count(
-          &state.sqlx_pool_ro,
-            String::new(),
-        )
-        .await
-        .unwrap();
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+            match mk_lib_database::database_media::mk_lib_database_media_game::
+                mk_lib_database_media_game_count(&state.sqlx_pool_ro, String::new())
+                    .await
+            {
+                Ok(total) => total,
+                Err(error) => {
+                    tracing::error!(%error, "media game count query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
+        let pagination_html = match mk_lib_common_pagination::mk_lib_common_paginate(
             total_pages,
             page,
             "/user/media/game".to_string(),
@@ -72,21 +80,43 @@ pub async fn user_media_game(
             pagination_count,
         )
         .await
-        .unwrap();
-        let game_list = mk_lib_database::database_media::mk_lib_database_media_game::mk_lib_database_media_game_read(
-       &state.sqlx_pool_ro,
-        String::new(),
-        db_offset,
-        pagination_count,
-    )
-    .await
-    .unwrap();
+        {
+            Ok(html) => html,
+            Err(error) => {
+                tracing::error!(%error, "media game pagination build failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")).into_response(),
+                );
+            }
+        };
+        let game_list =
+            match mk_lib_database::database_media::mk_lib_database_media_game::
+                mk_lib_database_media_game_read(
+                    &state.sqlx_pool_ro,
+                    String::new(),
+                    db_offset,
+                    pagination_count,
+                )
+                .await
+            {
+                Ok(list) => list,
+                Err(error) => {
+                    tracing::error!(%error, "media game read query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let mut template_data_exists = false;
         if !game_list.is_empty() {
             template_data_exists = true;
         }
         let page_usize = page as usize;
         let template = TemplateMediaGameContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &game_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -99,19 +129,12 @@ pub async fn user_media_game(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaGameDetailRow {
-    gi_game_info_json: serde_json::Value,
-    game_name: String,
-    platform: String,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_game_detail.html")]
 struct TemplateMediaGameDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_game_detail(
@@ -135,19 +158,9 @@ pub async fn user_media_game_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaGameDetailRow>(
-            r#"select gi.gi_game_info_json,
-                      COALESCE(gi.gi_game_info_name, '') as game_name,
-                      COALESCE(gs.gs_game_system_name, '') as platform,
-                      COALESCE(gi.gi_game_info_localimage->>'Poster',
-                               gi.gi_game_info_localimage->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_game_software_info gi
-               left join mm_metadata_game_systems_info gs on gs.gs_id = gi.gi_system_id
-               where gi.gi_id = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_game::
+            mk_lib_database_metadata_game_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::game(
                 &row.gi_game_info_json,
@@ -161,7 +174,8 @@ pub async fn user_media_game_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "media game detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -169,6 +183,8 @@ pub async fn user_media_game_detail(
             }
         };
         let template = TemplateMediaGameDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Game Detail".to_string()),
         };

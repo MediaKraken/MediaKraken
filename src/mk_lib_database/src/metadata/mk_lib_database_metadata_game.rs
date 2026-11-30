@@ -414,3 +414,122 @@ fn is_valid_image_type(image_type: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
+
+/// Count games using the A-Z / digit / `#` filter and the in-json
+/// `user_status` filter. `starts_with` is "", "#", or a single
+/// letter/digit (any case); an empty `status_filter` disables the status
+/// filter (it matches favorite/watched/unwatched/good/bad/trash).
+pub async fn mk_lib_database_metadata_game_filter_count(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    status_filter: &str,
+) -> Result<i64, sqlx::Error> {
+    let row: (i64,) = sqlx::query_as(
+        r#"select count(*)
+           from mm_metadata_game_software_info
+           where (
+                $1 = ''
+                or ($1 = '#' and left(lower(gi_game_info_name), 1) !~ '^[a-z0-9]$')
+                or ($1 <> '#' and lower(gi_game_info_name) like lower($1) || '%')
+              )
+           and (
+                $2 = ''
+                or ($2 = 'favorite' and coalesce((gi_game_info_json->'user_status'->>'favorite')::boolean, false))
+                or ($2 = 'watched' and coalesce((gi_game_info_json->'user_status'->>'watched')::boolean, false))
+                or ($2 = 'unwatched' and not coalesce((gi_game_info_json->'user_status'->>'watched')::boolean, false))
+                or ($2 = 'good' and coalesce((gi_game_info_json->'user_status'->>'good')::boolean, false))
+                or ($2 = 'bad' and coalesce((gi_game_info_json->'user_status'->>'bad')::boolean, false))
+                or ($2 = 'trash' and coalesce((gi_game_info_json->'user_status'->>'trash')::boolean, false))
+              )"#,
+    )
+    .bind(starts_with)
+    .bind(status_filter)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(row.0)
+}
+
+/// One row of the A-Z / digit / `#` + status filtered game list. The
+/// pre-existing `mk_lib_database_metadata_game_read` references the
+/// non-existent `gi_gc_category` column and cannot be used.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaGameFilterList {
+    pub gi_game_info_id: uuid::Uuid,
+    pub gi_game_info_name: String,
+    pub gi_year: Option<String>,
+    pub gs_game_system_name: String,
+    pub gi_gc_category: Option<String>,
+}
+
+/// Read games using the A-Z / digit / `#` + status filter, name ordered,
+/// paginated.
+pub async fn mk_lib_database_metadata_game_filter_read(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    status_filter: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMetaGameFilterList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select gi.gi_game_info_id,
+           coalesce(gi.gi_game_info_name, '') as gi_game_info_name,
+           gi.gi_game_info_json->'machine'->>'year' as gi_year,
+           coalesce(gs.gs_game_system_name, '') as gs_game_system_name,
+           null::text as gi_gc_category
+           from mm_metadata_game_software_info gi
+           left join mm_metadata_game_systems_info gs
+             on gs.gs_game_system_id = gi.gi_game_info_system_id
+           where (
+                $1 = ''
+                or ($1 = '#' and left(lower(gi.gi_game_info_name), 1) !~ '^[a-z0-9]$')
+                or ($1 <> '#' and lower(gi.gi_game_info_name) like lower($1) || '%')
+              )
+           and (
+                $2 = ''
+                or ($2 = 'favorite' and coalesce((gi.gi_game_info_json->'user_status'->>'favorite')::boolean, false))
+                or ($2 = 'watched' and coalesce((gi.gi_game_info_json->'user_status'->>'watched')::boolean, false))
+                or ($2 = 'unwatched' and not coalesce((gi.gi_game_info_json->'user_status'->>'watched')::boolean, false))
+                or ($2 = 'good' and coalesce((gi.gi_game_info_json->'user_status'->>'good')::boolean, false))
+                or ($2 = 'bad' and coalesce((gi.gi_game_info_json->'user_status'->>'bad')::boolean, false))
+                or ($2 = 'trash' and coalesce((gi.gi_game_info_json->'user_status'->>'trash')::boolean, false))
+              )
+           order by lower(coalesce(gi.gi_game_info_name, '')), gi_year, gi.gi_game_info_id
+           offset $3 limit $4"#,
+    )
+    .bind(starts_with)
+    .bind(status_filter)
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Game detail: the full metadata json, display name, platform (game system
+/// name) and the poster cover path.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaGameDetail {
+    pub gi_game_info_json: serde_json::Value,
+    pub game_name: String,
+    pub platform: String,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_game_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaGameDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select gi.gi_game_info_json,
+           COALESCE(gi.gi_game_info_name, '') as game_name,
+           COALESCE(gs.gs_game_system_name, '') as platform,
+           COALESCE(gi.gi_game_info_localimage->>'Poster',
+                    gi.gi_game_info_localimage->'Images'->>'Poster', '') as cover_path
+           from mm_metadata_game_software_info gi
+           left join mm_metadata_game_systems_info gs
+             on gs.gs_game_system_id = gi.gi_game_info_system_id
+           where gi.gi_game_info_id = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

@@ -1,11 +1,12 @@
-database effenciancy
-    look at mk_lib_database, mkwebaxum metadata queries and determine if materizlied views would be a benefit as metadata tables are sumwhat static in their data (updated once a week lets say)
-
 mkwebaxum
     move all added db queries to mk_lib_database so queries can be reused across apps
     https://mk.mediakraken.media/user/metadata/collection/1 500
     can we get more detail that just the url?  {"level":"error","message":"HTTP 500 response","method":"GET","module":"mkwebapp::loki_errors","path":"/user/metadata/collection/1","status":500} 
     admin button should only show up when a user is signed in.......and is flagged as admin
+
+database effenciancy
+    look at mk_lib_database, mkwebaxum metadata queries and determine if materizlied views would be a benefit as metadata tables are sumwhat static in their data (updated once a week lets say)
+
 
 ********** don't do  below this line**********
 

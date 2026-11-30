@@ -59,6 +59,7 @@ struct UserPlaybackVideoTemplate {
     /// Direct mode ignores it: the browser player has no track API for a
     /// single-file source.
     track_query: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -134,6 +135,8 @@ pub async fn user_playback_video(
         };
 
     let template = UserPlaybackVideoTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         page_title: Some("MediaKraken Video Playback".to_string()),
         media_name,
         media_guid,
@@ -261,29 +264,26 @@ async fn resolve_media_path(
     state: &AppState,
     media_guid: uuid::Uuid,
 ) -> Result<(String, Option<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
-    let row: (String, Option<serde_json::Value>, uuid::Uuid) = match sqlx::query_as(
-        r#"select mm_media_path, mm_media_ffprobe_json, mm_media_share_guid
-        from mm_media
-        where mm_media_guid = $1"#,
-    )
-    .bind(media_guid)
-    .fetch_one(&state.sqlx_pool_ro)
-    .await
-    {
-        Ok(row) => row,
-        Err(sqlx::Error::RowNotFound) => {
-            return Err((
-                StatusCode::NOT_FOUND,
-                Json(json!({"error": "Media not found"})),
-            ));
-        }
-        Err(_) => {
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({"error": "Internal server error"})),
-            ));
-        }
-    };
+    let row: (String, Option<serde_json::Value>, uuid::Uuid) =
+        match mk_lib_database::database_media::mk_lib_database_media::
+            mk_lib_database_media_path_probe_share_by_guid(&state.sqlx_pool_ro, media_guid)
+                .await
+        {
+            Ok(row) => row,
+            Err(sqlx::Error::RowNotFound) => {
+                return Err((
+                    StatusCode::NOT_FOUND,
+                    Json(json!({"error": "Media not found"})),
+                ));
+            }
+            Err(error) => {
+                tracing::error!(%error, media_guid = ?media_guid, "playback media path query failed");
+                return Err((
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({"error": "Internal server error"})),
+                ));
+            }
+        };
     let media_path = match resolve_share_media_path(state, &row.0, row.2).await {
         Ok(path) => path,
         Err(response) => return Err(response),
@@ -728,24 +728,21 @@ pub async fn user_playback_stream(
 
     // The ffprobe document selects the content type by probed container,
     // the same way the playback page picks the playback mode.
-    let row: Option<(String, Option<serde_json::Value>)> = match sqlx::query_as(
-        r#"select mm_media_path, mm_media_ffprobe_json
-        from mm_media
-        where mm_media_guid = $1"#,
-    )
-    .bind(media_guid)
-    .fetch_optional(&state.sqlx_pool_ro)
-    .await
-    {
-        Ok(row) => row,
-        Err(_) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Html(String::from("Internal server error")),
-            )
-                .into_response();
-        }
-    };
+    let row: Option<(String, Option<serde_json::Value>)> =
+        match mk_lib_database::database_media::mk_lib_database_media::
+            mk_lib_database_media_path_probe_by_guid(&state.sqlx_pool_ro, media_guid)
+                .await
+        {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::error!(%error, media_guid = ?media_guid, "playback media stream query failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")),
+                )
+                    .into_response();
+            }
+        };
     let Some((media_path, probe)) = row else {
         return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
     };

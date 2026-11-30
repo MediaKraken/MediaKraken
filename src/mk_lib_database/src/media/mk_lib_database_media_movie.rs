@@ -353,3 +353,189 @@ pub async fn mk_lib_database_media_movie_list_count(
     let row: (i64,) = query.build_query_as().fetch_one(sqlx_pool).await?;
     Ok(row.0)
 }
+
+/// The representative-media subquery + joins shared by the media movie
+/// filter count and read: one representative media file per movie title
+/// (`distinct on` ordered by path), joined to the movie metadata and the
+/// requesting user's status row.
+const MEDIA_MOVIE_FILTER_TEMP_SQL: &str =
+    "(select distinct on (mm_metadata_movie_guid) mm_media_guid,
+            mm_metadata_movie_guid
+            from mm_media, mm_metadata_movie
+            where mm_media_class_enum = $1
+            and mm_media_metadata_guid = mm_metadata_movie_guid
+            order by mm_metadata_movie_guid, mm_media_path) as temp
+            join mm_metadata_movie
+            on mm_metadata_movie.mm_metadata_movie_guid = temp.mm_metadata_movie_guid
+            left join mm_metadata_user_status
+            on mm_metadata_user_status.mm_status_type_movie = temp.mm_metadata_movie_guid
+            and mm_metadata_user_status.mm_status_user_id = $2";
+
+/// The filter predicate shared by the media movie filter count and read.
+/// `starts_with` ($3) is "", "#", or a single character prefix; empty
+/// genre ($4), language ($5), and status ($6) values disable the
+/// respective filter (`unwatched` is a special status value).
+const MEDIA_MOVIE_FILTER_WHERE_SQL: &str = "where (
+                ($3 = '#' AND left(lower(mm_metadata_movie_name), 1) !~ '^[a-z0-9]$')
+                OR ($3 <> '#' AND lower(mm_metadata_movie_name) LIKE lower($3) || '%')
+            )
+            AND (
+                $4 = ''
+                OR EXISTS (
+                    SELECT 1
+                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
+                    WHERE lower(genre->>'name') = lower($4)
+                )
+            )
+            AND (
+                $5 = ''
+                OR lower(mm_metadata_movie_primary_lang_gen) = lower($5)
+            )
+            AND (
+                $6 = ''
+                OR (
+                    $6 = 'unwatched'
+                    AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
+                )
+                OR (
+                    $6 <> 'unwatched'
+                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
+                )
+            )";
+
+/// Count movies that have local media of `class_enum` using the media
+/// movie list filters.
+#[allow(clippy::too_many_arguments)]
+pub async fn mk_lib_database_media_movie_filter_count(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+    user_id: i64,
+    starts_with: &str,
+    genre_name: &str,
+    primary_language: &str,
+    status_filter: &str,
+) -> Result<i64, sqlx::Error> {
+    let sql = format!(
+        "select count(*) from {temp} {where_sql}",
+        temp = MEDIA_MOVIE_FILTER_TEMP_SQL,
+        where_sql = MEDIA_MOVIE_FILTER_WHERE_SQL,
+    );
+    let row: (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(class_enum)
+        .bind(user_id)
+        .bind(starts_with)
+        .bind(genre_name)
+        .bind(primary_language)
+        .bind(status_filter)
+        .fetch_one(sqlx_pool)
+        .await?;
+    Ok(row.0)
+}
+
+/// One movie with local media (a representative media file per title),
+/// joined with the movie metadata.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaMovieFilterRow {
+    pub mm_media_guid: uuid::Uuid,
+    pub mm_metadata_movie_guid: uuid::Uuid,
+    pub mm_metadata_movie_name: String,
+    pub mm_date: String,
+    pub mm_poster: String,
+    pub mm_status_user_json: Option<serde_json::Value>,
+    pub mm_genre: serde_json::Value,
+    pub mm_metadata_tagline: Option<String>,
+    pub mm_metadata_runtime: i32,
+    pub mm_metadata_vote_average: Option<f64>,
+    pub photo_updated: chrono::DateTime<chrono::Utc>,
+}
+
+/// Read movies that have local media of `class_enum` (one representative
+/// media file per title) using the media movie list filters, name ordered,
+/// paginated.
+#[allow(clippy::too_many_arguments)]
+pub async fn mk_lib_database_media_movie_filter_read(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+    user_id: i64,
+    starts_with: &str,
+    genre_name: &str,
+    primary_language: &str,
+    status_filter: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMediaMovieFilterRow>, sqlx::Error> {
+    let sql = format!(
+        r#"select temp.mm_media_guid,
+            temp.mm_metadata_movie_guid,
+            mm_metadata_movie_name,
+            mm_metadata_movie_json->>'release_date' as mm_date,
+            coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as mm_poster,
+            (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
+            mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
+            (mm_metadata_movie_json->'genres')::jsonb as mm_genre,
+            mm_status_user_json,
+            ROUND((mm_metadata_movie_json->'vote_average')::numeric, 1)::float as mm_metadata_vote_average,
+            mm_metadata_movie.photo_updated
+            from {temp}
+            {where_sql}
+            order by LOWER(mm_metadata_movie_name), mm_date
+            offset $7 limit $8"#,
+        temp = MEDIA_MOVIE_FILTER_TEMP_SQL,
+        where_sql = MEDIA_MOVIE_FILTER_WHERE_SQL,
+    );
+    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(class_enum)
+        .bind(user_id)
+        .bind(starts_with)
+        .bind(genre_name)
+        .bind(primary_language)
+        .bind(status_filter)
+        .bind(offset)
+        .bind(limit)
+        .fetch_all(sqlx_pool)
+        .await
+}
+
+/// The metadata guid a media guid belongs to (the movie detail route takes
+/// a media guid and resolves the metadata from it).
+pub async fn mk_lib_database_media_metadata_guid_by_media_guid(
+    sqlx_pool: &sqlx::PgPool,
+    media_guid: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    let guid: Option<Uuid> = sqlx::query_scalar(
+        r#"select mm_media_metadata_guid
+           from mm_media
+           where mm_media_guid = $1
+           limit 1"#,
+    )
+    .bind(media_guid)
+    .fetch_optional(sqlx_pool)
+    .await?;
+    Ok(guid)
+}
+
+/// One media file (version) of a title.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaMovieFileRow {
+    pub mm_media_guid: uuid::Uuid,
+    pub mm_media_path: String,
+    pub mm_media_ffprobe_json: Option<serde_json::Value>,
+}
+
+/// Every media file (version) of a metadata guid, path ordered.
+pub async fn mk_lib_database_media_movie_file_rows(
+    sqlx_pool: &sqlx::PgPool,
+    metadata_guid: Uuid,
+) -> Result<Vec<DBMediaMovieFileRow>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_media_guid,
+           mm_media_path,
+           mm_media_ffprobe_json
+           from mm_media
+           where mm_media_metadata_guid = $1
+           order by mm_media_path"#,
+    )
+    .bind(metadata_guid)
+    .fetch_all(sqlx_pool)
+    .await
+}

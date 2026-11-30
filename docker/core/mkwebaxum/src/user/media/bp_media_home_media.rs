@@ -31,6 +31,7 @@ struct TemplateMediaHomeContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_home_media(
@@ -117,6 +118,8 @@ pub async fn user_media_home_media(
         }
         let page_usize = page as usize;
         let template = TemplateMediaHomeContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &home_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -134,6 +137,7 @@ pub async fn user_media_home_media(
 struct TemplateMediaHomeDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_home_media_detail(
@@ -158,6 +162,8 @@ pub async fn user_media_home_media_detail(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateMediaHomeDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: json!({}),
             page_title: Some("MediaKraken Home Movie Detail".to_string()),
         };

@@ -308,3 +308,62 @@ pub async fn mk_lib_database_media_sports_read_media_list_by_uuid(
     .await?;
     Ok(rows.into_iter().map(|row| row.0).collect())
 }
+
+/// Count the sports metadata titles that have local media of `class_enum`.
+///
+/// The pre-existing `mk_lib_database_media_sports_count` is an empty-SQL
+/// stub in the deployed crate and cannot be used.
+pub async fn mk_lib_database_media_sports_media_count(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+) -> Result<i64, sqlx::Error> {
+    let row: (i64,) = sqlx::query_as(
+        r#"select count(distinct mm_metadata_sports_guid)
+           from mm_media, mm_metadata_sports
+           where mm_media_class_enum = $1
+           and mm_media_metadata_guid = mm_metadata_sports_guid"#,
+    )
+    .bind(class_enum)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(row.0)
+}
+
+/// One row of the media sports list: a sports metadata title that has
+/// local media.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaSportsMediaList {
+    pub mm_metadata_sports_guid: uuid::Uuid,
+    pub mm_metadata_sports_name: String,
+}
+
+/// Read one representative sports metadata row per title with local media
+/// of `class_enum`, name ordered, paginated.
+///
+/// The pre-existing `mk_lib_database_media_sports_read` is an empty-SQL
+/// stub in the deployed crate and cannot be used.
+pub async fn mk_lib_database_media_sports_media_read(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMediaSportsMediaList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select temp.mm_metadata_sports_guid,
+           coalesce(mm_metadata_sports_name, '') as mm_metadata_sports_name
+           from (select distinct on (mm_metadata_sports_guid) mm_metadata_sports_guid
+                 from mm_media, mm_metadata_sports
+                 where mm_media_class_enum = $1
+                 and mm_media_metadata_guid = mm_metadata_sports_guid
+                 order by mm_metadata_sports_guid, mm_media_path) as temp
+           join mm_metadata_sports
+             on mm_metadata_sports.mm_metadata_sports_guid = temp.mm_metadata_sports_guid
+           order by LOWER(mm_metadata_sports_name), mm_metadata_sports_guid
+           offset $2 limit $3"#,
+    )
+    .bind(class_enum)
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}

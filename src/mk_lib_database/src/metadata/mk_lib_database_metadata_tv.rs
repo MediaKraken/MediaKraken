@@ -162,3 +162,29 @@ pub async fn mk_lib_database_metadata_tv_status(
     transaction.commit().await?;
     Ok(())
 }
+
+/// TV show detail: the full metadata json, the display name and the poster
+/// cover path.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaTVDetail {
+    pub mm_metadata_tvshow_json: serde_json::Value,
+    pub show_name: String,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_tv_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaTVDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_tvshow_json,
+           COALESCE(mm_metadata_tvshow_name, '') as show_name,
+           COALESCE(mm_metadata_tvshow_localimage_json->>'Poster',
+                    mm_metadata_tvshow_localimage_json->'Images'->>'Poster', '') as cover_path
+           from mm_metadata_tvshow
+           where mm_metadata_tvshow_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

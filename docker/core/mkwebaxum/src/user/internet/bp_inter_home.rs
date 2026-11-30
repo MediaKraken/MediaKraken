@@ -20,6 +20,7 @@ struct TemplateError401Context {
 #[template(path = "bss_user/internet/bss_user_internet.html")]
 struct UserInternetTemplate {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_home(
@@ -43,6 +44,8 @@ pub async fn user_inter_home(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = UserInternetTemplate {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Internet".to_string()),
         };
         let reply_html = template.render().unwrap();

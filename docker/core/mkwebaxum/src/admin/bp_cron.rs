@@ -264,36 +264,28 @@ pub async fn admin_cron_update(
             Err(message) => return (StatusCode::BAD_REQUEST, message).into_response(),
         };
 
-    let update_result = sqlx::query(
-        r#"
-        update mm_cron_jobs
-        set
-            mm_cron_name = $1,
-            mm_cron_description = $2,
-            mm_cron_enabled = $3,
-            mm_cron_schedule_type = $4,
-            mm_cron_schedule_time = $5,
-            mm_cron_json = $6
-        where mm_cron_guid = $7
-        "#,
+    let update_result = mk_lib_database::mk_lib_database_cron::mk_lib_database_cron_update(
+        &state.sqlx_pool_rw,
+        &cron_name,
+        &cron_description,
+        cron_enabled,
+        &schedule_type,
+        schedule_time,
+        &cron_json,
+        input_data.guid,
     )
-    .bind(cron_name)
-    .bind(cron_description)
-    .bind(cron_enabled)
-    .bind(schedule_type)
-    .bind(schedule_time)
-    .bind(cron_json)
-    .bind(input_data.guid)
-    .execute(&state.sqlx_pool_rw)
     .await;
 
     match update_result {
-        Ok(result) if result.rows_affected() == 1 => StatusCode::NO_CONTENT.into_response(),
+        Ok(1) => StatusCode::NO_CONTENT.into_response(),
         Ok(_) => (StatusCode::NOT_FOUND, "Cron entry not found.").into_response(),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Unable to update cron entry.",
-        )
-            .into_response(),
+        Err(error) => {
+            tracing::error!(%error, cron_uuid = ?input_data.guid, "cron update failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to update cron entry.",
+            )
+                .into_response()
+        }
     }
 }

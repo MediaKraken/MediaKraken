@@ -59,6 +59,7 @@ struct TemplateUserInternetFlickr {
     has_items: bool,
     tags: String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Template)]
@@ -66,6 +67,7 @@ struct TemplateUserInternetFlickr {
 struct TemplateUserInternetFlickrDetail {
     item: FlickrDetailItem,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -138,6 +140,8 @@ pub async fn user_inter_flickr(
         .collect::<Vec<FlickrBrowseItem>>();
 
     let template = TemplateUserInternetFlickr {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         has_items: !items.is_empty(),
         items,
         tags,
@@ -192,6 +196,8 @@ pub async fn user_inter_flickr_detail(
     };
 
     let template = TemplateUserInternetFlickrDetail {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         item: detail_item,
         page_title: Some("MediaKraken Flickr Detail".to_string()),
     };

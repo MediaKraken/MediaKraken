@@ -20,6 +20,7 @@ struct TemplateError401Context {
 #[template(path = "bss_user/media/bss_user_media_image_gallery.html")]
 struct TemplateUserImageContext {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_image(
@@ -43,6 +44,8 @@ pub async fn user_media_image(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateUserImageContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Image Gallery".to_string()),
         };
         let reply_html = template.render().unwrap();

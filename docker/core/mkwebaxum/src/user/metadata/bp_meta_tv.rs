@@ -39,6 +39,7 @@ struct TemplateMetaTVContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +118,8 @@ pub async fn user_metadata_tv(
         }
         let page_usize = page as usize;
         let template = TemplateMetaTVContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &tv_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -135,19 +138,13 @@ pub async fn user_metadata_tv(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MetaTVDetailRow {
-    mm_metadata_tvshow_json: serde_json::Value,
-    show_name: String,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_tv_detail.html")]
 struct TemplateMetaTVDetailContext<'a> {
     template_data: &'a serde_json::Value,
     template_data_media_seasons_exists: &'a bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_tv_detail(
@@ -171,17 +168,9 @@ pub async fn user_metadata_tv_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MetaTVDetailRow>(
-            r#"select mm_metadata_tvshow_json,
-                      COALESCE(mm_metadata_tvshow_name, '') as show_name,
-                      COALESCE(mm_metadata_tvshow_localimage_json->>'Poster',
-                               mm_metadata_tvshow_localimage_json->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_tvshow
-               where mm_metadata_tvshow_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_tv::
+            mk_lib_database_metadata_tv_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::tv(
                 &row.mm_metadata_tvshow_json,
@@ -194,7 +183,8 @@ pub async fn user_metadata_tv_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "tv detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -203,6 +193,8 @@ pub async fn user_metadata_tv_detail(
         };
         let seasons_exists = false;
         let template = TemplateMetaTVDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &template_data,
             template_data_media_seasons_exists: &seasons_exists,
             page_title: Some("MediaKraken Metadata TV Show Detail".to_string()),

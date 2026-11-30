@@ -37,6 +37,7 @@ struct TemplateMetaMusicVideoContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -117,6 +118,8 @@ pub async fn user_metadata_music_video(
         }
         let page_usize = page as usize;
         let template = TemplateMetaMusicVideoContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &music_video_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -135,19 +138,12 @@ pub async fn user_metadata_music_video(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MetaMusicVideoDetailRow {
-    mm_metadata_music_video_json: serde_json::Value,
-    band: String,
-    song: String,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_music_video_detail.html")]
 struct TemplateMetaMusicVideoDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_music_video_detail(
@@ -171,18 +167,10 @@ pub async fn user_metadata_music_video_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MetaMusicVideoDetailRow>(
-            r#"select mm_metadata_music_video_json,
-                      COALESCE(mm_metadata_music_video_band, '') as band,
-                      COALESCE(mm_metadata_music_video_song, '') as song,
-                      COALESCE(mm_metadata_music_video_localimage_json->>'Poster',
-                               mm_metadata_music_video_localimage_json->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_music_video
-               where mm_metadata_music_video_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row =
+            mk_lib_database::database_metadata::mk_lib_database_metadata_music_video::
+                mk_lib_database_metadata_music_video_detail_by_guid(&state.sqlx_pool_ro, guid)
+                    .await;
         let template_data = match row {
             Ok(Some(row)) => crate::user::detail_map::music_video(
                 &row.mm_metadata_music_video_json,
@@ -196,7 +184,8 @@ pub async fn user_metadata_music_video_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "music video detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -204,6 +193,8 @@ pub async fn user_metadata_music_video_detail(
             }
         };
         let template = TemplateMetaMusicVideoDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Metadata Music Video Detail".to_string()),
         };

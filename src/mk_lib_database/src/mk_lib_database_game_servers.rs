@@ -99,3 +99,29 @@ pub async fn mk_lib_database_game_server_upsert(
     .await?;
     Ok(row.0)
 }
+
+/// One game server row: the display name and the full metadata json.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBGameServerDetail {
+    pub mm_game_server_json: serde_json::Value,
+    pub server_name: String,
+}
+
+/// One game server by guid.
+///
+/// The pre-existing `mk_lib_database_game_server_detail` returns a raw
+/// row without the aliased `server_name` column the detail pages need.
+pub async fn mk_lib_database_game_server_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    game_server_uuid: Uuid,
+) -> Result<Option<DBGameServerDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_game_server_json,
+           COALESCE(mm_game_server_name, '') as server_name
+           from mm_game_dedicated_servers
+           where mm_game_server_guid = $1"#,
+    )
+    .bind(game_server_uuid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

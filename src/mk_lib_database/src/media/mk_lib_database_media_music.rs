@@ -71,3 +71,29 @@ pub async fn mk_lib_database_media_music_read(
         .await
     }
 }
+
+/// Music album detail: the full album json, the display name and the local
+/// image json (NULL becomes `null` so the caller can derive the cover
+/// path).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaMusicAlbumDetail {
+    pub mm_metadata_album_json: serde_json::Value,
+    pub album_name: String,
+    pub localimage: serde_json::Value,
+}
+
+pub async fn mk_lib_database_media_music_album_detail(
+    sqlx_pool: &sqlx::PgPool,
+    guid: uuid::Uuid,
+) -> Result<Option<DBMediaMusicAlbumDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_album_json,
+           COALESCE(mm_metadata_album_name, '') as album_name,
+           COALESCE(mm_metadata_album_localimage, 'null'::jsonb) as localimage
+           from mm_metadata_album
+           where mm_metadata_album_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

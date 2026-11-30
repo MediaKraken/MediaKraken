@@ -29,6 +29,7 @@ struct TemplateMediaMusicContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_music(
@@ -58,13 +59,20 @@ pub async fn user_media_music(
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let total_pages: i64 =
-        mk_lib_database::database_media::mk_lib_database_media_music::mk_lib_database_media_music_count(
-            &state.sqlx_pool_ro,
-            String::new(),
-        )
-        .await
-        .unwrap();
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+            match mk_lib_database::database_media::mk_lib_database_media_music::
+                mk_lib_database_media_music_count(&state.sqlx_pool_ro, String::new())
+                    .await
+            {
+                Ok(total) => total,
+                Err(error) => {
+                    tracing::error!(%error, "media music count query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
+        let pagination_html = match mk_lib_common_pagination::mk_lib_common_paginate(
             total_pages,
             page,
             "/user/media/music/".to_string(),
@@ -72,22 +80,43 @@ pub async fn user_media_music(
             pagination_count,
         )
         .await
-        .unwrap();
+        {
+            Ok(html) => html,
+            Err(error) => {
+                tracing::error!(%error, "media music pagination build failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")).into_response(),
+                );
+            }
+        };
         let music_list =
-        mk_lib_database::database_media::mk_lib_database_media_music::mk_lib_database_media_music_read(
-           &state.sqlx_pool_ro,
-            String::new(),
-            db_offset,
-            pagination_count,
-        )
-        .await
-        .unwrap();
+            match mk_lib_database::database_media::mk_lib_database_media_music::
+                mk_lib_database_media_music_read(
+                    &state.sqlx_pool_ro,
+                    String::new(),
+                    db_offset,
+                    pagination_count,
+                )
+                .await
+            {
+                Ok(list) => list,
+                Err(error) => {
+                    tracing::error!(%error, "media music read query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let mut template_data_exists = false;
         if !music_list.is_empty() {
             template_data_exists = true;
         }
         let page_usize = page as usize;
         let template = TemplateMediaMusicContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &music_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -100,19 +129,13 @@ pub async fn user_media_music(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaMusicDetailRow {
-    mm_metadata_album_json: serde_json::Value,
-    album_name: String,
-    localimage: serde_json::Value,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_music_album_detail.html")]
 struct TemplateMediaMusicDetailContext {
     template_data: serde_json::Value,
     template_data_exists: bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_music_detail(
@@ -136,16 +159,9 @@ pub async fn user_media_music_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaMusicDetailRow>(
-            r#"select mm_metadata_album_json,
-                      COALESCE(mm_metadata_album_name, '') as album_name,
-                      COALESCE(mm_metadata_album_localimage, 'null'::jsonb) as localimage
-               from mm_metadata_album
-               where mm_metadata_album_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_media::mk_lib_database_media_music::
+            mk_lib_database_media_music_album_detail(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => {
                 let cover_path = crate::user::detail_map::album_cover_path(&row.localimage);
@@ -161,7 +177,8 @@ pub async fn user_media_music_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "media music album detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -169,6 +186,8 @@ pub async fn user_media_music_detail(
             }
         };
         let template = TemplateMediaMusicDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             template_data_exists: true,
             page_title: Some("MediaKraken Music Detail".to_string()),

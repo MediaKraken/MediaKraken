@@ -20,6 +20,7 @@ struct TemplateError401Context {
 #[template(path = "bss_user/bss_user_queue.html")]
 struct UserQueueTemplate {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_queue(
@@ -43,6 +44,8 @@ pub async fn user_queue(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = UserQueueTemplate {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Media Queue".to_string()),
         };
         let reply_html = template.render().unwrap();

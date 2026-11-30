@@ -202,3 +202,60 @@ pub async fn mk_lib_database_metadata_openlib_work_id_by_name(
     .await?;
     Ok(row.0)
 }
+
+/// One row of the live `mm_openlib_work` legacy OpenLibrary mirror.
+///
+/// The live table carries the legacy columns (`key`, `data`); the
+/// `mm_openlib_work_id`/`mm_openlib_work_json` columns the other openlib
+/// functions reference were never created because the table pre-existed the
+/// `CREATE TABLE IF NOT EXISTS` migration.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBOpenLibraryWorkLegacy {
+    pub mm_openlib_work_id: String,
+    pub mm_openlib_work_json: serde_json::Value,
+}
+
+/// Browse the legacy OpenLibrary work mirror, `key` ordered, paginated.
+pub async fn mk_lib_database_metadata_openlib_legacy_browse(
+    sqlx_pool: &sqlx::PgPool,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBOpenLibraryWorkLegacy>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select key as mm_openlib_work_id,
+           coalesce(data, '{}'::jsonb) as mm_openlib_work_json
+           from mm_openlib_work
+           order by key
+           offset $1 limit $2"#,
+    )
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Total number of rows in the legacy OpenLibrary work mirror.
+pub async fn mk_lib_database_metadata_openlib_legacy_count(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<i64, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar("select count(*) from mm_openlib_work")
+        .fetch_one(sqlx_pool)
+        .await?;
+    Ok(count)
+}
+
+/// One legacy OpenLibrary work row by `key`.
+pub async fn mk_lib_database_metadata_openlib_legacy_by_key(
+    sqlx_pool: &sqlx::PgPool,
+    key: &str,
+) -> Result<Option<DBOpenLibraryWorkLegacy>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select key as mm_openlib_work_id,
+           coalesce(data, '{}'::jsonb) as mm_openlib_work_json
+           from mm_openlib_work
+           where key = $1"#,
+    )
+    .bind(key)
+    .fetch_optional(sqlx_pool)
+    .await
+}

@@ -101,3 +101,41 @@ pub async fn mk_lib_database_cron_count(
             .await?;
     Ok(row.0)
 }
+
+/// Update a cron entry's fields; returns the number of affected rows (1
+/// when the guid existed, 0 otherwise).
+#[allow(clippy::too_many_arguments)]
+pub async fn mk_lib_database_cron_update(
+    sqlx_pool: &sqlx::PgPool,
+    cron_name: &str,
+    cron_description: &str,
+    cron_enabled: bool,
+    cron_schedule_type: &str,
+    cron_schedule_time: i16,
+    cron_json: &serde_json::Value,
+    cron_uuid: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        r#"
+        update mm_cron_jobs
+        set
+            mm_cron_name = $1,
+            mm_cron_description = $2,
+            mm_cron_enabled = $3,
+            mm_cron_schedule_type = $4,
+            mm_cron_schedule_time = $5,
+            mm_cron_json = $6
+        where mm_cron_guid = $7
+        "#,
+    )
+    .bind(cron_name)
+    .bind(cron_description)
+    .bind(cron_enabled)
+    .bind(cron_schedule_type)
+    .bind(cron_schedule_time)
+    .bind(cron_json)
+    .bind(cron_uuid)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(result.rows_affected())
+}

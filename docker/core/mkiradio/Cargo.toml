@@ -18,11 +18,11 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.281", registry = "kellnr" }
-mk_lib_database = { version = "0.0.317", registry = "kellnr" }
-mk_lib_file = { version = "0.0.291", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.282", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.286", registry = "kellnr" }
+mk_lib_common = { version = "0.0.282", registry = "kellnr" }
+mk_lib_database = { version = "0.0.318", registry = "kellnr" }
+mk_lib_file = { version = "0.0.292", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.283", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.287", registry = "kellnr" }
 
 async-std = { version = "1.13.1", features = ["attributes"] }
 chrono = { version = "0.4.45", features = ["serde"] }

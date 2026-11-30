@@ -51,6 +51,7 @@ struct TemplateMediaTVLiveContext {
     template_data_now_pct: Option<String>,
     template_data_has_stations: bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -337,6 +338,7 @@ async fn build_live_tv_response(
         .collect();
 
     let template = TemplateMediaTVLiveContext {
+        is_admin: false,
         template_data_rows: rows,
         template_data_hours: hours,
         template_data_date_label: selected.format("%A, %B %d, %Y").to_string(),

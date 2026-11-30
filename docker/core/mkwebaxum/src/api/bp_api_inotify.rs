@@ -99,18 +99,14 @@ pub async fn api_inotify(
             .into_response();
     }
 
-    let known_media: Option<(Uuid, Option<String>)> = match sqlx::query_as(
-        r#"select mm_media_guid, mm_media_blake3
-        from mm_media
-        where mm_media_path = $1 limit 1"#,
-    )
-    .bind(&event.path)
-    .fetch_optional(&state.sqlx_pool_ro)
-    .await
-    {
-        Ok(row) => row,
-        Err(error) => {
-            tracing::error!(path = %event.path, "api_inotify: media lookup failed: {error}");
+    let known_media: Option<(Uuid, Option<String>)> =
+        match mk_lib_database::database_media::mk_lib_database_media::
+            mk_lib_database_media_guid_blake3_by_path(&state.sqlx_pool_ro, &event.path)
+            .await
+        {
+            Ok(row) => row,
+            Err(error) => {
+                tracing::error!(path = %event.path, "api_inotify: media lookup failed: {error}");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 axum::Json(json!({"error": "unable to look up the media record"})),

@@ -19,12 +19,10 @@ struct TemplateError401Context {
     signed_in: bool,
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaBookListRow {
-    mm_metadata_book_guid: uuid::Uuid,
-    mm_metadata_book_name: String,
-    mm_metadata_book_cover: String,
-}
+/// One book row on the media book list page (provided by the database
+/// library).
+type MediaBookListRow =
+    mk_lib_database::database_media::mk_lib_database_media_book::DBMediaBookList;
 
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_book.html")]
@@ -35,6 +33,7 @@ struct TemplateMediaBookContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_book(
@@ -64,13 +63,20 @@ pub async fn user_media_book(
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let total_pages: i64 =
-        mk_lib_database::database_media::mk_lib_database_media_book::mk_lib_database_media_book_count(
-           &state.sqlx_pool_ro,
-            String::new(),
-        )
-        .await
-        .unwrap();
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+            match mk_lib_database::database_media::mk_lib_database_media_book::
+                mk_lib_database_media_book_count(&state.sqlx_pool_ro, String::new())
+                    .await
+            {
+                Ok(total) => total,
+                Err(error) => {
+                    tracing::error!(%error, "media book count query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
+        let pagination_html = match mk_lib_common_pagination::mk_lib_common_paginate(
             total_pages,
             page,
             "/user/media/book".to_string(),
@@ -78,32 +84,38 @@ pub async fn user_media_book(
             pagination_count,
         )
         .await
-        .unwrap();
-        let book_list = sqlx::query_as::<_, MediaBookListRow>(
-            r#"select b.mm_metadata_book_guid,
-                      b.mm_metadata_book_name,
-                      CASE WHEN COALESCE(b.mm_metadata_book_localimage->>'Poster',
-                                        b.mm_metadata_book_localimage->'Images'->>'Poster', '') = ''
-                           THEN ''
-                           ELSE '/metadata' || COALESCE(b.mm_metadata_book_localimage->>'Poster',
-                                                       b.mm_metadata_book_localimage->'Images'->>'Poster')
-                      END as mm_metadata_book_cover
-               from mm_metadata_book b, mm_media m
-               where m.mm_media_metadata_guid = b.mm_metadata_book_guid
-               order by LOWER(b.mm_metadata_book_name)
-               offset $1 limit $2"#,
-        )
-        .bind(db_offset)
-        .bind(pagination_count)
-        .fetch_all(&state.sqlx_pool_ro)
-        .await
-        .unwrap();
+        {
+            Ok(html) => html,
+            Err(error) => {
+                tracing::error!(%error, "media book pagination build failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Html(String::from("Internal server error")).into_response(),
+                );
+            }
+        };
+        let book_list =
+            match mk_lib_database::database_media::mk_lib_database_media_book::
+                mk_lib_database_media_book_list(&state.sqlx_pool_ro, db_offset, pagination_count)
+                    .await
+            {
+                Ok(list) => list,
+                Err(error) => {
+                    tracing::error!(%error, "media book list query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let mut template_data_exists = false;
         if !book_list.is_empty() {
             template_data_exists = true;
         }
         let page_usize = page as usize;
         let template = TemplateMediaBookContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &book_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -116,17 +128,12 @@ pub async fn user_media_book(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaBookDetailRow {
-    mm_metadata_book_json: serde_json::Value,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_book_detail.html")]
 struct TemplateMediaBookDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_book_detail(
@@ -150,16 +157,9 @@ pub async fn user_media_book_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaBookDetailRow>(
-            r#"select mm_metadata_book_json,
-                      COALESCE(mm_metadata_book_localimage->>'Poster',
-                               mm_metadata_book_localimage->'Images'->>'Poster', '') as cover_path
-               from mm_metadata_book
-               where mm_metadata_book_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_book::
+            mk_lib_database_metadata_book_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => {
                 crate::user::detail_map::book(&row.mm_metadata_book_json, &row.cover_path)
@@ -170,7 +170,8 @@ pub async fn user_media_book_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "media book detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -178,6 +179,8 @@ pub async fn user_media_book_detail(
             }
         };
         let template = TemplateMediaBookDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Book Detail".to_string()),
         };

@@ -18,6 +18,7 @@ struct TemplateError401Context {
 #[template(path = "bss_user/playback/bss_user_playback_comic.html")]
 struct UserPlaybackComicTemplate {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_playback_comic(
@@ -40,6 +41,8 @@ pub async fn user_playback_comic(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = UserPlaybackComicTemplate {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Comic Viewer".to_string()),
         };
         let reply_html = template.render().unwrap();

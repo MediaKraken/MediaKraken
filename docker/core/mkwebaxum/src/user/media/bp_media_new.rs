@@ -22,15 +22,9 @@ struct TemplateError401Context {
     signed_in: bool,
 }
 
-/// One recently added media file (all media types).
-#[derive(Debug, sqlx::FromRow)]
-struct MediaNewListRow {
-    mm_media_guid: uuid::Uuid,
-    mm_media_metadata_guid: Option<uuid::Uuid>,
-    mm_media_path: String,
-    mm_media_class_enum: i16,
-    date_added: String,
-}
+/// One recently added media file (all media types; provided by the
+/// database library).
+type MediaNewListRow = mk_lib_database::database_media::mk_lib_database_media::DBMediaNewAllList;
 
 /// One row on the new releases page. An empty `template_detail_link`
 /// means the media type has no detail page.
@@ -51,45 +45,30 @@ struct TemplateMediaNewContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
-/// Count media of any type added within the last `days_old` days.
+/// Count media of any type added since `date_added` (a `%Y-%m-%d` string
+/// compared against `mm_media_json->>'DateAdded'`).
 async fn media_new_count(sqlx_pool: &PgPool, date_added: &str) -> Result<i64, sqlx::Error> {
-    let row: (i64,) = sqlx::query_as(
-        r#"select count(*)
-           from mm_media
-           where mm_media_json->>'DateAdded' >= $1"#,
+    mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_new_all_count(
+        sqlx_pool, date_added,
     )
-    .bind(date_added)
-    .fetch_one(sqlx_pool)
-    .await?;
-    Ok(row.0)
+    .await
 }
 
-/// Read media of any type added within the last `days_old` days, newest first.
+/// Read media of any type added since `date_added`, newest first,
+/// paginated.
 async fn media_new_read(
     sqlx_pool: &PgPool,
     date_added: &str,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<MediaNewListRow>, sqlx::Error> {
-    let table_rows: Vec<MediaNewListRow> = sqlx::query_as(
-        r#"select mm_media_guid,
-             mm_media_metadata_guid,
-             coalesce(mm_media_path, '') as mm_media_path,
-             coalesce(mm_media_class_enum, 0) as mm_media_class_enum,
-             coalesce(mm_media_json->>'DateAdded', '') as date_added
-             from mm_media
-             where mm_media_json->>'DateAdded' >= $1
-             order by date_added desc, mm_media_path
-             offset $2 limit $3"#,
+    mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_new_all_read(
+        sqlx_pool, date_added, offset, limit,
     )
-    .bind(date_added)
-    .bind(offset)
-    .bind(limit)
-    .fetch_all(sqlx_pool)
-    .await?;
-    Ok(table_rows)
+    .await
 }
 
 /// The file name (without extension) of a media path, used as the display
@@ -189,7 +168,8 @@ pub async fn user_media_new(
             .to_string();
         let total_items: i64 = match media_new_count(&state.sqlx_pool_ro, &date_added).await {
             Ok(total) => total,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media new count query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -206,7 +186,8 @@ pub async fn user_media_new(
         .await
         {
             Ok(html) => html,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media new pagination build failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -222,7 +203,8 @@ pub async fn user_media_new(
         .await
         {
             Ok(list) => list,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media new read query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -246,6 +228,8 @@ pub async fn user_media_new(
         let template_data_exists = !template_data_vec.is_empty();
         let page_usize = page as usize;
         let template = TemplateMediaNewContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &template_data_vec,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -255,7 +239,8 @@ pub async fn user_media_new(
         };
         let reply_html = match template.render() {
             Ok(html) => html,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media new template render failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),

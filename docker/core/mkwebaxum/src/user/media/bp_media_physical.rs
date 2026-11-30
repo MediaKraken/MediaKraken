@@ -35,6 +35,7 @@ struct TemplateMediaUPCContext {
     lookup_error: Option<String>,
     confirmation_message: Option<String>,
     match_result: Option<PhysicalMediaMatch>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -63,6 +64,8 @@ pub async fn user_media_physical(
     }
 
     render_physical_media_page(TemplateMediaUPCContext {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         page_title: Some("MediaKraken Physical Media Scan".to_string()),
         upc_code: String::new(),
         lookup_error: None,
@@ -82,6 +85,8 @@ pub async fn user_media_physical_post(
     }
 
     let mut page_context = TemplateMediaUPCContext {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         page_title: Some("MediaKraken Physical Media Scan".to_string()),
         upc_code: input_data.upc_code.trim().to_string(),
         lookup_error: None,

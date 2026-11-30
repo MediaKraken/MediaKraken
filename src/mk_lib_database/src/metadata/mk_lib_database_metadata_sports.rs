@@ -161,3 +161,28 @@ pub async fn mk_lib_database_metadata_sports_update(
     transaction.commit().await?;
     Ok(())
 }
+
+/// Sports detail: the full metadata json plus the poster cover path. Note
+/// the inverted cover order versus the other metadata types: the
+/// `thesportsdb` image map is tried before the top-level `Poster`.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaSportsDetail {
+    pub mm_metadata_sports_json: serde_json::Value,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_sports_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: uuid::Uuid,
+) -> Result<Option<DBMetaSportsDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_sports_json,
+           COALESCE(mm_metadata_sports_image_json->'Images'->'thesportsdb'->>'Poster',
+                    mm_metadata_sports_image_json->>'Poster', '') as cover_path
+           from mm_metadata_sports
+           where mm_metadata_sports_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

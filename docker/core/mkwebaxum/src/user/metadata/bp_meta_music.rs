@@ -38,6 +38,7 @@ struct TemplateMetaMusicBandListContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -146,6 +147,8 @@ pub async fn user_metadata_music(
         }
         let page_usize = page as usize;
         let template = TemplateMetaMusicBandListContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &band_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -176,6 +179,7 @@ struct TemplateMetaMusicBandContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Band detail: one artist credit's releases ("albums"), paginated.
@@ -285,6 +289,8 @@ pub async fn user_metadata_music_band(
         }
         let page_usize = page as usize;
         let template = TemplateMetaMusicBandContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             band: &band,
             template_data: &album_list,
             template_data_exists: &template_data_exists,
@@ -319,6 +325,7 @@ struct TemplateMetaMusicAlbumContext {
     track_count: i64,
     total_runtime: String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Track length in ms to `m:ss` ("" when unknown).
@@ -448,6 +455,8 @@ pub async fn user_metadata_music_album(
         }
 
         let template = TemplateMetaMusicAlbumContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             album,
             track_count: tracks.len() as i64,
             total_runtime: format_total_runtime(total_ms),

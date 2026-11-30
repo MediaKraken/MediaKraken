@@ -27,6 +27,7 @@ struct TemplateSyncContext<'a> {
     pagination_bar: &'a String,
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_sync(
@@ -82,6 +83,8 @@ pub async fn user_sync(
         }
         let page_usize = page as usize;
         let template = TemplateSyncContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &sync_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,

@@ -120,3 +120,35 @@ pub async fn mk_lib_database_metadata_music_video_insert(
     transaction.commit().await?;
     Ok(new_guid)
 }
+
+/// Music video detail: the full metadata json, band, song and the poster
+/// cover path.
+///
+/// The pre-existing `mk_lib_database_metadata_music_video_detail` selects
+/// different (pre-rename) columns and returns a raw row, so it cannot be
+/// used for the detail pages.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaMusicVideoDetail {
+    pub mm_metadata_music_video_json: serde_json::Value,
+    pub band: String,
+    pub song: String,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_music_video_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaMusicVideoDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_music_video_json,
+           COALESCE(mm_metadata_music_video_band, '') as band,
+           COALESCE(mm_metadata_music_video_song, '') as song,
+           COALESCE(mm_metadata_music_video_localimage_json->>'Poster',
+                    mm_metadata_music_video_localimage_json->'Images'->>'Poster', '') as cover_path
+           from mm_metadata_music_video
+           where mm_metadata_music_video_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

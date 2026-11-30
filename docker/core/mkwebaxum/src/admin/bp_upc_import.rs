@@ -138,31 +138,25 @@ pub async fn admin_upc_import_post(
         match exists {
             Ok(true) => skipped += 1,
             Ok(false) => {
-                // Direct insert: the shared lib `mk_lib_database_metadata_upc_insert`
-                // has a missing comma in its SQL and would fail at runtime.
-                let new_guid = uuid::Uuid::now_v7();
-                let result = sqlx::query(
-                    r#"insert into mm_bar_codes (mm_bar_code_uuid, mm_bar_code_code, mm_bar_code_type, mm_bar_code_json)
-                       values ($1, $2, $3, $4)"#,
-                )
-                .bind(new_guid)
-                .bind(code)
-                .bind(BAR_CODE_TYPE_IMPORTED_UPC)
-                .bind(serde_json::json!({
-                    "Source": "admin_import"
-                }))
-                .execute(&state.sqlx_pool_rw)
-                .await;
+                let result =
+                    mk_lib_database::database_metadata::mk_lib_database_metadata_upc::
+                        mk_lib_database_metadata_upc_import_insert(
+                            &state.sqlx_pool_rw,
+                            code,
+                            BAR_CODE_TYPE_IMPORTED_UPC,
+                            "admin_import",
+                        )
+                        .await;
                 match result {
                     Ok(_) => imported += 1,
                     Err(error) => {
-                        eprintln!("UPC import insert failed for {code}: {error}");
+                        tracing::error!(%error, "UPC import insert failed for {code}");
                         failed += 1;
                     }
                 }
             }
             Err(error) => {
-                eprintln!("UPC import lookup failed for {code}: {error}");
+                tracing::error!(%error, "UPC import lookup failed for {code}");
                 failed += 1;
             }
         }

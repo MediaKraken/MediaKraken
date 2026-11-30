@@ -30,6 +30,7 @@ struct UserInternetTwitchTVTemplate {
     has_streams: bool,
     error_message: Option<String>,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_twitchtv(
@@ -72,6 +73,8 @@ pub async fn user_inter_twitchtv(
     };
 
     let template = UserInternetTwitchTVTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         has_streams: !streams.is_empty(),
         streams,
         error_message,
@@ -93,6 +96,7 @@ struct UserInternetTwitchTVDetailTemplate {
     twitchtv_channel: String,
     twitch_embed_parent: String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -144,6 +148,8 @@ pub async fn user_inter_twitchtv_detail(
     }
 
     let template = UserInternetTwitchTVDetailTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         twitchtv_channel: stream_name,
         twitch_embed_parent: env::var("TWITCH_EMBED_PARENT")
             .unwrap_or_else(|_| TWITCH_EMBED_PARENT_DEFAULT.to_string()),

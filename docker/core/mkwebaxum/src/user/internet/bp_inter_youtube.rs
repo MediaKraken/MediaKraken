@@ -37,6 +37,7 @@ struct UserInternetYoutubeTemplate<'a> {
     template_data_exists: &'a bool,
     search_query: &'a str,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -72,6 +73,8 @@ pub async fn user_inter_youtube(
     let has_data = !youtube_videos.is_empty();
 
     let template = UserInternetYoutubeTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         template_data: &youtube_videos,
         template_data_exists: &has_data,
         search_query: &search_text,
@@ -88,6 +91,7 @@ struct UserInternetYoutubeDetailTemplate<'a> {
     template_youtube_video_guid: &'a str,
     template_embed_url: &'a str,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_youtube_detail(
@@ -120,6 +124,8 @@ pub async fn user_inter_youtube_detail(
 
     let embed_url = format!("https://www.youtube.com/embed/{}?autoplay=1", guid);
     let template = UserInternetYoutubeDetailTemplate {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         template_youtube_video_guid: guid.as_str(),
         template_embed_url: embed_url.as_str(),
         page_title: Some("MediaKraken Youtube Playback".to_string()),

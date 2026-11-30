@@ -159,16 +159,13 @@ pub async fn admin_home(
         // holds the plain SessionData JSON
         // {"data":{"user_auth_session_id":"<user id>"},"longterm":bool}.
         let mut active_users: Vec<TemplateHomeActiveUserContext> = Vec::new();
-        let session_rows = sqlx::query(
-            r#"SELECT id, expires, session FROM mm_session
-               WHERE expires IS NULL OR expires > (extract(epoch from now()))::bigint
-               ORDER BY expires NULLS LAST"#,
-        )
-        .fetch_all(&state.sqlx_pool_ro)
-        .await
-        .unwrap_or_default();
-        for row in session_rows {
-            let session_json = row.try_get::<String, _>("session").unwrap_or_default();
+        let session_rows =
+            mk_lib_database::mk_lib_database_user::mk_lib_database_user_active_sessions(
+                &state.sqlx_pool_ro,
+            )
+            .await
+            .unwrap_or_default();
+        for (expires, session_json) in session_rows {
             let session_value: serde_json::Value =
                 serde_json::from_str(&session_json).unwrap_or_default();
             let Some(user_id_str) = session_value["data"]["user_auth_session_id"].as_str() else {
@@ -185,7 +182,6 @@ pub async fn admin_home(
             else {
                 continue;
             };
-            let expires = row.try_get::<Option<i64>, _>("expires").unwrap_or(None);
             let expires_display = match expires {
                 Some(timestamp) => chrono::DateTime::<chrono::Utc>::from_timestamp(timestamp, 0)
                     .map(|dt| dt.format("%Y-%m-%d %H:%M:%S").to_string())

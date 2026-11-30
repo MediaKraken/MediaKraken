@@ -9,7 +9,7 @@ use axum::{
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use serde_json::Value;
-use sqlx::{FromRow, postgres::PgPool};
+use sqlx::postgres::PgPool;
 
 const PAGE_SIZE: i64 = 24;
 
@@ -28,11 +28,8 @@ struct TemplateError500Context {
     signed_in: bool,
 }
 
-#[derive(FromRow)]
-struct OpenLibraryWorkRow {
-    mm_openlib_work_id: String,
-    mm_openlib_work_json: Value,
-}
+type OpenLibraryWorkRow =
+    mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::DBOpenLibraryWorkLegacy;
 
 struct OpenLibraryBrowseItem {
     #[allow(dead_code)]
@@ -66,6 +63,7 @@ struct TemplateOpenLibraryBrowse {
     pagination_prev: Option<i64>,
     pagination_next: Option<i64>,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 #[derive(Template)]
@@ -73,6 +71,7 @@ struct TemplateOpenLibraryBrowse {
 struct TemplateOpenLibraryDetail {
     item: OpenLibraryDetailItem,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_inter_openlibrary(
@@ -106,25 +105,26 @@ pub async fn user_inter_openlibrary(
     // `CREATE TABLE IF NOT EXISTS` migration were never created because
     // the table pre-existed. Order by the indexed `key` column.
     let db_offset = (page - 1) * PAGE_SIZE;
-    let rows_result = sqlx::query_as::<_, OpenLibraryWorkRow>(
-        r#"select key as mm_openlib_work_id,
-           coalesce(data, '{}'::jsonb) as mm_openlib_work_json
-           from mm_openlib_work
-           order by key
-           offset $1 limit $2"#,
-    )
-    .bind(db_offset)
-    .bind(PAGE_SIZE)
-    .fetch_all(&state.sqlx_pool_ro)
-    .await;
+    let rows_result =
+        mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::
+            mk_lib_database_metadata_openlib_legacy_browse(&state.sqlx_pool_ro, db_offset, PAGE_SIZE)
+                .await;
 
-    let count_result = sqlx::query_scalar::<_, i64>("select count(*) from mm_openlib_work")
-        .fetch_one(&state.sqlx_pool_ro)
-        .await;
+    let count_result =
+        mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::
+            mk_lib_database_metadata_openlib_legacy_count(&state.sqlx_pool_ro)
+                .await;
 
     let (rows, total_count) = match (rows_result, count_result) {
         (Ok(rows), Ok(total_count)) => (rows, total_count),
-        _ => return render_500(current_user.is_authenticated()),
+        (Err(error), _) => {
+            tracing::error!(%error, "openlibrary browse query failed");
+            return render_500(current_user.is_authenticated());
+        }
+        (_, Err(error)) => {
+            tracing::error!(%error, "openlibrary browse count query failed");
+            return render_500(current_user.is_authenticated());
+        }
     };
 
     let items: Vec<OpenLibraryBrowseItem> = rows.iter().map(map_work_to_browse_item).collect();
@@ -133,6 +133,8 @@ pub async fn user_inter_openlibrary(
     let has_next = db_offset + PAGE_SIZE < total_count;
 
     let template = TemplateOpenLibraryBrowse {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         items,
         has_items,
         page,
@@ -173,15 +175,10 @@ pub async fn user_inter_openlibrary_detail(
     };
 
     // Legacy mirror columns, see the browse handler above.
-    let row_result = sqlx::query_as::<_, OpenLibraryWorkRow>(
-        r#"select key as mm_openlib_work_id,
-           coalesce(data, '{}'::jsonb) as mm_openlib_work_json
-           from mm_openlib_work
-           where key = $1"#,
-    )
-    .bind(&canonical_work_id)
-    .fetch_optional(&state.sqlx_pool_ro)
-    .await;
+    let row_result =
+        mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::
+            mk_lib_database_metadata_openlib_legacy_by_key(&state.sqlx_pool_ro, &canonical_work_id)
+                .await;
 
     let row = match row_result {
         Ok(Some(row)) => row,
@@ -191,10 +188,15 @@ pub async fn user_inter_openlibrary_detail(
                 Html(String::from("Not found")).into_response(),
             );
         }
-        Err(_) => return render_500(current_user.is_authenticated()),
+        Err(error) => {
+            tracing::error!(%error, work_id = %canonical_work_id, "openlibrary detail query failed");
+            return render_500(current_user.is_authenticated());
+        }
     };
 
     let template = TemplateOpenLibraryDetail {
+        is_admin: current_user.is_authenticated()
+            && current_user.permissions.contains("Admin::View"),
         item: map_work_to_detail_item(&row),
         page_title: Some("MediaKraken OpenLibrary Detail".to_string()),
     };

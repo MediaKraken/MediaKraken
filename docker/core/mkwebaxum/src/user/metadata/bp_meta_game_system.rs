@@ -21,63 +21,12 @@ struct TemplateError401Context {
     signed_in: bool,
 }
 
-/// One game system row on the metadata game system list page.
-///
-/// The shared-lib list/count queries use a pgroonga search operator and
-/// an outdated `gs_id` column name, so the list lives here (same
-/// approach as the media movie list).
-#[derive(Debug, sqlx::FromRow)]
-struct MetaGameSystemListRow {
-    gs_game_system_id: uuid::Uuid,
-    gs_game_system_name: String,
-    gs_year: Option<String>,
-}
-
-/// Count game systems using the list filter (`starts_with` is "", "#",
-/// or a single letter).
-async fn meta_game_system_count(sqlx_pool: &PgPool, starts_with: &str) -> Result<i64, sqlx::Error> {
-    let row: (i64,) = sqlx::query_as(
-        r#"select count(*)
-           from mm_metadata_game_systems_info
-           where (
-                $1 = ''
-                or ($1 = '#' and left(lower(gs_game_system_name), 1) !~ '^[a-z0-9]$')
-                or ($1 <> '#' and lower(gs_game_system_name) like lower($1) || '%')
-              )"#,
-    )
-    .bind(starts_with)
-    .fetch_one(sqlx_pool)
-    .await?;
-    Ok(row.0)
-}
-
-/// Read game systems using the list filter, name ordered, paginated.
-async fn meta_game_system_read(
-    sqlx_pool: &PgPool,
-    starts_with: &str,
-    offset: i64,
-    limit: i64,
-) -> Result<Vec<MetaGameSystemListRow>, sqlx::Error> {
-    let rows: Vec<MetaGameSystemListRow> = sqlx::query_as(
-        r#"select gs_game_system_id,
-           coalesce(gs_game_system_name, '') as gs_game_system_name,
-           gs_game_system_json->>'year' as gs_year
-           from mm_metadata_game_systems_info
-           where (
-                $1 = ''
-                or ($1 = '#' and left(lower(gs_game_system_name), 1) !~ '^[a-z0-9]$')
-                or ($1 <> '#' and lower(gs_game_system_name) like lower($1) || '%')
-              )
-           order by lower(gs_game_system_name), gs_game_system_id
-           offset $2 limit $3"#,
-    )
-    .bind(starts_with)
-    .bind(offset)
-    .bind(limit)
-    .fetch_all(sqlx_pool)
-    .await?;
-    Ok(rows)
-}
+/// One game system row on the metadata game system list page (provided
+/// by the database library; its list/count/detail queries use the
+/// post-rename column names).
+type MetaGameSystemListRow =
+    mk_lib_database::database_metadata::mk_lib_database_metadata_game_system::
+        DBMetaGameSystemFilterList;
 
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_game_system.html")]
@@ -94,6 +43,7 @@ struct TemplateMetaGameSystemContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -144,9 +94,16 @@ pub async fn user_metadata_game_system(
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let starts_with_value = starts_with.clone().unwrap_or_default();
         let total_items: i64 =
-            match meta_game_system_count(&state.sqlx_pool_ro, &starts_with_value).await {
+            match mk_lib_database::database_metadata::mk_lib_database_metadata_game_system::
+                mk_lib_database_metadata_game_system_filter_count(
+                    &state.sqlx_pool_ro,
+                    &starts_with_value,
+                )
+                .await
+            {
                 Ok(total) => total,
-                Err(_) => {
+                Err(error) => {
+                    tracing::error!(%error, "game system filter count query failed");
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Html(String::from("Internal server error")).into_response(),
@@ -163,35 +120,41 @@ pub async fn user_metadata_game_system(
         .await
         {
             Ok(html) => html,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "game system pagination build failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
                 );
             }
         };
-        let game_system_list = match meta_game_system_read(
-            &state.sqlx_pool_ro,
-            &starts_with_value,
-            db_offset,
-            pagination_count,
-        )
-        .await
-        {
-            Ok(list) => list,
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html(String::from("Internal server error")).into_response(),
-                );
-            }
-        };
+        let game_system_list =
+            match mk_lib_database::database_metadata::mk_lib_database_metadata_game_system::
+                mk_lib_database_metadata_game_system_filter_read(
+                    &state.sqlx_pool_ro,
+                    &starts_with_value,
+                    db_offset,
+                    pagination_count,
+                )
+                .await
+            {
+                Ok(list) => list,
+                Err(error) => {
+                    tracing::error!(%error, "game system filter read query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let mut template_data_exists = false;
         if !game_system_list.is_empty() {
             template_data_exists = true;
         }
         let page_usize = page as usize;
         let template = TemplateMetaGameSystemContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &game_system_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -215,6 +178,7 @@ pub async fn user_metadata_game_system(
 struct TemplateMetaGameSystemDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_game_system_detail(
@@ -238,33 +202,29 @@ pub async fn user_metadata_game_system_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        // The shared-lib detail query references the pre-rename `gs_id`
-        // column, so the query lives here (same approach as the media
-        // movie list).
-        let detail_data: serde_json::Value = match sqlx::query_as(
-            r#"select coalesce(gs_game_system_json, '{}'::jsonb)
-                   from mm_metadata_game_systems_info
-                   where gs_game_system_id = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await
-        {
-            Ok(Some((data,))) => data,
-            Ok(None) => {
-                return (
-                    StatusCode::NOT_FOUND,
-                    Html(String::from("Not found")).into_response(),
-                );
-            }
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html(String::from("Internal server error")).into_response(),
-                );
-            }
-        };
+        let detail_data: serde_json::Value =
+            match mk_lib_database::database_metadata::mk_lib_database_metadata_game_system::
+                mk_lib_database_metadata_game_system_json_by_id(&state.sqlx_pool_ro, guid)
+                .await
+            {
+                Ok(Some(data)) => data,
+                Ok(None) => {
+                    return (
+                        StatusCode::NOT_FOUND,
+                        Html(String::from("Not found")).into_response(),
+                    );
+                }
+                Err(error) => {
+                    tracing::error!(%error, guid = ?guid, "game system detail query failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let template = TemplateMetaGameSystemDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: crate::user::detail_map::game_system(&detail_data),
             page_title: Some("MediaKraken Metadata Game System Detail".to_string()),
         };

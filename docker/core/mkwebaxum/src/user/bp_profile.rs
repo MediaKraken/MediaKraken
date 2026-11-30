@@ -10,8 +10,8 @@ use axum::{
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use serde::Deserialize;
-use serde_json::{Value, json};
-use sqlx::{FromRow, postgres::PgPool};
+use serde_json::Value;
+use sqlx::postgres::PgPool;
 
 const DEFAULT_PROFILE_IMAGE_URL: &str = "/static/image/K3.png";
 const PROFILE_IMAGE_DIR: &str = "static/image/user_profile";
@@ -34,6 +34,7 @@ struct UserProfileTemplate {
     language_options: Vec<LanguageOption>,
     success_message: Option<String>,
     error_message: Option<String>,
+    is_admin: bool,
 }
 
 struct LanguageOption {
@@ -45,12 +46,6 @@ struct LanguageOption {
 pub struct UserProfileQuery {
     status: Option<String>,
     error: Option<String>,
-}
-
-#[derive(FromRow)]
-struct UserProfileRow {
-    mm_user_profile_guid: uuid::Uuid,
-    mm_user_profile_json: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -97,6 +92,8 @@ pub async fn user_profile(
             })
             .collect();
         let template = UserProfileTemplate {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken User Profile".to_string()),
             username: current_user.username,
             profile_image_url: load_profile_image_url(&state.sqlx_pool_ro, current_user.id)
@@ -329,21 +326,14 @@ pub async fn user_profile_number_format_language_post(
 
 async fn load_profile_image_url(sqlx_pool: &PgPool, user_id: i64) -> Result<String, sqlx::Error> {
     let profile_name = profile_name_for_user(user_id);
-    let row = sqlx::query_scalar::<_, Option<String>>(
-        r#"
-        select mm_user_profile_json ->> 'profile_image_url'
-        from mm_user_profile
-        where mm_user_profile_name = $1
-        order by mm_user_profile_guid
-        limit 1
-        "#,
+    let row = mk_lib_database::mk_lib_database_user_profile::mk_lib_database_user_profile_json_key(
+        sqlx_pool,
+        &profile_name,
+        "profile_image_url",
     )
-    .bind(profile_name)
-    .fetch_optional(sqlx_pool)
     .await?;
 
     Ok(row
-        .flatten()
         .filter(|value| !value.trim().is_empty())
         .unwrap_or_else(|| DEFAULT_PROFILE_IMAGE_URL.to_string()))
 }
@@ -354,68 +344,13 @@ async fn upsert_profile_image_url(
     profile_image_url: &str,
 ) -> Result<(), sqlx::Error> {
     let profile_name = profile_name_for_user(user_id);
-    let existing_profile = sqlx::query_as::<_, UserProfileRow>(
-        r#"
-        select mm_user_profile_guid, mm_user_profile_json
-        from mm_user_profile
-        where mm_user_profile_name = $1
-        order by mm_user_profile_guid
-        limit 1
-        "#,
+    mk_lib_database::mk_lib_database_user_profile::mk_lib_database_user_profile_upsert_json_key(
+        sqlx_pool,
+        &profile_name,
+        "profile_image_url",
+        Value::String(profile_image_url.to_string()),
     )
-    .bind(&profile_name)
-    .fetch_optional(sqlx_pool)
-    .await?;
-
-    let mut transaction = sqlx_pool.begin().await?;
-
-    if let Some(existing_profile) = existing_profile {
-        let mut profile_json = existing_profile
-            .mm_user_profile_json
-            .unwrap_or_else(|| json!({}));
-
-        if !profile_json.is_object() {
-            profile_json = json!({});
-        }
-
-        if let Some(profile_object) = profile_json.as_object_mut() {
-            profile_object.insert(
-                "profile_image_url".to_string(),
-                Value::String(profile_image_url.to_string()),
-            );
-        }
-
-        sqlx::query(
-            r#"
-            update mm_user_profile
-            set mm_user_profile_json = $2
-            where mm_user_profile_guid = $1
-            "#,
-        )
-        .bind(existing_profile.mm_user_profile_guid)
-        .bind(profile_json)
-        .execute(&mut *transaction)
-        .await?;
-    } else {
-        sqlx::query(
-            r#"
-            insert into mm_user_profile (
-                mm_user_profile_guid,
-                mm_user_profile_name,
-                mm_user_profile_json
-            )
-            values ($1, $2, $3)
-            "#,
-        )
-        .bind(uuid::Uuid::now_v7())
-        .bind(profile_name)
-        .bind(json!({ "profile_image_url": profile_image_url }))
-        .execute(&mut *transaction)
-        .await?;
-    }
-
-    transaction.commit().await?;
-    Ok(())
+    .await
 }
 
 async fn save_profile_image(

@@ -26,6 +26,7 @@ struct TemplateMediaIradioContext<'a> {
     template_data_exists: &'a bool,
     pagination_bar: &'a String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_iradio(
@@ -89,6 +90,8 @@ pub async fn user_media_iradio(
 
         let template_data_exists = !stations.is_empty();
         let template = TemplateMediaIradioContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &stations,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,

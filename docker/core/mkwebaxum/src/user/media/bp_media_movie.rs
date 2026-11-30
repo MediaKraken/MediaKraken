@@ -32,20 +32,10 @@ struct TemplateError401Context {
 /// One movie with local media (a representative media file per title),
 /// joined with the movie metadata so the media movie list can display the
 /// same data as the metadata movie list.
-#[derive(Debug, sqlx::FromRow)]
-struct MediaMovieListRow {
-    mm_media_guid: uuid::Uuid,
-    mm_metadata_movie_guid: uuid::Uuid,
-    mm_metadata_movie_name: String,
-    mm_date: String,
-    mm_poster: String,
-    mm_status_user_json: Option<serde_json::Value>,
-    mm_genre: serde_json::Value,
-    mm_metadata_tagline: Option<String>,
-    mm_metadata_runtime: i32,
-    mm_metadata_vote_average: Option<f64>,
-    photo_updated: DateTime<Utc>,
-}
+/// One movie row on the media movie list page (provided by the database
+/// library).
+type MediaMovieListRow =
+    mk_lib_database::database_media::mk_lib_database_media_movie::DBMediaMovieFilterRow;
 
 /// One card on the media movie list page.
 #[derive(Debug, Deserialize, Serialize)]
@@ -83,6 +73,7 @@ struct TemplateMediaMovieContext<'a> {
     #[allow(dead_code)]
     pub filter_query_suffix: String,
     pub base_path: String,
+    is_admin: bool,
 }
 
 /// Count movies that have local media using the metadata movie list
@@ -96,56 +87,17 @@ async fn media_movie_filter_count(
     primary_language: &str,
     status_filter: &str,
 ) -> Result<i64, sqlx::Error> {
-    let row: (i64,) = sqlx::query_as(
-        r#"select count(*)
-            from (select distinct on (mm_metadata_movie_guid) mm_media_guid,
-            mm_metadata_movie_guid
-            from mm_media, mm_metadata_movie
-            where mm_media_class_enum = $1
-            and mm_media_metadata_guid = mm_metadata_movie_guid
-            order by mm_metadata_movie_guid, mm_media_path) as temp
-            join mm_metadata_movie
-            on mm_metadata_movie.mm_metadata_movie_guid = temp.mm_metadata_movie_guid
-            left join mm_metadata_user_status
-            on mm_metadata_user_status.mm_status_type_movie = temp.mm_metadata_movie_guid
-            and mm_metadata_user_status.mm_status_user_id = $2
-            where (
-                ($3 = '#' AND left(lower(mm_metadata_movie_name), 1) !~ '^[a-z0-9]$')
-                OR ($3 <> '#' AND lower(mm_metadata_movie_name) LIKE lower($3) || '%')
-            )
-            AND (
-                $4 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($4)
-                )
-            )
-            AND (
-                $5 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($5)
-            )
-            AND (
-                $6 = ''
-                OR (
-                    $6 = 'unwatched'
-                    AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
-                )
-                OR (
-                    $6 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
-                )
-            )"#,
-    )
-    .bind(DLMediaType::MOVIE)
-    .bind(user_id)
-    .bind(starts_with)
-    .bind(genre_name)
-    .bind(primary_language)
-    .bind(status_filter)
-    .fetch_one(sqlx_pool)
-    .await?;
-    Ok(row.0)
+    mk_lib_database::database_media::mk_lib_database_media_movie::
+        mk_lib_database_media_movie_filter_count(
+            sqlx_pool,
+            DLMediaType::MOVIE,
+            user_id,
+            starts_with,
+            genre_name,
+            primary_language,
+            status_filter,
+        )
+        .await
 }
 
 /// Read movies that have local media (one representative media file per
@@ -161,69 +113,19 @@ async fn media_movie_filter_read(
     offset: i64,
     limit: i64,
 ) -> Result<Vec<MediaMovieListRow>, sqlx::Error> {
-    sqlx::query_as(
-        r#"select temp.mm_media_guid,
-            temp.mm_metadata_movie_guid,
-            mm_metadata_movie_name,
-            mm_metadata_movie_json->>'release_date' as mm_date,
-            coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as mm_poster,
-            (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
-            mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
-            (mm_metadata_movie_json->'genres')::jsonb as mm_genre,
-            mm_status_user_json,
-            ROUND((mm_metadata_movie_json->'vote_average')::numeric, 1)::float as mm_metadata_vote_average,
-            mm_metadata_movie.photo_updated
-            from (select distinct on (mm_metadata_movie_guid) mm_media_guid,
-            mm_metadata_movie_guid
-            from mm_media, mm_metadata_movie
-            where mm_media_class_enum = $1
-            and mm_media_metadata_guid = mm_metadata_movie_guid
-            order by mm_metadata_movie_guid, mm_media_path) as temp
-            join mm_metadata_movie
-            on mm_metadata_movie.mm_metadata_movie_guid = temp.mm_metadata_movie_guid
-            left join mm_metadata_user_status
-            on mm_metadata_user_status.mm_status_type_movie = temp.mm_metadata_movie_guid
-            and mm_metadata_user_status.mm_status_user_id = $2
-            where (
-                ($3 = '#' AND left(lower(mm_metadata_movie_name), 1) !~ '^[a-z0-9]$')
-                OR ($3 <> '#' AND lower(mm_metadata_movie_name) LIKE lower($3) || '%')
-            )
-            AND (
-                $4 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($4)
-                )
-            )
-            AND (
-                $5 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($5)
-            )
-            AND (
-                $6 = ''
-                OR (
-                    $6 = 'unwatched'
-                    AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
-                )
-                OR (
-                    $6 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
-                )
-            )
-            order by LOWER(mm_metadata_movie_name), mm_date
-            offset $7 limit $8"#,
-    )
-    .bind(DLMediaType::MOVIE)
-    .bind(user_id)
-    .bind(starts_with)
-    .bind(genre_name)
-    .bind(primary_language)
-    .bind(status_filter)
-    .bind(offset)
-    .bind(limit)
-    .fetch_all(sqlx_pool)
-    .await
+    mk_lib_database::database_media::mk_lib_database_media_movie::
+        mk_lib_database_media_movie_filter_read(
+            sqlx_pool,
+            DLMediaType::MOVIE,
+            user_id,
+            starts_with,
+            genre_name,
+            primary_language,
+            status_filter,
+            offset,
+            limit,
+        )
+        .await
 }
 
 pub async fn user_media_movie(
@@ -269,7 +171,8 @@ pub async fn user_media_movie(
         .await
         {
             Ok(total) => total,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media movie filter count query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -287,7 +190,8 @@ pub async fn user_media_movie(
             status_filter.as_deref(),
         ) {
             Ok(html) => html,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media movie pagination build failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -351,7 +255,8 @@ pub async fn user_media_movie(
         .await
         {
             Ok(list) => list,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media movie filter read query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -407,6 +312,8 @@ pub async fn user_media_movie(
         }
         let page_usize = page as usize;
         let template = TemplateMediaMovieContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &template_data_vec,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -428,13 +335,6 @@ pub async fn user_media_movie(
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
     }
-}
-
-#[derive(Debug, sqlx::FromRow)]
-struct MediaMovieFileRow {
-    mm_media_guid: uuid::Uuid,
-    mm_media_path: String,
-    mm_media_ffprobe_json: Option<serde_json::Value>,
 }
 
 /// One selectable audio or subtitle stream in a media file's ffprobe
@@ -484,6 +384,7 @@ struct TemplateMediaMovieDetailContext<'a> {
     template_metadata_user_queue: serde_json::Value,
     template_media_files: Vec<TemplateMediaFileList>,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Width x height of the first video stream in an ffprobe document, or "NA".
@@ -638,30 +539,26 @@ pub async fn user_media_movie_detail(
     } else {
         // the detail guid is a media guid (mm_media_guid); resolve the movie
         // metadata it belongs to
-        let metadata_guid = match sqlx::query_scalar::<_, uuid::Uuid>(
-            r#"select mm_media_metadata_guid
-                   from mm_media
-                  where mm_media_guid = $1
-                  limit 1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await
-        {
-            Ok(Some(metadata_guid)) => metadata_guid,
-            Ok(None) => {
-                return (
-                    StatusCode::NOT_FOUND,
-                    Html(String::from("Not found")).into_response(),
-                );
-            }
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html(String::from("Internal server error")).into_response(),
-                );
-            }
-        };
+        let metadata_guid =
+            match mk_lib_database::database_media::mk_lib_database_media_movie::
+                mk_lib_database_media_metadata_guid_by_media_guid(&state.sqlx_pool_ro, guid)
+                    .await
+            {
+                Ok(Some(metadata_guid)) => metadata_guid,
+                Ok(None) => {
+                    return (
+                        StatusCode::NOT_FOUND,
+                        Html(String::from("Not found")).into_response(),
+                    );
+                }
+                Err(error) => {
+                    tracing::error!(%error, guid = ?guid, "media movie metadata guid lookup failed");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         let movie_metadata = match mk_lib_database::database_metadata::mk_lib_database_metadata_movie::mk_lib_database_metadata_movie_detail_by_guid(
             &state.sqlx_pool_ro,
             metadata_guid,
@@ -676,7 +573,8 @@ pub async fn user_media_movie_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, metadata_guid = ?metadata_guid, "media movie detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -731,26 +629,24 @@ pub async fn user_media_movie_detail(
             movie_credits(&state.sqlx_pool_ro, &movie_metadata.mm_metadata_movie_json).await;
 
         // every media file (version) of this movie
-        let file_rows = sqlx::query_as::<_, MediaMovieFileRow>(
-            r#"select mm_media_guid,
-                      mm_media_path,
-                      mm_media_ffprobe_json
-               from mm_media
-               where mm_media_metadata_guid = $1
-               order by mm_media_path"#,
-        )
-        .bind(metadata_guid)
-        .fetch_all(&state.sqlx_pool_ro)
-        .await;
-        let file_rows = match file_rows {
-            Ok(rows) => rows,
-            Err(_) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Html(String::from("Internal server error")).into_response(),
-                );
-            }
-        };
+        let file_rows =
+            match mk_lib_database::database_media::mk_lib_database_media_movie::
+                mk_lib_database_media_movie_file_rows(&state.sqlx_pool_ro, metadata_guid)
+                    .await
+            {
+                Ok(rows) => rows,
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        metadata_guid = ?metadata_guid,
+                        "media movie file rows query failed"
+                    );
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Html(String::from("Internal server error")).into_response(),
+                    );
+                }
+            };
         // ISO language code -> display name for the stream dropdown labels;
         // a failed lookup just falls back to the raw ffprobe tags.
         let language_names: std::collections::HashMap<String, String> =
@@ -792,6 +688,8 @@ pub async fn user_media_movie_detail(
         }
 
         let template = TemplateMediaMovieDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_json: &movie_metadata.mm_metadata_movie_json,
             template_metadata_guid: movie_metadata.mm_metadata_movie_guid,
             template_metadata_name_alt: movie_metadata.mm_metadata_movie_name_alt.clone(),

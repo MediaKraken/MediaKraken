@@ -10,7 +10,6 @@ use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use reqwest::StatusCode;
 use serde::Deserialize;
-use sqlx::Row;
 use sqlx::postgres::PgPool;
 use tokio::task;
 
@@ -92,17 +91,12 @@ async fn try_ad_login(sqlx_pool: &PgPool, username: &str, password: &str) -> Opt
         return None;
     }
 
-    let query_result = sqlx::query(r#"select id from mm_axum_users where username = $1 limit 1"#)
-        .bind(username)
-        .fetch_optional(sqlx_pool)
+    // Errors are swallowed by design: the caller treats a missing user the
+    // same as a lookup failure.
+    mk_lib_database::mk_lib_database_user::mk_lib_database_user_id_by_username(sqlx_pool, username)
         .await
         .ok()
-        .flatten();
-
-    match query_result {
-        Some(row) => row.try_get::<i64, _>("id").ok(),
-        None => None,
-    }
+        .flatten()
 }
 
 async fn verify_authy_token(authy_id: &str, authy_token: &str, api_key: &str) -> bool {

@@ -119,3 +119,81 @@ pub async fn mk_lib_database_metadata_game_system_game_count_by_short_name(
     .await?;
     Ok(row.0)
 }
+
+/// Count game systems using the A-Z / digit / `#` filter. `starts_with` is
+/// "", "#", or a single ASCII letter/digit (any case).
+///
+/// The pre-existing `mk_lib_database_metadata_game_system_count` searches
+/// with the pgroonga operator, which is a different filter semantic.
+pub async fn mk_lib_database_metadata_game_system_filter_count(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+) -> Result<i64, sqlx::Error> {
+    let row: (i64,) = sqlx::query_as(
+        r#"select count(*)
+           from mm_metadata_game_systems_info
+           where (
+                $1 = ''
+                or ($1 = '#' and left(lower(gs_game_system_name), 1) !~ '^[a-z0-9]$')
+                or ($1 <> '#' and lower(gs_game_system_name) like lower($1) || '%')
+              )"#,
+    )
+    .bind(starts_with)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(row.0)
+}
+
+/// One row of the A-Z / digit / `#` filtered game system list.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaGameSystemFilterList {
+    pub gs_game_system_id: uuid::Uuid,
+    pub gs_game_system_name: String,
+    pub gs_year: Option<String>,
+}
+
+/// Read game systems using the A-Z / digit / `#` filter, name ordered,
+/// paginated.
+pub async fn mk_lib_database_metadata_game_system_filter_read(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMetaGameSystemFilterList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select gs_game_system_id,
+           coalesce(gs_game_system_name, '') as gs_game_system_name,
+           gs_game_system_json->>'year' as gs_year
+           from mm_metadata_game_systems_info
+           where (
+                $1 = ''
+                or ($1 = '#' and left(lower(gs_game_system_name), 1) !~ '^[a-z0-9]$')
+                or ($1 <> '#' and lower(gs_game_system_name) like lower($1) || '%')
+              )
+           order by lower(gs_game_system_name), gs_game_system_id
+           offset $2 limit $3"#,
+    )
+    .bind(starts_with)
+    .bind(offset)
+    .bind(limit)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Game system metadata json by guid (empty object when the column is
+/// NULL). The pre-existing `mk_lib_database_metadata_game_system_detail`
+/// references the pre-rename `gs_id` column and cannot be used.
+pub async fn mk_lib_database_metadata_game_system_json_by_id(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<serde_json::Value>, sqlx::Error> {
+    let row: Option<(serde_json::Value,)> = sqlx::query_as(
+        r#"select coalesce(gs_game_system_json, '{}'::jsonb)
+           from mm_metadata_game_systems_info
+           where gs_game_system_id = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await?;
+    Ok(row.map(|r| r.0))
+}

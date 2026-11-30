@@ -168,3 +168,30 @@ fn is_valid_image_type(image_type: &str) -> bool {
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
+
+/// Book detail: the full metadata json plus the poster cover path.
+///
+/// The pre-existing `mk_lib_database_metadata_book_detail` returns only the
+/// metadata json (no cover) and errors instead of returning `None` for an
+/// unknown guid, so it cannot be used for the detail pages.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaBookDetail {
+    pub mm_metadata_book_json: serde_json::Value,
+    pub cover_path: String,
+}
+
+pub async fn mk_lib_database_metadata_book_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaBookDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_book_json,
+           COALESCE(mm_metadata_book_localimage->>'Poster',
+                    mm_metadata_book_localimage->'Images'->>'Poster', '') as cover_path
+           from mm_metadata_book
+           where mm_metadata_book_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}

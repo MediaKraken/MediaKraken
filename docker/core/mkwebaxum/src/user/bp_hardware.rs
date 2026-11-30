@@ -23,6 +23,7 @@ struct TemplateError401Context {
 struct TemplateUserHardwareContext<'a> {
     template_data_phue_exists: &'a bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_hardware(
@@ -47,6 +48,8 @@ pub async fn user_hardware(
     } else {
         let phue_exists: bool = true;
         let template = TemplateUserHardwareContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_phue_exists: &phue_exists,
             page_title: Some("MediaKraken Hardware".to_string()),
         };
@@ -60,6 +63,7 @@ pub async fn user_hardware(
 struct TemplateUserHardwarePhueContext {
     template_data_phue: i32,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_hardware_phue(
@@ -83,6 +87,8 @@ pub async fn user_hardware_phue(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateUserHardwarePhueContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_phue: 0,
             page_title: Some("MediaKraken Hardware".to_string()),
         };
@@ -100,6 +106,7 @@ struct TemplateUserHardwareChromecastContext<'a> {
     template_data_devices: &'a Vec<ChromecastRow>,
     template_data_note: &'a String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Live mDNS scan for Chromecast devices. The library listens for a fixed
@@ -139,6 +146,8 @@ pub async fn user_hardware_chromecast(
             };
 
         let template = TemplateUserHardwareChromecastContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_devices: &devices,
             template_data_note: &note,
             page_title: Some("MediaKraken Hardware - Chromecast".to_string()),
@@ -158,6 +167,7 @@ struct TemplateUserHardwareTvtunerContext<'a> {
     template_data_channels: &'a Vec<TvtunerChannelRow>,
     template_data_note: &'a String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Live SSDP scan for HDHomeRun tuners, followed by a per-tuner lineup fetch
@@ -211,6 +221,8 @@ pub async fn user_hardware_tvtuner(
         }
 
         let template = TemplateUserHardwareTvtunerContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_tuners: &tuners,
             template_data_channels: &channels,
             template_data_note: &note,
@@ -228,6 +240,7 @@ struct TemplateUserHardwareGlobalcacheContext<'a> {
     template_data_total: usize,
     template_data_note: &'a String,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// The GlobalCache hardware catalog (mm_hardware_model), imported by the
@@ -273,6 +286,8 @@ pub async fn user_hardware_globalcache(
             all_devices.into_iter().take(MAX_ROWS).collect();
 
         let template = TemplateUserHardwareGlobalcacheContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_devices: &devices,
             template_data_total: total,
             template_data_note: &note,
@@ -287,6 +302,7 @@ pub async fn user_hardware_globalcache(
 #[template(path = "bss_user/hardware/bss_user_hardware_dlna.html")]
 struct TemplateUserHardwareDlnaContext {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// DLNA renderer discovery is not wired up yet: the library's discover
@@ -313,6 +329,8 @@ pub async fn user_hardware_dlna(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateUserHardwareDlnaContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Hardware - DLNA".to_string()),
         };
         let reply_html = template.render().unwrap();
@@ -324,6 +342,7 @@ pub async fn user_hardware_dlna(
 #[template(path = "bss_user/hardware/bss_user_hardware_onvif.html")]
 struct TemplateUserHardwareOnvifContext {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// OnVif camera discovery is not wired up yet: the library's onvif module is
@@ -349,6 +368,8 @@ pub async fn user_hardware_onvif(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateUserHardwareOnvifContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Hardware - OnVif Cameras".to_string()),
         };
         let reply_html = template.render().unwrap();

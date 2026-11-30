@@ -68,3 +68,28 @@ pub async fn mk_lib_database_metadata_upc_own_insert(
     transaction.commit().await?;
     Ok(())
 }
+
+/// Insert an imported bar code row with a guid v7; the row json carries the
+/// import source.
+///
+/// The pre-existing `mk_lib_database_metadata_upc_insert` has a missing
+/// comma in its SQL and would fail at runtime, so it cannot be used.
+pub async fn mk_lib_database_metadata_upc_import_insert(
+    sqlx_pool: &sqlx::PgPool,
+    upc_code: &str,
+    bar_code_type: i16,
+    source: &str,
+) -> Result<(), sqlx::Error> {
+    let new_guid = Uuid::now_v7();
+    sqlx::query(
+        r#"insert into mm_bar_codes (mm_bar_code_uuid, mm_bar_code_code, mm_bar_code_type, mm_bar_code_json)
+           values ($1, $2, $3, $4)"#,
+    )
+    .bind(new_guid)
+    .bind(upc_code)
+    .bind(bar_code_type)
+    .bind(serde_json::json!({ "Source": source }))
+    .execute(sqlx_pool)
+    .await?;
+    Ok(())
+}

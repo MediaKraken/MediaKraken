@@ -91,6 +91,7 @@ struct TemplateMetaMovieContext<'a> {
     #[allow(dead_code)]
     pub filter_query_suffix: String,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -456,6 +457,8 @@ pub async fn user_metadata_movie(
         }
         let page_usize = page as usize;
         let template = TemplateMetaMovieContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &template_data_vec,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -512,6 +515,7 @@ struct TemplateMetaMovieDetailContext<'a> {
     #[allow(dead_code)]
     template_metadata_user_queue: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Build the cast / crew display lists from a movie metadata JSON blob,
@@ -542,15 +546,11 @@ pub async fn movie_credits(
         HashMap::new()
     } else {
         // without a guid the cast/crew entries simply render without a link
-        let person_rows: Vec<(i32, uuid::Uuid)> = sqlx::query_as(
-            r#"select mm_metadata_person_media_id, mm_metadata_person_guid
-                      from mm_metadata_person
-                     where mm_metadata_person_media_id = any($1)"#,
-        )
-        .bind(person_media_ids)
-        .fetch_all(pool)
-        .await
-        .unwrap_or_default();
+        let person_rows =
+            mk_lib_database::database_metadata::mk_lib_database_metadata_person::
+                mk_lib_database_metadata_person_by_media_ids(pool, person_media_ids)
+                    .await
+                    .unwrap_or_default();
         person_rows.into_iter().collect()
     };
 
@@ -678,6 +678,8 @@ pub async fn user_metadata_movie_detail(
             movie_credits(&state.sqlx_pool_ro, &movie_metadata.mm_metadata_movie_json).await;
 
         let template = TemplateMetaMovieDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_json: &movie_metadata.mm_metadata_movie_json,
             template_metadata_name_alt: movie_metadata.mm_metadata_movie_name_alt.clone(),
             template_metadata_poster: mm_poster,

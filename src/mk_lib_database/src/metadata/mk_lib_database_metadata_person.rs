@@ -201,3 +201,125 @@ pub async fn mk_lib_database_metadata_person_as_seen_in(
     .await?;
     Ok(Some(rows))
 }
+
+/// Count people matching the A-Z / digit / `#` filter.
+///
+/// `starts_with` is "", "#", or a single ASCII letter/digit (any case);
+/// `first_char` is the lower-cased value of the letter/digit branch. The
+/// letter/digit branch is an equality on
+/// `left(lower(coalesce(mm_metadata_person_name, '')), 1)`, which is indexed
+/// by `mm_metadata_person_idx_name_first`; equality stays exact under any
+/// database collation.
+pub async fn mk_lib_database_metadata_person_filter_count(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    first_char: &str,
+) -> Result<i64, sqlx::Error> {
+    let count: i64 = sqlx::query_scalar(
+        r#"select count(*)::bigint
+           from mm_metadata_person
+           where (
+              $1 = ''
+              or (
+                  $1 = '#'
+                  and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
+              )
+              or (
+                  $1 <> '#'
+                  and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
+              )
+           )"#,
+    )
+    .bind(starts_with)
+    .bind(first_char)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(count)
+}
+
+/// One row of the A-Z / digit / `#` filtered person list.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaPersonFilterList {
+    pub mm_metadata_person_guid: uuid::Uuid,
+    pub mm_metadata_person_name: String,
+    pub mm_metadata_person_image: Option<String>,
+}
+
+/// Read people matching the A-Z / digit / `#` filter, name ordered,
+/// paginated.
+pub async fn mk_lib_database_metadata_person_filter_read(
+    sqlx_pool: &sqlx::PgPool,
+    starts_with: &str,
+    first_char: &str,
+    offset: i64,
+    limit: i64,
+) -> Result<Vec<DBMetaPersonFilterList>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_person_guid,
+           coalesce(mm_metadata_person_name, '') as mm_metadata_person_name,
+           mm_metadata_person_image
+           from mm_metadata_person
+           where (
+              $1 = ''
+              or (
+                  $1 = '#'
+                  and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
+              )
+              or (
+                  $1 <> '#'
+                  and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
+              )
+           )
+           order by mm_metadata_person_name asc
+           limit $3 offset $4"#,
+    )
+    .bind(starts_with)
+    .bind(first_char)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Person detail: metadata json (empty object when NULL), the display name
+/// and the raw image column. `mm_metadata_person_image` is a text column
+/// (JSON when present), so the jsonb `->>` operator cannot be used on it;
+/// the caller parses it.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaPersonDetail {
+    pub mm_metadata_person_meta_json: serde_json::Value,
+    pub person_name: String,
+    pub mm_metadata_person_image: Option<String>,
+}
+
+pub async fn mk_lib_database_metadata_person_detail_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<Option<DBMetaPersonDetail>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select coalesce(mm_metadata_person_meta_json, '{}'::jsonb) as mm_metadata_person_meta_json,
+           COALESCE(mm_metadata_person_name, '') as person_name,
+           mm_metadata_person_image
+           from mm_metadata_person
+           where mm_metadata_person_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(sqlx_pool)
+    .await
+}
+
+/// Person guids for the given `mm_metadata_person_media_id` values (cast and
+/// crew entries reference people by that id).
+pub async fn mk_lib_database_metadata_person_by_media_ids(
+    sqlx_pool: &sqlx::PgPool,
+    media_ids: Vec<i32>,
+) -> Result<Vec<(i32, Uuid)>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_person_media_id, mm_metadata_person_guid
+           from mm_metadata_person
+           where mm_metadata_person_media_id = any($1)"#,
+    )
+    .bind(media_ids)
+    .fetch_all(sqlx_pool)
+    .await
+}

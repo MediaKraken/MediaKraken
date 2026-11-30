@@ -34,13 +34,6 @@ struct TemplateMetaPersonList {
     mm_metadata_person_image: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, FromRow)]
-struct MetadataPersonRow {
-    mm_metadata_person_guid: uuid::Uuid,
-    mm_metadata_person_name: String,
-    mm_metadata_person_image: Option<String>,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_person.html")]
 struct TemplateMetaPersonContext<'a> {
@@ -56,6 +49,7 @@ struct TemplateMetaPersonContext<'a> {
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
     pub base_path: String,
+    is_admin: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -118,27 +112,9 @@ fn extract_person_image_path(raw: Option<String>) -> String {
 /// lower-bound ranges (collation-dependent).
 async fn metadata_person_count(pool: &PgPool, starts_with: &str) -> Result<i64, sqlx::Error> {
     let first_char = person_first_char(starts_with);
-    sqlx::query_scalar(
-        r#"
-        select count(*)::bigint
-          from mm_metadata_person
-         where (
-            $1 = ''
-            or (
-                $1 = '#'
-                and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
-            )
-            or (
-                $1 <> '#'
-                and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
-            )
-         )
-        "#,
-    )
-    .bind(starts_with)
-    .bind(&first_char)
-    .fetch_one(pool)
-    .await
+    mk_lib_database::database_metadata::mk_lib_database_metadata_person::
+        mk_lib_database_metadata_person_filter_count(pool, starts_with, &first_char)
+        .await
 }
 
 async fn metadata_person_read(
@@ -146,35 +122,16 @@ async fn metadata_person_read(
     starts_with: &str,
     db_offset: i64,
     pagination_count: i64,
-) -> Result<Vec<MetadataPersonRow>, sqlx::Error> {
+) -> Result<
+    Vec<
+        mk_lib_database::database_metadata::mk_lib_database_metadata_person::DBMetaPersonFilterList,
+    >,
+    sqlx::Error,
+> {
     let first_char = person_first_char(starts_with);
-    sqlx::query_as(
-        r#"
-        select mm_metadata_person_guid,
-               coalesce(mm_metadata_person_name, '') as mm_metadata_person_name,
-               mm_metadata_person_image
-          from mm_metadata_person
-         where (
-            $1 = ''
-            or (
-                $1 = '#'
-                and left(lower(coalesce(mm_metadata_person_name, '')), 1) !~ '^[a-z0-9]'
-            )
-            or (
-                $1 <> '#'
-                and left(lower(coalesce(mm_metadata_person_name, '')), 1) = $2
-            )
-         )
-         order by mm_metadata_person_name asc
-         limit $3 offset $4
-        "#,
-    )
-    .bind(starts_with)
-    .bind(&first_char)
-    .bind(pagination_count)
-    .bind(db_offset)
-    .fetch_all(pool)
-    .await
+    mk_lib_database::database_metadata::mk_lib_database_metadata_person::
+        mk_lib_database_metadata_person_filter_read(pool, starts_with, &first_char, db_offset, pagination_count)
+        .await
 }
 
 pub async fn user_metadata_person(
@@ -212,7 +169,8 @@ pub async fn user_metadata_person(
         .await
         {
             Ok(total) => total,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "person filter count query failed");
                 let template = TemplateError500Context {
                     is_admin: false,
                     signed_in: current_user.is_authenticated(),
@@ -242,7 +200,8 @@ pub async fn user_metadata_person(
         .await
         {
             Ok(rows) => rows,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "person filter read query failed");
                 let template = TemplateError500Context {
                     is_admin: false,
                     signed_in: current_user.is_authenticated(),
@@ -264,6 +223,8 @@ pub async fn user_metadata_person(
         let template_data_exists = !person_list.is_empty();
         let page_usize = page as usize;
         let template = TemplateMetaPersonContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &person_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -282,20 +243,12 @@ pub async fn user_metadata_person(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MetaPersonDetailRow {
-    mm_metadata_person_meta_json: serde_json::Value,
-    person_name: String,
-    /// Raw text column; the list page parses the same column with
-    /// `extract_person_image_path`, the detail page must too.
-    mm_metadata_person_image: Option<String>,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_person_detail.html")]
 struct TemplateMetaPersonDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_metadata_person_detail(
@@ -322,16 +275,9 @@ pub async fn user_metadata_person_detail(
         // `mm_metadata_person_image` is a text column (JSON when present),
         // so the `->>` jsonb operator cannot be used on it; parse in Rust
         // like the list handler does.
-        let row = sqlx::query_as::<_, MetaPersonDetailRow>(
-            r#"select coalesce(mm_metadata_person_meta_json, '{}'::jsonb) as mm_metadata_person_meta_json,
-                      COALESCE(mm_metadata_person_name, '') as person_name,
-                      mm_metadata_person_image
-               from mm_metadata_person
-               where mm_metadata_person_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_person::
+            mk_lib_database_metadata_person_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => {
                 let photo_path = extract_person_image_path(row.mm_metadata_person_image);
@@ -347,7 +293,8 @@ pub async fn user_metadata_person_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "person detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -355,6 +302,8 @@ pub async fn user_metadata_person_detail(
             }
         };
         let template = TemplateMetaPersonDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Metadata Person Detail".to_string()),
         };

@@ -20,6 +20,7 @@ struct TemplateError401Context {
 #[template(path = "bss_user/media/bss_user_media_genre_video.html")]
 struct TemplateUserGenreContext {
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_genre(
@@ -43,6 +44,8 @@ pub async fn user_media_genre(
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
         let template = TemplateUserGenreContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Media Genre".to_string()),
         };
         let reply_html = template.render().unwrap();

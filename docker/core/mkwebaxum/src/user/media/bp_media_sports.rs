@@ -20,12 +20,10 @@ struct TemplateError401Context {
     signed_in: bool,
 }
 
-/// One sports metadata row on the sports list page (local media only).
-#[derive(Debug, sqlx::FromRow)]
-struct MediaSportsListRow {
-    mm_metadata_sports_guid: uuid::Uuid,
-    mm_metadata_sports_name: String,
-}
+/// One sports metadata row on the sports list page (local media only;
+/// provided by the database library).
+type MediaSportsListRow =
+    mk_lib_database::database_media::mk_lib_database_media_sports::DBMediaSportsMediaList;
 
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_sports.html")]
@@ -36,55 +34,25 @@ struct TemplateMediaSportsContext<'a> {
     #[allow(dead_code)]
     page: &'a usize,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 /// Count the sports metadata titles that have local media.
-///
-/// The shared lib `mk_lib_database_media_sports_count` is an empty-SQL stub
-/// in the deployed registry crate, so the query lives here (same approach as
-/// the media movie list).
 async fn media_sports_count(sqlx_pool: &PgPool) -> Result<i64, sqlx::Error> {
-    let row: (i64,) = sqlx::query_as(
-        r#"select count(distinct mm_metadata_sports_guid)
-           from mm_media, mm_metadata_sports
-           where mm_media_class_enum = $1
-           and mm_media_metadata_guid = mm_metadata_sports_guid"#,
-    )
-    .bind(DLMediaType::SPORTS)
-    .fetch_one(sqlx_pool)
-    .await?;
-    Ok(row.0)
+    mk_lib_database::database_media::mk_lib_database_media_sports::
+        mk_lib_database_media_sports_media_count(sqlx_pool, DLMediaType::SPORTS)
+        .await
 }
 
 /// Read one representative sports metadata row per title, name ordered.
-///
-/// The shared lib `mk_lib_database_media_sports_read` is an empty-SQL stub
-/// in the deployed registry crate, so the query lives here (same approach as
-/// the media movie list).
 async fn media_sports_read(
     sqlx_pool: &PgPool,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<MediaSportsListRow>, sqlx::Error> {
-    let rows: Vec<MediaSportsListRow> = sqlx::query_as(
-        r#"select temp.mm_metadata_sports_guid,
-           coalesce(mm_metadata_sports_name, '') as mm_metadata_sports_name
-           from (select distinct on (mm_metadata_sports_guid) mm_metadata_sports_guid
-                 from mm_media, mm_metadata_sports
-                 where mm_media_class_enum = $1
-                 and mm_media_metadata_guid = mm_metadata_sports_guid
-                 order by mm_metadata_sports_guid, mm_media_path) as temp
-           join mm_metadata_sports
-             on mm_metadata_sports.mm_metadata_sports_guid = temp.mm_metadata_sports_guid
-           order by LOWER(mm_metadata_sports_name), mm_metadata_sports_guid
-           offset $2 limit $3"#,
-    )
-    .bind(DLMediaType::SPORTS)
-    .bind(offset)
-    .bind(limit)
-    .fetch_all(sqlx_pool)
-    .await?;
-    Ok(rows)
+    mk_lib_database::database_media::mk_lib_database_media_sports::
+        mk_lib_database_media_sports_media_read(sqlx_pool, DLMediaType::SPORTS, offset, limit)
+        .await
 }
 
 pub async fn user_media_sports(
@@ -115,7 +83,8 @@ pub async fn user_media_sports(
         let db_offset: i64 = (page * pagination_count) - pagination_count;
         let total_items: i64 = match media_sports_count(&state.sqlx_pool_ro).await {
             Ok(total) => total,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media sports count query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -132,7 +101,8 @@ pub async fn user_media_sports(
         .await
         {
             Ok(html) => html,
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, "media sports pagination build failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -142,7 +112,8 @@ pub async fn user_media_sports(
         let sports_list =
             match media_sports_read(&state.sqlx_pool_ro, db_offset, pagination_count).await {
                 Ok(list) => list,
-                Err(_) => {
+                Err(error) => {
+                    tracing::error!(%error, "media sports read query failed");
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Html(String::from("Internal server error")).into_response(),
@@ -155,6 +126,8 @@ pub async fn user_media_sports(
         }
         let page_usize = page as usize;
         let template = TemplateMediaSportsContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data: &sports_list,
             template_data_exists: &template_data_exists,
             pagination_bar: &pagination_html,
@@ -167,17 +140,12 @@ pub async fn user_media_sports(
     }
 }
 
-#[derive(sqlx::FromRow)]
-struct MediaSportsDetailRow {
-    mm_metadata_sports_json: serde_json::Value,
-    cover_path: String,
-}
-
 #[derive(Template)]
 #[template(path = "bss_user/media/bss_user_media_sports_detail.html")]
 struct TemplateMediaSportsDetailContext {
     template_data: serde_json::Value,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_media_sports_detail(
@@ -201,16 +169,9 @@ pub async fn user_media_sports_detail(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
-        let row = sqlx::query_as::<_, MediaSportsDetailRow>(
-            r#"select mm_metadata_sports_json,
-                      COALESCE(mm_metadata_sports_image_json->'Images'->'thesportsdb'->>'Poster',
-                               mm_metadata_sports_image_json->>'Poster', '') as cover_path
-               from mm_metadata_sports
-               where mm_metadata_sports_guid = $1"#,
-        )
-        .bind(guid)
-        .fetch_optional(&state.sqlx_pool_ro)
-        .await;
+        let row = mk_lib_database::database_metadata::mk_lib_database_metadata_sports::
+            mk_lib_database_metadata_sports_detail_by_guid(&state.sqlx_pool_ro, guid)
+            .await;
         let template_data = match row {
             Ok(Some(row)) => {
                 crate::user::detail_map::sports(&row.mm_metadata_sports_json, &row.cover_path)
@@ -221,7 +182,8 @@ pub async fn user_media_sports_detail(
                     Html(String::from("Not found")).into_response(),
                 );
             }
-            Err(_) => {
+            Err(error) => {
+                tracing::error!(%error, guid = ?guid, "media sports detail query failed");
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     Html(String::from("Internal server error")).into_response(),
@@ -229,6 +191,8 @@ pub async fn user_media_sports_detail(
             }
         };
         let template = TemplateMediaSportsDetailContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data,
             page_title: Some("MediaKraken Sports Detail".to_string()),
         };

@@ -39,6 +39,7 @@ pub struct UserSearchTemplate<'a> {
     pub template_active_filters: &'a Vec<String>,
     pub template_search_error: &'a String,
     pub template_sections: &'a Vec<SearchSection>,
+    is_admin: bool,
 }
 
 #[derive(Deserialize)]
@@ -223,6 +224,8 @@ pub async fn user_search(
         }
 
         let template = UserSearchTemplate {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             page_title: Some("MediaKraken Search".to_string()),
             template_search_query: &query,
             template_active_filters: &active_filters,

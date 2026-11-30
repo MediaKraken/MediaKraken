@@ -21,6 +21,7 @@ struct TemplateError401Context {
 struct TemplateUserHomeContext<'a> {
     template_data_new_media: &'a bool,
     page_title: Option<String>,
+    is_admin: bool,
 }
 
 pub async fn user_home(
@@ -55,6 +56,8 @@ pub async fn user_home(
             new_media = true;
         }
         let template = TemplateUserHomeContext {
+            is_admin: current_user.is_authenticated()
+                && current_user.permissions.contains("Admin::View"),
             template_data_new_media: &new_media,
             page_title: Some("MediaKraken".to_string()),
         };
