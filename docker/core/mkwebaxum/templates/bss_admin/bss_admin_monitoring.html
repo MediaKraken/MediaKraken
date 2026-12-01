@@ -106,6 +106,243 @@
           {% endif %}
         </div>
 
+        <!-- CloudNativePG cluster -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            CloudNativePG Cluster
+          </h2>
+
+          {% if !template_cnpg_error.is_empty() %}
+          <p class="text-sm text-red-600 dark:text-red-400">{{ template_cnpg_error }}</p>
+          {% else %}
+          {% for cluster in template_cnpg %}
+          <div class="mb-4">
+            <div class="flex flex-wrap items-center gap-x-3 gap-y-1 mb-2 text-sm">
+              <span class="font-medium text-zinc-900 dark:text-zinc-100">{{ cluster.template_name }}</span>
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                {{ cluster.template_phase }}
+              </span>
+              <span class="text-zinc-600 dark:text-zinc-400">
+                {{ cluster.template_ready_instances }}/{{ cluster.template_instances }} instances ready
+              </span>
+              {% if !cluster.template_primary.is_empty() %}
+              <span class="text-zinc-600 dark:text-zinc-400">
+                primary: <span class="font-mono text-xs">{{ cluster.template_primary }}</span>
+              </span>
+              {% endif %}
+            </div>
+            {% if !cluster.template_image.is_empty() %}
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-2 truncate">image: {{ cluster.template_image }}</p>
+            {% endif %}
+            <div class="overflow-x-auto">
+              <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+                <thead class="bg-zinc-50 dark:bg-zinc-800">
+                  <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                    <th class="px-3 py-2">Pod</th>
+                    <th class="px-3 py-2">Role</th>
+                    <th class="px-3 py-2">Phase</th>
+                    <th class="px-3 py-2">Ready</th>
+                    <th class="px-3 py-2 text-right">Replication Lag</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {% for pod in cluster.template_pods %}
+                  <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                    <td class="px-3 py-2 font-mono text-xs">{{ pod.template_name }}</td>
+                    <td class="px-3 py-2">
+                      <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium {% if pod.template_role == "primary" %}bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300{% else %}bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300{% endif %}">
+                        {{ pod.template_role }}
+                      </span>
+                    </td>
+                    <td class="px-3 py-2">{{ pod.template_phase }}</td>
+                    <td class="px-3 py-2">
+                      {% if pod.template_ready %}
+                      <span class="text-emerald-600 dark:text-emerald-400">yes</span>
+                      {% else %}
+                      <span class="text-red-600 dark:text-red-400">no</span>
+                      {% endif %}
+                    </td>
+                    <td class="px-3 py-2 text-right">
+                      {% if let Some(lag) = pod.template_lag %}
+                      {{ lag }}
+                      {% else %}
+                      <span class="text-zinc-400">&mdash;</span>
+                      {% endif %}
+                    </td>
+                  </tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          {% endfor %}
+          {% if template_cnpg.is_empty() %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">No CNPG clusters visible in this namespace.</p>
+          {% endif %}
+          {% endif %}
+        </div>
+
+        <!-- PgBouncer poolers -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            PgBouncer Poolers
+          </h2>
+
+          {% for pooler in template_pgbouncer %}
+          <div class="mb-6">
+            <h3 class="text-sm font-semibold mb-2 text-zinc-900 dark:text-zinc-100 font-mono">{{ pooler.template_name }}</h3>
+            {% if let Some(error) = pooler.template_error %}
+            <p class="text-sm text-red-600 dark:text-red-400">{{ error }}</p>
+            {% else %}
+            {% for table in pooler.template_tables %}
+            <h4 class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400 mb-1">{{ table.template_title }}</h4>
+            <div class="overflow-x-auto mb-3">
+              <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-xs text-zinc-700 dark:text-zinc-300">
+                <thead class="bg-zinc-50 dark:bg-zinc-800">
+                  <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                    {% for column in table.template_columns %}
+                    <th class="px-3 py-2 whitespace-nowrap">{{ column }}</th>
+                    {% endfor %}
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                  {% for row in table.template_rows %}
+                  <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                    {% for cell in row %}
+                    <td class="px-3 py-1.5 whitespace-nowrap font-mono">{{ cell }}</td>
+                    {% endfor %}
+                  </tr>
+                  {% endfor %}
+                  {% if table.template_rows.is_empty() %}
+                  <tr>
+                    <td colspan="1" class="px-3 py-2 text-zinc-500 dark:text-zinc-400">no rows</td>
+                  </tr>
+                  {% endif %}
+                </tbody>
+              </table>
+            </div>
+            {% if table.template_truncated > 0 %}
+            <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-2">
+              {{ table.template_truncated }} more row{% if table.template_truncated == 1 %}{% else %}s{% endif %} hidden (capped at 100).
+            </p>
+            {% endif %}
+            {% endfor %}
+            {% endif %}
+          </div>
+          {% endfor %}
+          {% if template_pgbouncer.is_empty() %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">No pooler data available.</p>
+          {% endif %}
+        </div>
+
+        <!-- RabbitMQ -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            RabbitMQ
+          </h2>
+
+          {% if !template_rabbit_error.is_empty() %}
+          <p class="text-sm text-red-600 dark:text-red-400">{{ template_rabbit_error }}</p>
+          {% else %}
+          {% if let Some(overview) = template_rabbit_overview %}
+          <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 mb-4">
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Queues</p>
+              <p class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{{ overview.template_queues }}</p>
+            </div>
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Exchanges</p>
+              <p class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{{ overview.template_exchanges }}</p>
+            </div>
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Connections</p>
+              <p class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{{ overview.template_connections }}</p>
+            </div>
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Channels</p>
+              <p class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{{ overview.template_channels }}</p>
+            </div>
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Consumers</p>
+              <p class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">{{ overview.template_consumers }}</p>
+            </div>
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded p-3">
+              <p class="text-xs text-zinc-500 dark:text-zinc-400">Cluster</p>
+              <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100 truncate" title="{{ overview.template_node }}">{{ overview.template_node }}</p>
+            </div>
+          </div>
+          {% endif %}
+
+          <div class="overflow-x-auto">
+            <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+              <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                  <th class="px-3 py-2">Queue</th>
+                  <th class="px-3 py-2 text-right">Messages</th>
+                  <th class="px-3 py-2 text-right">Ready</th>
+                  <th class="px-3 py-2 text-right">Unacked</th>
+                  <th class="px-3 py-2 text-right">Consumers</th>
+                  <th class="px-3 py-2 text-right">Memory</th>
+                  <th class="px-3 py-2">State</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {% for queue in template_rabbit_queues %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <td class="px-3 py-2 font-mono text-xs">{{ queue.template_name }}</td>
+                  <td class="px-3 py-2 text-right">{{ queue.template_messages }}</td>
+                  <td class="px-3 py-2 text-right">{{ queue.template_ready }}</td>
+                  <td class="px-3 py-2 text-right">{{ queue.template_unacked }}</td>
+                  <td class="px-3 py-2 text-right">{{ queue.template_consumers }}</td>
+                  <td class="px-3 py-2 text-right">{{ queue.template_memory|byte_format }}</td>
+                  <td class="px-3 py-2">{{ queue.template_state }}</td>
+                </tr>
+                {% endfor %}
+                {% if template_rabbit_queues.is_empty() %}
+                <tr>
+                  <td colspan="7" class="px-3 py-4 text-center text-zinc-500 dark:text-zinc-400">
+                    No queues.
+                  </td>
+                </tr>
+                {% endif %}
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </div>
+
+        <!-- Dragonfly -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            Dragonfly
+          </h2>
+
+          {% if !template_dragonfly_error.is_empty() %}
+          <p class="text-sm text-red-600 dark:text-red-400">{{ template_dragonfly_error }}</p>
+          {% else %}
+          <div class="grid gap-4 sm:grid-cols-2">
+            {% for section in template_dragonfly %}
+            <div class="border border-zinc-200 dark:border-zinc-800 rounded">
+              <h4 class="px-3 py-2 bg-zinc-50 dark:bg-zinc-800 font-semibold text-sm text-zinc-900 dark:text-zinc-100">
+                {{ section.template_title }}
+              </h4>
+              <div class="divide-y divide-zinc-200 dark:divide-zinc-800 text-sm">
+                {% for (key, value) in section.template_entries %}
+                <div class="flex justify-between gap-3 px-3 py-1.5">
+                  <span class="text-zinc-500 dark:text-zinc-400">{{ key }}</span>
+                  <span class="text-right font-mono text-xs text-zinc-900 dark:text-zinc-100 break-all">{{ value }}</span>
+                </div>
+                {% endfor %}
+              </div>
+            </div>
+            {% endfor %}
+          </div>
+          {% if template_dragonfly.is_empty() %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">No Dragonfly sections returned.</p>
+          {% endif %}
+          {% endif %}
+        </div>
+
       </section>
 
     </main>

@@ -85,6 +85,36 @@ spec:
                 secretKeyRef:
                   name: secure-key
                   key: secure-key
+            # --- Admin monitoring page sources (optional; these defaults match
+            # --- the in-cluster service names) ---
+            - name: RABBITMQ_MGMT_URL
+              value: "http://mkstack-rabbitmq-production.rabbitmq-system:15672"
+            - name: RABBITMQ_USER
+              value: "guest"
+            - name: RABBITMQ_PASSWORD
+              value: "guest"
+            - name: CNPG_NAMESPACE
+              value: "cnpg-system"
+            # CNPG pgbouncer admin interface. CNPG does NOT generate this
+            # password: the pooler's auth-query secret must be created by you
+            # (default name = cluster name + "-pooler"). Check it with:
+            #   kubectl -n cnpg-system get secret pgcluster-with-metrics-pooler \
+            #     -o jsonpath='{.data.password}' | base64 -d
+            # If it does not exist, create it (this also starts the poolers):
+            #   kubectl -n cnpg-system create secret generic \
+            #     pgcluster-with-metrics-pooler \
+            #     --from-literal=username=pgbouncer \
+            #     --from-literal=password="$(openssl rand -base64 18)"
+            # and set the same value below. Empty (default) shows a
+            # "not configured" note in the section instead of the stats.
+            - name: PGBOUNCER_RW_ADMIN_PASSWORD
+              value: ""
+            - name: PGBOUNCER_RO_ADMIN_PASSWORD
+              value: ""
+            - name: DRAGONFLY_HOST
+              value: "mkstack-dragonfly.dragonflydb"
+            - name: DRAGONFLY_PORT
+              value: "6379"
           image: mediakraken/mkwebaxum:dev
           imagePullPolicy: Always
           name: mkstack-webapp

@@ -1,6 +1,5 @@
 
 
-
 ********** don't do  below this line**********
 
 show search_path

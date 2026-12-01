@@ -1,7 +1,9 @@
 # The webapp (namespace mediakraken, Pod runs as the default ServiceAccount
 # because the Deployment sets no serviceAccountName) lists CloudNativePG
-# backups via the Kubernetes API:
+# backups and clusters via the Kubernetes API:
 #   GET /apis/postgresql.cnpg.io/v1/namespaces/cnpg-system/backups
+#   GET /apis/postgresql.cnpg.io/v1/namespaces/cnpg-system/clusters
+# (backups: admin backup page, clusters: admin monitoring page)
 # This grants that read-only access and nothing more.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -13,6 +15,7 @@ rules:
       - postgresql.cnpg.io
     resources:
       - backups
+      - clusters
     verbs:
       - get
       - list
