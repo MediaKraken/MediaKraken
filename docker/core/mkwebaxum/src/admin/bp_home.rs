@@ -63,8 +63,8 @@ struct TemplateHomeContext<'a> {
     #[allow(dead_code)]
     template_server_users: &'a Vec<mk_lib_database::mk_lib_database_user::DBUserList>,
     template_data_active_users: &'a Vec<TemplateHomeActiveUserContext>,
-    #[allow(dead_code)]
     template_data_scan_info: &'a Vec<TemplateHomeScanListContext>,
+    template_data_scanning_active: bool,
     page_title: Option<String>,
     signed_in: bool,
 }
@@ -130,7 +130,32 @@ pub async fn admin_home(
             }
         };
         let server_streams = Vec::new();
-        let server_scans = Vec::new();
+        // A scan is "active" while a library path's status is anything other
+        // than the scanner's terminal "File scan complete" value (the column
+        // is nullable and the last status is kept after a scan ends).
+        let library_statuses =
+            mk_lib_database::mk_lib_database_library::mk_lib_database_library_path_status(
+                &state.sqlx_pool_ro,
+            )
+            .await
+            .unwrap_or_default();
+        let server_scans: Vec<TemplateHomeScanListContext> = library_statuses
+            .into_iter()
+            .filter_map(|status_row| {
+                let status_value: serde_json::Value =
+                    serde_json::from_str(&status_row.mm_media_dir_status).unwrap_or_default();
+                let status_text = status_value["Status"].as_str()?;
+                if status_text == "File scan complete" {
+                    return None;
+                }
+                let percentage = status_value["Pct"].as_f64().unwrap_or(0.0);
+                Some(TemplateHomeScanListContext {
+                    template_scan_path: status_row.mm_media_dir_path,
+                    template_scan_status: status_text.to_string(),
+                    template_scan_percentage: format!("{:.0}%", percentage),
+                })
+            })
+            .collect();
         let number_format_language = user_preferences::load_user_number_format_language(
             &state.sqlx_pool_ro,
             current_user.id,
@@ -216,6 +241,7 @@ pub async fn admin_home(
             template_server_users: &user_list,
             template_data_active_users: &active_users,
             template_data_scan_info: &server_scans,
+            template_data_scanning_active: !server_scans.is_empty(),
             page_title: Some("MediaKraken Admin".to_string()),
             signed_in: current_user.is_authenticated(),
         };

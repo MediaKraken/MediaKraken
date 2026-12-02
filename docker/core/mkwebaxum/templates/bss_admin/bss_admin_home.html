@@ -119,11 +119,33 @@
           </div>
         </section>
 
+        {% if template_data_scanning_active %}
         <section class="mt-8">
           <fieldset class="mb-2">
             <legend class="font-semibold text-zinc-900 dark:text-zinc-100">Media Scanning</legend>
           </fieldset>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm border border-zinc-200 dark:border-zinc-800 text-zinc-700 dark:text-zinc-300">
+              <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr>
+                  <th class="border border-zinc-200 dark:border-zinc-800 px-2 py-1 text-left">Library Path</th>
+                  <th class="border border-zinc-200 dark:border-zinc-800 px-2 py-1 text-left">Status</th>
+                  <th class="border border-zinc-200 dark:border-zinc-800 px-2 py-1 text-left">Progress</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for row_data in template_data_scan_info %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                  <td class="border border-zinc-200 dark:border-zinc-800 px-2 py-1">{{ row_data.template_scan_path }}</td>
+                  <td class="border border-zinc-200 dark:border-zinc-800 px-2 py-1">{{ row_data.template_scan_status }}</td>
+                  <td class="border border-zinc-200 dark:border-zinc-800 px-2 py-1">{{ row_data.template_scan_percentage }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
         </section>
+        {% endif %}
 
       </main>
 
