@@ -454,6 +454,28 @@ fn probe_stream_counts(probe: Option<&serde_json::Value>) -> (usize, usize) {
     (audio, subtitle)
 }
 
+/// The `codec_name` of the Nth subtitle stream (probe order, the same
+/// numbering `-map 0:s:N` uses), `None` when the probe has no such stream
+/// or the stream carries no codec name.
+fn subtitle_codec_from_probe(probe: Option<&serde_json::Value>, index: i32) -> Option<String> {
+    let streams = probe?
+        .get("streams")
+        .and_then(serde_json::Value::as_array)?;
+    let mut seen = 0;
+    for stream in streams {
+        if stream.get("codec_type").and_then(serde_json::Value::as_str) == Some("subtitle") {
+            if seen == index {
+                return stream
+                    .get("codec_name")
+                    .and_then(serde_json::Value::as_str)
+                    .map(str::to_string);
+            }
+            seen += 1;
+        }
+    }
+    None
+}
+
 /// The requested track index, or `None` when absent, negative, or beyond
 /// the number of that kind of stream the probe declares — a stale or
 /// hand-edited link then degrades to "no selection".
@@ -550,6 +572,13 @@ pub async fn user_playback_hls_start(
     }
     if let Some(subtitle_track) = subtitle_track {
         message["Subtitle Track"] = json!(subtitle_track);
+        // The transcoder can only convert text-based subtitles to WebVTT;
+        // bitmap codecs (DVD/Blu-ray/DVB) would make ffmpeg exit, so the
+        // codec is sent along and the transcoder drops an unconvertible
+        // selection instead of failing the whole transcode.
+        if let Some(codec) = subtitle_codec_from_probe(probe.as_ref(), subtitle_track) {
+            message["Subtitle Codec"] = json!(codec);
+        }
     }
     // Collapse the publish result before the next await: the error type
     // (Box<dyn std::error::Error>) is not Send and must not live across it.
@@ -1205,6 +1234,35 @@ mod tests {
             probe_stream_counts(Some(&json!({ "streams": null }))),
             (0, 0)
         );
+    }
+
+    #[test]
+    fn subtitle_codec_lookup() {
+        // The same layout as a scanner ffprobe document: the index counts
+        // subtitle streams only, in probe order.
+        let probe = json!({
+            "streams": [
+                { "codec_type": "video", "codec_name": "mpeg2video" },
+                { "codec_type": "audio", "codec_name": "ac3" },
+                { "codec_type": "subtitle", "codec_name": "dvd_subtitle" },
+                { "codec_type": "subtitle", "codec_name": "ass" },
+                { "codec_type": "data" },
+            ],
+        });
+        assert_eq!(
+            subtitle_codec_from_probe(Some(&probe), 0).as_deref(),
+            Some("dvd_subtitle")
+        );
+        assert_eq!(
+            subtitle_codec_from_probe(Some(&probe), 1).as_deref(),
+            Some("ass")
+        );
+        assert_eq!(subtitle_codec_from_probe(Some(&probe), 2), None);
+        assert_eq!(subtitle_codec_from_probe(None, 0), None);
+        assert_eq!(subtitle_codec_from_probe(Some(&json!({})), 0), None);
+        // A subtitle stream without a codec name yields no codec.
+        let no_name = json!({ "streams": [{ "codec_type": "subtitle" }] });
+        assert_eq!(subtitle_codec_from_probe(Some(&no_name), 0), None);
     }
 
     #[test]

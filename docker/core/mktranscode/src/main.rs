@@ -466,8 +466,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                             "Subtitle Track",
                                         ),
                                     };
+                                    // Codec name of the selected subtitle
+                                    // stream (additive key, absent on older
+                                    // web app builds); a bitmap selection
+                                    // is burned into the video by the
+                                    // session instead of being mapped as a
+                                    // WebVTT stream (which would fail the
+                                    // whole transcode).
+                                    let sub_codec =
+                                        json_message.get("Subtitle Codec").and_then(Value::as_str);
                                     match hls_manager
-                                        .start(media_uuid, media_path, source_dimensions, tracks)
+                                        .start(
+                                            media_uuid,
+                                            media_path,
+                                            source_dimensions,
+                                            tracks,
+                                            sub_codec,
+                                        )
                                         .await
                                     {
                                         Ok(master_path) => eprintln!(

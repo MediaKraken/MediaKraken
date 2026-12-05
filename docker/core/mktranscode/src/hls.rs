@@ -79,6 +79,20 @@ pub fn track_index_from_message(message: &Value, key: &str) -> Option<u32> {
         .and_then(|index| u32::try_from(index).ok())
 }
 
+/// Subtitle codecs ffmpeg cannot convert to WebVTT. FFmpeg only allows
+/// "text to text or bitmap to bitmap" subtitle conversion and WebVTT is
+/// text-based, so bitmap codecs (DVD/Blu-ray/DVB rips) cannot be encoded
+/// to it — mapping one makes the transcoder exit immediately. Such a
+/// selection is burned into the video by an `overlay` filtergraph instead
+/// (the output then carries no subtitle stream).
+const UNCONVERTIBLE_SUBTITLE_CODECS: [&str; 4] =
+    ["dvd_subtitle", "dvb_subtitle", "xsub", "hdmv_pgs_subtitle"];
+
+/// True when a subtitle stream with this codec cannot be encoded to WebVTT.
+fn subtitle_is_unconvertible(codec: &str) -> bool {
+    UNCONVERTIBLE_SUBTITLE_CODECS.contains(&codec)
+}
+
 const HLS_SEGMENT_SECONDS: i32 = 6;
 const KEYFRAME_INTERVAL_FRAMES: i32 = 120;
 const KEYFRAME_MIN_INTERVAL_FRAMES: i32 = 60;
@@ -169,7 +183,26 @@ fn ffmpeg_args(
     dir: &Path,
     rendition: &RenditionPlan,
     tracks: TrackSelection,
+    sub_codec: Option<&str>,
 ) -> Vec<String> {
+    // A bitmap subtitle selection cannot be encoded to WebVTT (see
+    // UNCONVERTIBLE_SUBTITLE_CODECS), so it is burned into the video by an
+    // `overlay` filtergraph instead; the output then carries no subtitle
+    // stream. Decide this before building the argument list because it
+    // changes how the video is mapped (source stream vs. the filtergraph's
+    // `[v]` pad).
+    let burn_subtitle =
+        tracks.subtitle.is_some() && sub_codec.is_some_and(subtitle_is_unconvertible);
+    let subtitle_mapped = tracks.subtitle.is_some() && !burn_subtitle;
+    // `min(H,ih)` never up-scales: sources shorter than the target keep
+    // their native height. `-2` keeps the width even. When a subtitle is
+    // burned, the same scale is applied to the subtitle canvas so the video
+    // and the bitmap stay aligned.
+    let scale_filter = if rendition.height > 0 {
+        Some(format!("scale=-2:min({}\\,ih)", rendition.height))
+    } else {
+        None
+    };
     let mut args = vec![
         "-hide_banner".to_string(),
         "-loglevel".to_string(),
@@ -178,29 +211,51 @@ fn ffmpeg_args(
         "-y".to_string(),
         "-i".to_string(),
         media_path.to_string(),
-        // Best video stream, plus the requested audio stream or the best
-        // one when no selection was made; the trailing `?` keeps the
-        // audio optional for silent sources and for a selection that no
-        // longer exists.
-        "-map".to_string(),
-        "0:v:0".to_string(),
-        "-map".to_string(),
-        match tracks.audio {
-            Some(index) => format!("0:a:{index}?"),
-            None => "0:a?".to_string(),
-        },
     ];
-    // The requested subtitle stream only, encoded to WebVTT so the hls
-    // muxer emits an `#EXT-X-MEDIA` subtitle group the player can offer.
-    if let Some(index) = tracks.subtitle {
+    // A burned-in subtitle is composited by the filtergraph built below,
+    // whose result is the labeled `[v]` pad; otherwise map the source video
+    // stream directly.
+    if burn_subtitle {
+        args.push("-map".to_string());
+        args.push("[v]".to_string());
+    } else {
+        args.push("-map".to_string());
+        args.push("0:v:0".to_string());
+    }
+    // The requested audio stream or the best one when no selection was made;
+    // the trailing `?` keeps the audio optional for silent sources and for a
+    // selection that no longer exists.
+    args.push("-map".to_string());
+    args.push(match tracks.audio {
+        Some(index) => format!("0:a:{index}?"),
+        None => "0:a?".to_string(),
+    });
+    // The requested subtitle stream only, encoded to WebVTT so the hls muxer
+    // emits an `#EXT-X-MEDIA` subtitle group the player can offer. A burned
+    // (bitmap) subtitle is pixels, not a stream, so none is mapped.
+    if subtitle_mapped && let Some(index) = tracks.subtitle {
         args.push("-map".to_string());
         args.push(format!("0:s:{index}?"));
     }
-    if rendition.height > 0 {
-        // `min(H,ih)` never up-scales: sources shorter than the target keep
-        // their native height. `-2` keeps the width even.
+    // Video processing. A burned-in subtitle needs a filtergraph: a `-vf`
+    // chain sees only the video stream, but `overlay` also consumes the
+    // decoded subtitle frames. The video is scaled to the rendition height,
+    // the subtitle bitmap — a full-size canvas positioned exactly like the
+    // source video — is scaled by the same factor so the two stay aligned,
+    // and the pair is composited into `[v]`. Without a burn, the scale (if
+    // any) is a plain `-vf` chain.
+    if burn_subtitle && let Some(index) = tracks.subtitle {
+        let graph = match &scale_filter {
+            Some(scale) => {
+                format!("[0:v]{scale}[v0];[0:s:{index}]{scale}[v1];[v0][v1]overlay[v]")
+            }
+            None => format!("[0:v][0:s:{index}]overlay[v]"),
+        };
+        args.push("-filter_complex".to_string());
+        args.push(graph);
+    } else if let Some(scale) = &scale_filter {
         args.push("-vf".to_string());
-        args.push(format!("scale=-2:min({}\\,ih)", rendition.height));
+        args.push(scale.clone());
     }
     args.extend([
         "-c:v".to_string(),
@@ -226,9 +281,21 @@ fn ffmpeg_args(
         "128k".to_string(),
         "-ar".to_string(),
         "48000".to_string(),
-        // WebVTT is the only subtitle format the HLS muxer can emit.
-        "-c:s".to_string(),
-        "webvtt".to_string(),
+        // Always downmix to stereo: browser MSE decoders (notably
+        // Firefox's platform AAC) do not play multichannel AAC, so a
+        // 5.1/7.1 source must lose its extra channels rather than the
+        // whole stream.
+        "-ac".to_string(),
+        "2".to_string(),
+    ]);
+    // WebVTT is the only subtitle format the HLS muxer can emit; it only
+    // applies when the selected subtitle survives as a stream (a burned
+    // subtitle is pixels, not a stream, and none is mapped at all when no
+    // subtitle was selected).
+    if subtitle_mapped {
+        args.extend(["-c:s".to_string(), "webvtt".to_string()]);
+    }
+    args.extend([
         "-f".to_string(),
         "hls".to_string(),
         "-hls_time".to_string(),
@@ -339,13 +406,18 @@ impl HlsManager {
     /// count is bumped. `source_dimensions` is the source video size from
     /// the scanner's ffprobe pass (carried in the `HlsStart` message);
     /// when it is absent (unprobed media), the source is probed directly
-    /// instead. Returns the path of the master playlist.
+    /// instead. `sub_codec` is the selected subtitle stream's codec name
+    /// (carried in the `HlsStart` message); a subtitle that cannot be
+    /// converted to WebVTT is burned into the video instead of mapped as a
+    /// WebVTT stream (see `subtitle_is_unconvertible`).
+    /// Returns the path of the master playlist.
     pub async fn start(
         &mut self,
         guid: Uuid,
         media_path: &str,
         source_dimensions: Option<(u32, u32)>,
         tracks: TrackSelection,
+        sub_codec: Option<&str>,
     ) -> Result<String, String> {
         let key = (guid, tracks);
         let dir = session_dir(&guid, tracks);
@@ -381,13 +453,28 @@ impl HlsManager {
         };
         let renditions = plan_renditions(source.map(|(_, height)| height));
 
+        // A bitmap subtitle selection keeps its place in the selection
+        // label (the session directory and the web app's URL are built
+        // from it) but is burned into the video instead of mapped as a
+        // WebVTT stream; say so so the burned-in subtitles are not a
+        // mystery.
+        if let Some(sub) = tracks.subtitle
+            && let Some(codec) = sub_codec
+            && subtitle_is_unconvertible(codec)
+        {
+            eprintln!(
+                "mktranscode: hls subtitle {sub} of {guid} has unconvertible \
+                 bitmap codec '{codec}'; burning it into the video (input {media_path})"
+            );
+        }
+
         let mut session = HlsSession {
             media_path: media_path.to_string(),
             players: 1,
             children: Vec::new(),
         };
         for rendition in &renditions {
-            let args = ffmpeg_args(media_path, &dir, rendition, tracks);
+            let args = ffmpeg_args(media_path, &dir, rendition, tracks, sub_codec);
             let child = Command::new("ffmpeg")
                 .args(&args)
                 .stdin(Stdio::null())
@@ -631,12 +718,15 @@ mod tests {
             dir,
             &plan_renditions(Some(2160))[0],
             no_tracks(),
+            None,
         );
         let joined = args.join(" ");
         assert!(joined.contains(r"scale=-2:min(1080\,ih)"));
         assert!(joined.contains("/mediakraken/hls/guid/1080_seg_%05d.ts"));
         assert!(joined.ends_with("/mediakraken/hls/guid/1080.m3u8"));
         assert!(joined.contains("-map 0:a?"));
+        // The audio is always downmixed to stereo for browser playback.
+        assert!(joined.contains("-ac 2"));
         assert!(joined.contains("independent_segments"));
 
         let native = ffmpeg_args(
@@ -644,6 +734,7 @@ mod tests {
             dir,
             &plan_renditions(Some(360))[0],
             no_tracks(),
+            None,
         );
         assert!(!native.iter().any(|arg| arg == "-vf"));
         assert!(native.join(" ").ends_with("/mediakraken/hls/guid/src.m3u8"));
@@ -660,6 +751,7 @@ mod tests {
                 audio: Some(1),
                 subtitle: Some(2),
             },
+            Some("subrip"),
         );
         let joined = args.join(" ");
         // The selected streams are mapped, the best-audio default is not.
@@ -677,10 +769,13 @@ mod tests {
                 audio: Some(0),
                 subtitle: None,
             },
+            None,
         );
         let joined = args.join(" ");
         assert!(joined.contains("-map 0:a:0?"));
         assert!(!joined.contains("0:s:"));
+        // No subtitle mapped, no WebVTT codec.
+        assert!(!joined.contains("-c:s webvtt"));
 
         // No selection: the historical defaults.
         let args = ffmpeg_args(
@@ -688,10 +783,108 @@ mod tests {
             dir,
             &plan_renditions(Some(2160))[0],
             no_tracks(),
+            None,
         );
         let joined = args.join(" ");
         assert!(joined.contains("-map 0:a? "));
         assert!(!joined.contains("0:s:"));
+    }
+
+    #[test]
+    fn ffmpeg_args_burns_unconvertible_subtitle() {
+        let dir = Path::new("/mediakraken/hls/guid");
+        let tracks = TrackSelection {
+            audio: Some(0),
+            subtitle: Some(0),
+        };
+        // Bitmap subtitles cannot be converted to WebVTT: the selection
+        // stays in the session label, is not mapped as a stream, and is
+        // burned into the video by an `overlay` filtergraph instead — the
+        // video and the subtitle canvas are scaled to the rendition height
+        // by the same factor, composited into the `[v]` pad (which replaces
+        // the source video mapping), with no `-c:s` and no subtitle map.
+        for codec in ["dvd_subtitle", "dvb_subtitle", "xsub", "hdmv_pgs_subtitle"] {
+            let args = ffmpeg_args(
+                "/mediakraken/metadata/mov/a.mkv",
+                dir,
+                &plan_renditions(Some(2160))[0],
+                tracks,
+                Some(codec),
+            );
+            let joined = args.join(" ");
+            assert!(joined.contains("-map 0:a:0?"));
+            // The subtitle is consumed by the filtergraph, not mapped as a
+            // stream (`-map 0:s:N`); the `[0:s:N]` graph reference is fine.
+            assert!(!joined.contains("-map 0:s:"));
+            assert!(!joined.contains("-c:s webvtt"));
+            // The burned video replaces the source video mapping.
+            assert!(!joined.contains("-map 0:v:0"));
+            assert!(joined.contains("-map [v]"));
+            assert!(joined.contains(
+                "-filter_complex [0:v]scale=-2:min(1080\\,ih)[v0];[0:s:0]scale=-2:min(1080\\,ih)[v1];[v0][v1]overlay[v]"
+            ));
+        }
+        // A native rendition (no scale) composites without scaling.
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(360))[0],
+            tracks,
+            Some("dvd_subtitle"),
+        );
+        assert!(
+            args.join(" ")
+                .contains("-filter_complex [0:v][0:s:0]overlay[v]")
+        );
+        // The other subtitle track keeps its index in the filtergraph.
+        let tracks = TrackSelection {
+            audio: Some(0),
+            subtitle: Some(1),
+        };
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            tracks,
+            Some("dvd_subtitle"),
+        );
+        assert!(args.join(" ").contains("[0:s:1]"));
+        // Text subtitles, unknown codecs and missing codec info (older
+        // web app builds) keep the historical behavior: mapped and
+        // encoded to WebVTT, no burn filtergraph.
+        for codec in [
+            None,
+            Some("subrip"),
+            Some("ass"),
+            Some("mov_text"),
+            Some("ttml"),
+        ] {
+            let args = ffmpeg_args(
+                "/mediakraken/metadata/mov/a.mkv",
+                dir,
+                &plan_renditions(Some(2160))[0],
+                TrackSelection {
+                    audio: Some(0),
+                    subtitle: Some(0),
+                },
+                codec,
+            );
+            let joined = args.join(" ");
+            assert!(joined.contains("-map 0:s:0?"));
+            assert!(joined.contains("-c:s webvtt"));
+            assert!(!joined.contains("overlay"));
+            assert!(!joined.contains("-filter_complex"));
+        }
+    }
+
+    #[test]
+    fn subtitle_unconvertible_codecs() {
+        for codec in ["dvd_subtitle", "dvb_subtitle", "xsub", "hdmv_pgs_subtitle"] {
+            assert!(subtitle_is_unconvertible(codec), "{codec}");
+        }
+        for codec in ["webvtt", "subrip", "ass", "ssa", "mov_text", "ttml", "text"] {
+            assert!(!subtitle_is_unconvertible(codec), "{codec}");
+        }
     }
 
     #[test]

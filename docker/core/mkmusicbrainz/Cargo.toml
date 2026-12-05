@@ -18,9 +18,9 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.318", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.283", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.287", registry = "kellnr" }
+mk_lib_database = { version = "0.0.319", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.284", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.288", registry = "kellnr" }
 
 reqwest = { version = "0.13.4", default-features = false, features = [
     "json",

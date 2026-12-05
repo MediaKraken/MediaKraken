@@ -954,7 +954,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_k8s"
-version = "0.0.12"
+version = "0.0.13"
 dependencies = [
  "k8s-openapi",
  "kube",
