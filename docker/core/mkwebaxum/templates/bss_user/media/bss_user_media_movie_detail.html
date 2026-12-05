@@ -135,7 +135,10 @@
                         {% for file in template_media_files %}
                         <tr x-data="{
                             audio: 0,
-                            sub: 0,
+                            // -1 = "None": the subtitle dropdown opens on the
+                            // None entry; the playback handler drops the
+                            // negative index so no subtitle is mapped.
+                            sub: -1,
                             playUrl() {
                                 const params = new URLSearchParams();
                                 params.set('media', '{{ file.mm_media_guid }}');
