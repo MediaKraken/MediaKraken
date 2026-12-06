@@ -5,8 +5,9 @@
     page_title: Option<String>
 
   Static genre hub: one card per bundled genre artwork in
-  /static/image/genre/. Cards link into the metadata movie list's
-  registered genre query parameter.
+  /static/image/genre/. Cards link into the media movie list's
+  registered genre query parameter so they only show titles that have
+  local media matched to metadata, not metadata-only entries.
 #}
 
 {% block content %}
@@ -17,7 +18,7 @@
                 <p class="text-xs font-semibold uppercase tracking-[0.3em] text-indigo-500 dark:text-indigo-300">Browse</p>
                 <h1 class="text-3xl font-bold tracking-tight">Genres</h1>
                 <p class="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-                    Jump straight into a genre. Cards open the movie metadata list filtered to that genre.
+                    Jump straight into a genre. Cards open the movie list filtered to that genre, showing only titles with local media.
                 </p>
             </div>
             <div class="flex flex-wrap gap-2 text-xs text-zinc-500 dark:text-zinc-400">
@@ -28,7 +29,7 @@
 
     <ul role="list" class="mt-4 grid gap-4 sm:gap-5 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6">
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Action" class="block" aria-label="Browse movies in the Action genre">
+            <a href="/user/media/movie/1?genre=Action" class="block" aria-label="Browse movies in the Action genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Action.png" alt="Action genre artwork"
                         loading="lazy" decoding="async"
@@ -40,7 +41,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Adult" class="block" aria-label="Browse movies in the Adult genre">
+            <a href="/user/media/movie/1?genre=Adult" class="block" aria-label="Browse movies in the Adult genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Adult.png" alt="Adult genre artwork"
                         loading="lazy" decoding="async"
@@ -52,7 +53,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Adventure" class="block" aria-label="Browse movies in the Adventure genre">
+            <a href="/user/media/movie/1?genre=Adventure" class="block" aria-label="Browse movies in the Adventure genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Adventure.png" alt="Adventure genre artwork"
                         loading="lazy" decoding="async"
@@ -64,7 +65,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Animation" class="block" aria-label="Browse movies in the Animation genre">
+            <a href="/user/media/movie/1?genre=Animation" class="block" aria-label="Browse movies in the Animation genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Animation.png" alt="Animation genre artwork"
                         loading="lazy" decoding="async"
@@ -76,7 +77,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Biography" class="block" aria-label="Browse movies in the Biography genre">
+            <a href="/user/media/movie/1?genre=Biography" class="block" aria-label="Browse movies in the Biography genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Biography.png" alt="Biography genre artwork"
                         loading="lazy" decoding="async"
@@ -88,7 +89,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Comedy" class="block" aria-label="Browse movies in the Comedy genre">
+            <a href="/user/media/movie/1?genre=Comedy" class="block" aria-label="Browse movies in the Comedy genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Comedy.png" alt="Comedy genre artwork"
                         loading="lazy" decoding="async"
@@ -100,7 +101,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Crime" class="block" aria-label="Browse movies in the Crime genre">
+            <a href="/user/media/movie/1?genre=Crime" class="block" aria-label="Browse movies in the Crime genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Crime.png" alt="Crime genre artwork"
                         loading="lazy" decoding="async"
@@ -112,7 +113,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Documentary" class="block" aria-label="Browse movies in the Documentary genre">
+            <a href="/user/media/movie/1?genre=Documentary" class="block" aria-label="Browse movies in the Documentary genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Documentary.png" alt="Documentary genre artwork"
                         loading="lazy" decoding="async"
@@ -124,7 +125,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Drama" class="block" aria-label="Browse movies in the Drama genre">
+            <a href="/user/media/movie/1?genre=Drama" class="block" aria-label="Browse movies in the Drama genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Drama.png" alt="Drama genre artwork"
                         loading="lazy" decoding="async"
@@ -136,7 +137,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Family" class="block" aria-label="Browse movies in the Family genre">
+            <a href="/user/media/movie/1?genre=Family" class="block" aria-label="Browse movies in the Family genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Family.png" alt="Family genre artwork"
                         loading="lazy" decoding="async"
@@ -148,7 +149,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Fantasy" class="block" aria-label="Browse movies in the Fantasy genre">
+            <a href="/user/media/movie/1?genre=Fantasy" class="block" aria-label="Browse movies in the Fantasy genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Fantasy.png" alt="Fantasy genre artwork"
                         loading="lazy" decoding="async"
@@ -160,7 +161,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Film-Noir" class="block" aria-label="Browse movies in the Film-Noir genre">
+            <a href="/user/media/movie/1?genre=Film-Noir" class="block" aria-label="Browse movies in the Film-Noir genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Film-Noir.png" alt="Film-Noir genre artwork"
                         loading="lazy" decoding="async"
@@ -172,7 +173,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Foreign" class="block" aria-label="Browse movies in the Foreign genre">
+            <a href="/user/media/movie/1?genre=Foreign" class="block" aria-label="Browse movies in the Foreign genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Foreign.png" alt="Foreign genre artwork"
                         loading="lazy" decoding="async"
@@ -184,7 +185,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=History" class="block" aria-label="Browse movies in the History genre">
+            <a href="/user/media/movie/1?genre=History" class="block" aria-label="Browse movies in the History genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/History.png" alt="History genre artwork"
                         loading="lazy" decoding="async"
@@ -196,7 +197,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Horror" class="block" aria-label="Browse movies in the Horror genre">
+            <a href="/user/media/movie/1?genre=Horror" class="block" aria-label="Browse movies in the Horror genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Horror.png" alt="Horror genre artwork"
                         loading="lazy" decoding="async"
@@ -208,7 +209,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Kids" class="block" aria-label="Browse movies in the Kids genre">
+            <a href="/user/media/movie/1?genre=Kids" class="block" aria-label="Browse movies in the Kids genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Kids.png" alt="Kids genre artwork"
                         loading="lazy" decoding="async"
@@ -220,7 +221,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Musical" class="block" aria-label="Browse movies in the Musical genre">
+            <a href="/user/media/movie/1?genre=Musical" class="block" aria-label="Browse movies in the Musical genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Musical.png" alt="Musical genre artwork"
                         loading="lazy" decoding="async"
@@ -232,7 +233,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Music" class="block" aria-label="Browse movies in the Music genre">
+            <a href="/user/media/movie/1?genre=Music" class="block" aria-label="Browse movies in the Music genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Music.png" alt="Music genre artwork"
                         loading="lazy" decoding="async"
@@ -244,7 +245,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Mystery" class="block" aria-label="Browse movies in the Mystery genre">
+            <a href="/user/media/movie/1?genre=Mystery" class="block" aria-label="Browse movies in the Mystery genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Mystery.png" alt="Mystery genre artwork"
                         loading="lazy" decoding="async"
@@ -256,7 +257,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Romance" class="block" aria-label="Browse movies in the Romance genre">
+            <a href="/user/media/movie/1?genre=Romance" class="block" aria-label="Browse movies in the Romance genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Romance.png" alt="Romance genre artwork"
                         loading="lazy" decoding="async"
@@ -268,7 +269,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Science%20Fiction" class="block" aria-label="Browse movies in the Science Fiction genre">
+            <a href="/user/media/movie/1?genre=Science%20Fiction" class="block" aria-label="Browse movies in the Science Fiction genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Science Fiction.png" alt="Science Fiction genre artwork"
                         loading="lazy" decoding="async"
@@ -280,7 +281,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Sports" class="block" aria-label="Browse movies in the Sports genre">
+            <a href="/user/media/movie/1?genre=Sports" class="block" aria-label="Browse movies in the Sports genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Sports.png" alt="Sports genre artwork"
                         loading="lazy" decoding="async"
@@ -292,7 +293,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Thriller" class="block" aria-label="Browse movies in the Thriller genre">
+            <a href="/user/media/movie/1?genre=Thriller" class="block" aria-label="Browse movies in the Thriller genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Thriller.png" alt="Thriller genre artwork"
                         loading="lazy" decoding="async"
@@ -304,7 +305,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=TV%20Movie" class="block" aria-label="Browse movies in the TV Movie genre">
+            <a href="/user/media/movie/1?genre=TV%20Movie" class="block" aria-label="Browse movies in the TV Movie genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/TV Movie.png" alt="TV Movie genre artwork"
                         loading="lazy" decoding="async"
@@ -316,7 +317,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=War" class="block" aria-label="Browse movies in the War genre">
+            <a href="/user/media/movie/1?genre=War" class="block" aria-label="Browse movies in the War genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/War.png" alt="War genre artwork"
                         loading="lazy" decoding="async"
@@ -328,7 +329,7 @@
             </a>
         </li>
         <li class="group overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm transition-all duration-300 hover:-translate-y-1 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-            <a href="/user/metadata/movie/1?genre=Western" class="block" aria-label="Browse movies in the Western genre">
+            <a href="/user/media/movie/1?genre=Western" class="block" aria-label="Browse movies in the Western genre">
                 <div class="relative aspect-[4/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
                     <img src="/static/image/genre/Western.png" alt="Western genre artwork"
                         loading="lazy" decoding="async"

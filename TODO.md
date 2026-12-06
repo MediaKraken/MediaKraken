@@ -7,6 +7,9 @@ src_app
         design an interface that will run on Roku that interfaces with mkwebaxum api.
         setup mktranscode to be able to stream to said roku device
 
+mkwebaxum
+    done: https://mk.mediakraken.media/user/media/genre is suppossed to link to matched/known media....NOT metadata
+
 ********** don't do below this line**********
 
 show search_path
