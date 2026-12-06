@@ -383,6 +383,8 @@ struct TemplateMediaMovieDetailContext<'a> {
     #[allow(dead_code)]
     template_metadata_user_queue: serde_json::Value,
     template_media_files: Vec<TemplateMediaFileList>,
+    template_chromecast_devices:
+        Vec<mk_lib_database::mk_lib_database_hardware_device::DBChromecastDevice>,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -687,6 +689,17 @@ pub async fn user_media_movie_detail(
             });
         }
 
+        // Saved Chromecast targets for the Cast button; an empty list hides
+        // the button. A failed read degrades to "no devices" rather than
+        // breaking the page.
+        let chromecast_devices = mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_chromecast_list(&state.sqlx_pool_ro)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, "saved chromecast read failed");
+                Vec::new()
+            });
+
         let template = TemplateMediaMovieDetailContext {
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
@@ -709,6 +722,7 @@ pub async fn user_media_movie_detail(
             template_metadata_user_request: request_status,
             template_metadata_user_queue: queue_status,
             template_media_files,
+            template_chromecast_devices: chromecast_devices,
             page_title: Some("MediaKraken Movie Detail".to_string()),
         };
         let reply_html = template.render().unwrap();
@@ -740,6 +754,106 @@ pub async fn user_media_movie_status(
         .unwrap();
         StatusCode::OK.into_response()
     }
+}
+
+/// Body of the Cast button request: which media file to cast, and which
+/// saved Chromecast (its IP; stream2chromecast.py accepts an IP for
+/// -devicename) to play it on.
+#[derive(Deserialize)]
+pub struct MediaMovieCastPayload {
+    pub media_guid: uuid::Uuid,
+    pub device: String,
+}
+
+/// Queues an FFMPEG/Cast Play message for mktranscode, which runs
+/// stream2chromecast.py against the saved Chromecast. The media path is
+/// resolved from the database so the client never supplies a path.
+pub async fn user_media_movie_cast(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(payload): axum::Json<MediaMovieCastPayload>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"error": "Not authorized"})),
+        )
+            .into_response();
+    }
+    // mktranscode rejects flag-like device names; fail early with a clear
+    // message instead of a queue round trip.
+    if payload.device.is_empty() || payload.device.starts_with('-') {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"error": "Invalid cast device"})),
+        )
+            .into_response();
+    }
+    let media_path =
+        match mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_path_by_uuid(
+            &state.sqlx_pool_ro,
+            payload.media_guid,
+        )
+        .await
+        {
+            Ok(path) => path,
+            Err(error) => {
+                tracing::error!(%error, media_guid = ?payload.media_guid, "cast media path lookup failed");
+                return (
+                    StatusCode::NOT_FOUND,
+                    axum::Json(json!({"error": "Media not found"})),
+                )
+                    .into_response();
+            }
+        };
+    let (rabbit_connection, rabbit_channel) =
+        match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
+            Ok(connection) => connection,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    axum::Json(json!({"error": "Transcoder unavailable"})),
+                )
+                    .into_response();
+            }
+        };
+    let message = json!({
+        "Type": "FFMPEG",
+        "Subtype": "Cast",
+        "Device": payload.device,
+        "Command": "Play",
+        "Data": {"URL": media_path},
+    });
+    // Collapse the publish result before the next await: the error type is
+    // not Send and must not live across it.
+    let publish_ok = matches!(
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
+            &rabbit_connection,
+            "mktranscode",
+            message.to_string(),
+        )
+        .await,
+        Ok(())
+    );
+    let _ =
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection).await;
+    if !publish_ok {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"error": "Unable to queue the cast"})),
+        )
+            .into_response();
+    }
+    (StatusCode::OK, axum::Json(json!({"ok": true}))).into_response()
 }
 
 #[cfg(test)]

@@ -1260,6 +1260,29 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 87).await?;
     }
 
+    if version_no < 88 {
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"ALTER TABLE public.mm_metadata_user_status ADD COLUMN mm_status_type_game uuid;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX mm_user_game_status_unique                                                                                                              
+         ON public.mm_metadata_user_status (mm_status_user_id, mm_status_type_game);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX mm_user_game_status_game                                                                                                                       
+         ON public.mm_metadata_user_status (mm_status_type_game);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 88).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

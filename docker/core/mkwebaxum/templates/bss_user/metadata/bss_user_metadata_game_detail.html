@@ -20,7 +20,15 @@
 #}
 
 {% block content %}
-<section class="max-w-6xl mx-auto px-4 py-6 sm:px-6" x-data="metaGameDetailPage()">
+<section class="max-w-6xl mx-auto px-4 py-6 sm:px-6"
+    x-data="metaGameDetailPage({
+        guid: '{{ template_metadata_guid }}',
+        favorite: {{ template_metadata_user_status["favorite"] }},
+        watched: {{ template_metadata_user_status["watched"] }},
+        good: {{ template_metadata_user_status["good"] }},
+        bad: {{ template_metadata_user_status["bad"] }},
+        trash: {{ template_metadata_user_status["trash"] }}
+    })">
 
     <a href="/user/metadata/game/1"
         class="mb-4 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">
@@ -86,6 +94,21 @@
                         class="rounded-md p-1 transition-transform active:scale-110"
                         :class="favorite ? 'text-red-500' : 'text-zinc-400 hover:text-red-400'">
                         {% include "icons/heart.svg" %}
+                    </button>
+                    <button @click="toggle('watched')" aria-label="Toggle watched"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="watched ? 'text-green-500' : 'text-zinc-400 hover:text-green-400'">
+                        {% include "icons/check.svg" %}
+                    </button>
+                    <button @click="toggle('good')" aria-label="Toggle thumbs up"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="good ? 'text-blue-500' : 'text-zinc-400 hover:text-blue-400'">
+                        {% include "icons/thumb_up.svg" %}
+                    </button>
+                    <button @click="toggle('bad')" aria-label="Toggle thumbs down"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="bad ? 'text-yellow-500' : 'text-zinc-400 hover:text-yellow-400'">
+                        {% include "icons/thumb_down.svg" %}
                     </button>
                     <button @click="toggle('trash')" aria-label="Toggle trash"
                         class="rounded-md p-1 transition-transform active:scale-110"
@@ -157,14 +180,30 @@
 </section>
 
 <script>
-    function metaGameDetailPage() {
+    function metaGameDetailPage(initial) {
         return {
-            favorite: false,
-            trash: false,
+            loaded: false,
+            ...initial,
 
             toggle(stateName) {
                 this[stateName] = !this[stateName]
-            }
+                this.save()
+            },
+
+            save: Alpine.debounce(function () {
+                fetch('/user/user_metadata_game_status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        guid: this.guid,
+                        favorite: this.favorite,
+                        watched: this.watched,
+                        good: this.good,
+                        bad: this.bad,
+                        trash: this.trash
+                    })
+                }).catch(function () {});
+            }, 250)
         }
     }
 </script>

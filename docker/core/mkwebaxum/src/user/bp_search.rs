@@ -23,11 +23,15 @@ pub struct SearchHit {
     pub name: String,
     pub url: String,
     pub similarity: String,
+    /// Stored local-image poster path; empty when the item has no poster.
+    pub poster: String,
 }
 
 /// One media type section of search results.
 pub struct SearchSection {
     pub label: &'static str,
+    /// Placeholder icon shown when a hit has no poster.
+    pub placeholder: &'static str,
     pub hits: Vec<SearchHit>,
 }
 
@@ -90,6 +94,7 @@ fn filter_to_search_types(filters: &[String]) -> (bool, bool, bool, bool, bool) 
 /// absent.
 fn extract_section(
     label: &'static str,
+    placeholder: &'static str,
     detail_route: &str,
     results: &serde_json::Map<String, serde_json::Value>,
     section_key: &str,
@@ -107,14 +112,23 @@ fn extract_section(
                 .get("sml")
                 .and_then(serde_json::Value::as_f64)
                 .unwrap_or(0.0);
+            let poster = row
+                .get("poster")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
             Some(SearchHit {
                 name: name.to_string(),
                 url: format!("{detail_route}{guid}"),
                 similarity: format!("{:.0}%", sml * 100.0),
+                poster: poster.to_string(),
             })
         })
         .collect();
-    Some(SearchSection { label, hits })
+    Some(SearchSection {
+        label,
+        placeholder,
+        hits,
+    })
 }
 
 pub async fn user_search(
@@ -172,6 +186,7 @@ pub async fn user_search(
                     // sets of routes accept.
                     sections.extend(extract_section(
                         "Movies",
+                        "/static/image/Movie-icon.png",
                         "/user/metadata/movie_detail/",
                         &results,
                         "Movie",
@@ -180,6 +195,7 @@ pub async fn user_search(
                     ));
                     sections.extend(extract_section(
                         "TV Shows",
+                        "/static/image/television.png",
                         "/user/metadata/tv_detail/",
                         &results,
                         "TVShow",
@@ -192,6 +208,7 @@ pub async fn user_search(
                     // the search returns.
                     sections.extend(extract_section(
                         "Music",
+                        "/static/image/headphone.png",
                         "/user/media/music_detail/",
                         &results,
                         "Album",
@@ -200,6 +217,7 @@ pub async fn user_search(
                     ));
                     sections.extend(extract_section(
                         "Books",
+                        "/static/image/books.png",
                         "/user/metadata/book_detail/",
                         &results,
                         "Publication",
@@ -208,6 +226,7 @@ pub async fn user_search(
                     ));
                     sections.extend(extract_section(
                         "Games",
+                        "/static/image/vid_game.png",
                         "/user/metadata/game_detail/",
                         &results,
                         "Game",

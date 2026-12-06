@@ -233,6 +233,7 @@ pub async fn user_metadata_game(
                 &state.sqlx_pool_ro,
                 &starts_with_value,
                 &status_value,
+                current_user.id,
             )
             .await
         {
@@ -259,6 +260,7 @@ pub async fn user_metadata_game(
                 &state.sqlx_pool_ro,
                 &starts_with_value,
                 &status_value,
+                current_user.id,
                 db_offset,
                 pagination_count,
             )
@@ -344,6 +346,8 @@ pub async fn user_metadata_game(
 #[template(path = "bss_user/metadata/bss_user_metadata_game_detail.html")]
 struct TemplateMetaGameDetailContext {
     template_data: serde_json::Value,
+    template_metadata_guid: uuid::Uuid,
+    template_metadata_user_status: serde_json::Value,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -393,14 +397,71 @@ pub async fn user_metadata_game_detail(
                 );
             }
         };
+        // Per-user status, mirroring the movie detail page. A failed lookup
+        // degrades to all-false defaults (the page still renders); the list
+        // page fails loudly if the schema prerequisite is missing.
+        let status_json = mk_lib_database::database_metadata::mk_lib_database_metadata_game::
+            mk_lib_database_metadata_game_status_by_guid(
+                &state.sqlx_pool_ro,
+                guid,
+                current_user.id,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                tracing::error!(%error, guid = ?guid, "game status query failed");
+                None
+            });
+        let template_metadata_user_status = status_json.unwrap_or_else(|| {
+            serde_json::json!({
+                "bad": false,
+                "good": false,
+                "trash": false,
+                "watched": false,
+                "favorite": false
+            })
+        });
         let template = TemplateMetaGameDetailContext {
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data,
+            template_metadata_guid: guid,
+            template_metadata_user_status,
             page_title: Some("MediaKraken Metadata Game Detail".to_string()),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
+    }
+}
+
+/// Persist the per-user game status flags (favorite/watched/good/bad/trash),
+/// mirroring `user_metadata_movie_status`.
+pub async fn user_metadata_game_status(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(payload): axum::Json<mk_lib_database::mk_lib_database::MediaStatusUpdatePayload>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_game::
+            mk_lib_database_metadata_game_status(&state.sqlx_pool_rw, payload, current_user.id)
+            .await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "game status update failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
     }
 }
 

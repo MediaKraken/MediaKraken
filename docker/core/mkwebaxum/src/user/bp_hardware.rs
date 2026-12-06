@@ -97,13 +97,21 @@ pub async fn user_hardware_phue(
     }
 }
 
-/// One discovered Chromecast: (hostname, ip:port).
-type ChromecastRow = (String, String);
+/// One discovered Chromecast from the mDNS scan.
+#[derive(Debug)]
+struct ChromecastRow {
+    hostname: String,
+    address: String,
+    /// The address without its port, for the saved-device record.
+    ip: String,
+}
 
 #[derive(Template)]
 #[template(path = "bss_user/hardware/bss_user_hardware_chromecast.html")]
 struct TemplateUserHardwareChromecastContext<'a> {
     template_data_devices: &'a Vec<ChromecastRow>,
+    template_data_saved:
+        &'a Vec<mk_lib_database::mk_lib_database_hardware_device::DBChromecastDevice>,
     template_data_note: &'a String,
     page_title: Option<String>,
     is_admin: bool,
@@ -113,7 +121,7 @@ struct TemplateUserHardwareChromecastContext<'a> {
 /// 15 second window, so this page intentionally takes up to ~15s; the
 /// template tells the user it is a network scan.
 pub async fn user_hardware_chromecast(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
@@ -137,23 +145,118 @@ pub async fn user_hardware_chromecast(
             match mk_lib_hardware::mk_lib_hardware_chromecast::mk_hardware_chromecast_discover()
                 .await
             {
-                Ok(found) => found.into_iter().map(|d| (d.hostname, d.address)).collect(),
+                Ok(found) => found
+                    .into_iter()
+                    .map(|d| {
+                        let ip = d
+                            .address
+                            .split_once(':')
+                            .map_or(d.address.clone(), |(host, _)| host.to_string());
+                        ChromecastRow {
+                            hostname: d.hostname,
+                            address: d.address,
+                            ip,
+                        }
+                    })
+                    .collect(),
                 Err(error) => {
                     eprintln!("Chromecast discovery failed: {error}");
                     note = "Chromecast discovery failed; multicast may be unavailable in this network.".to_string();
                     Vec::new()
                 }
             };
+        let saved = mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_chromecast_list(&state.sqlx_pool_ro)
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("Saved Chromecast read failed: {error}");
+                Vec::new()
+            });
 
         let template = TemplateUserHardwareChromecastContext {
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data_devices: &devices,
+            template_data_saved: &saved,
             template_data_note: &note,
             page_title: Some("MediaKraken Hardware - Chromecast".to_string()),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
+    }
+}
+
+/// Body of the Add / Remove requests from the Chromecast page.
+#[derive(serde::Deserialize)]
+pub struct ChromecastDeviceForm {
+    pub name: String,
+    pub ip: String,
+}
+
+/// Save a discovered Chromecast into mm_hardware_device so the Cast button
+/// on media pages can target it. Duplicate name+IP rows are ignored.
+pub async fn user_hardware_chromecast_add(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(form): axum::Json<ChromecastDeviceForm>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_chromecast_add(
+                &state.sqlx_pool_rw,
+                form.name,
+                form.ip,
+            )
+            .await
+        {
+            Ok(_inserted) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "chromecast device add failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
+    }
+}
+
+/// Remove a saved Chromecast from mm_hardware_device.
+pub async fn user_hardware_chromecast_delete(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::extract::Path(guid): axum::extract::Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_delete_by_guid(&state.sqlx_pool_rw, guid)
+            .await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "chromecast device delete failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
     }
 }
 

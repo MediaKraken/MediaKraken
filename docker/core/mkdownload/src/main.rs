@@ -2,6 +2,8 @@ use reqwest::{Client, StatusCode};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -9,6 +11,7 @@ use tokio::io::AsyncWriteExt;
 use tokio::sync::Semaphore;
 use tokio::time::{Duration, sleep};
 use validator::ValidateUrl;
+use walkdir::WalkDir;
 
 type AppError = Box<dyn std::error::Error>;
 type TaskError = String;
@@ -257,6 +260,9 @@ async fn process_message(json_message: Value) -> Result<(), TaskError> {
         }
         "IATrailer" | "IAMovies" => {
             process_ia_trailer_request(&json_message).await?;
+        }
+        "LibretroCores" => {
+            process_libretro_cores().await?;
         }
         other => {
             return Err(format!("unknown message type: {other}"));
@@ -544,6 +550,107 @@ fn hdtrailers_extract_filename(url: &str) -> Option<String> {
         return None;
     }
     Some(file_name.to_string())
+}
+
+/// Sync the local libretro cores under /mediakraken/emulation/cores with the
+/// latest stable libretro buildbot release: cores that are missing are
+/// downloaded, and cores whose CRC32 differs from the buildbot index are
+/// re-downloaded. Moved here from the retired mklibretrocorefetchupdate
+/// service, which was triggered by its own queue; this runs on a
+/// {"Type": "LibretroCores"} message on the mkdownload queue instead.
+async fn process_libretro_cores() -> Result<(), TaskError> {
+    let mut emulation_cores = HashMap::new();
+    let walker = WalkDir::new("/mediakraken/emulation/cores").into_iter();
+    for entry in walker
+        .filter_entry(|e| !libretro_is_hidden(e.file_name()))
+        .filter_map(Result::ok)
+        .filter(|d| d.path().extension() == Some(OsStr::from_bytes(b"zip")))
+        .filter(|e| !e.file_type().is_dir())
+    {
+        let file_name = entry.path().display().to_string();
+        let crc = mk_lib_hash::mk_lib_hash_crc32::mk_file_hash_crc32(&file_name)
+            .await
+            .map_err(|e| format!("crc32 of {file_name} failed: {e}"))?;
+        emulation_cores.insert(file_name, crc);
+    }
+
+    let stable_root = "http://buildbot.libretro.com/stable/";
+    let stable_index = mk_lib_network::mk_lib_network::mk_data_from_url(stable_root.to_string())
+        .await
+        .map_err(|e| format!("libretro stable index fetch failed: {e}"))?;
+    let latest_version =
+        libretro_latest_stable_version(&stable_index).ok_or("No stable version found")?;
+    let libtro_url = format!("{}{}/linux/x86_64/", stable_root, latest_version);
+    let fetch_result = mk_lib_network::mk_lib_network::mk_data_from_url(format!(
+        "{}{}",
+        libtro_url, ".index-extended"
+    ))
+    .await
+    .map_err(|e| format!("libretro core index fetch failed: {e}"))?;
+
+    for libretro_core in fetch_result.split('\n') {
+        if !libretro_core.is_empty() {
+            let mut parts = libretro_core.splitn(3, " ");
+            let _core_date = parts.next().ok_or("Missing core_date")?;
+            let core_crc32 = parts.next().ok_or("Missing core_crc32")?;
+            let core_name = parts.next().ok_or("Missing core_name")?;
+            let path_core_name = format!(
+                "/mediakraken/emulation/cores/{}",
+                core_name.replace(".zip", "")
+            );
+            if emulation_cores.contains_key(&path_core_name) {
+                if emulation_cores[&path_core_name] != core_crc32 {
+                    mk_lib_network::mk_lib_network::mk_download_file_from_url(
+                        format!("{}{}", libtro_url, core_name),
+                        &format!("/mediakraken/emulation/cores/{}", core_name),
+                    )
+                    .await
+                    .map_err(|e| format!("core download failed: {e}"))?;
+                }
+            } else {
+                mk_lib_network::mk_lib_network::mk_download_file_from_url(
+                    format!("{}{}", libtro_url, core_name),
+                    &format!("/mediakraken/emulation/cores/{}", core_name),
+                )
+                .await
+                .map_err(|e| format!("core download failed: {e}"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn libretro_is_hidden(file_name: &OsStr) -> bool {
+    file_name
+        .to_str()
+        .map(|s| s.starts_with("."))
+        .unwrap_or(false)
+}
+
+fn libretro_parse_version_components(version: &str) -> Option<Vec<u32>> {
+    let parsed = version
+        .split('.')
+        .map(str::parse::<u32>)
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    if parsed.is_empty() {
+        return None;
+    }
+    Some(parsed)
+}
+
+fn libretro_latest_stable_version(index_html: &str) -> Option<String> {
+    index_html
+        .split("href=\"")
+        .skip(1)
+        .filter_map(|segment| segment.split('\"').next())
+        .filter_map(|href| href.strip_suffix('/'))
+        .filter(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+        .filter_map(|version| {
+            libretro_parse_version_components(version).map(|parts| (parts, version))
+        })
+        .max_by(|(left, _), (right, _)| left.cmp(right))
+        .map(|(_, version)| version.to_string())
 }
 
 #[tokio::main]
@@ -1024,5 +1131,137 @@ mod tests {
     fn ia_sanitize_filename_handles_unicode() {
         let result = ia_sanitize_filename("test", "file_with_uni\u{00e9}code.txt");
         assert_eq!(result, "test_file_with_uni_code.txt");
+    }
+
+    #[test]
+    fn libretro_is_hidden_dotfile() {
+        assert!(libretro_is_hidden(OsStr::new(".hidden")));
+    }
+
+    #[test]
+    fn libretro_is_hidden_normal_file() {
+        assert!(!libretro_is_hidden(OsStr::new("regular.txt")));
+    }
+
+    #[test]
+    fn libretro_is_hidden_dotdot() {
+        assert!(libretro_is_hidden(OsStr::new("..secret")));
+    }
+
+    #[test]
+    fn libretro_parse_version_components_valid() {
+        let parts = libretro_parse_version_components("1.2.3");
+        assert_eq!(parts, Some(vec![1, 2, 3]));
+    }
+
+    #[test]
+    fn libretro_parse_version_components_single() {
+        let parts = libretro_parse_version_components("1");
+        assert_eq!(parts, Some(vec![1]));
+    }
+
+    #[test]
+    fn libretro_parse_version_components_two_parts() {
+        let parts = libretro_parse_version_components("1.2");
+        assert_eq!(parts, Some(vec![1, 2]));
+    }
+
+    #[test]
+    fn libretro_parse_version_components_invalid() {
+        let parts = libretro_parse_version_components("1.2.x");
+        assert!(parts.is_none());
+    }
+
+    #[test]
+    fn libretro_parse_version_components_empty() {
+        let parts = libretro_parse_version_components("");
+        assert!(parts.is_none());
+    }
+
+    #[test]
+    fn libretro_parse_version_components_negative() {
+        let parts = libretro_parse_version_components("1.-2.3");
+        assert!(parts.is_none());
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_simple() {
+        let html = r#"<html><body>
+            <a href="1.0.0/">v1.0.0</a>
+            <a href="1.9.0/">v1.9.0</a>
+            <a href="1.10.0/">v1.10.0</a>
+        </body></html>"#;
+        assert_eq!(
+            libretro_latest_stable_version(html),
+            Some("1.10.0".to_string())
+        );
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_no_trailing_slash() {
+        let html = r#"<html><body>
+            <a href="1.0.0">v1.0.0</a>
+        </body></html>"#;
+        assert!(libretro_latest_stable_version(html).is_none());
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_mixed_content() {
+        let html = r#"<html><body>
+            <a href="stable/1.0.0/">old</a>
+            <a href="1.9.0/">latest</a>
+            <a href="not-a-version/">invalid</a>
+        </body></html>"#;
+        assert_eq!(
+            libretro_latest_stable_version(html),
+            Some("1.9.0".to_string())
+        );
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_empty() {
+        assert!(libretro_latest_stable_version("").is_none());
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_no_links() {
+        let html = "<html><body>No links here</body></html>";
+        assert!(libretro_latest_stable_version(html).is_none());
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_alpha_chars_rejected() {
+        let html = r#"<html><body>
+            <a href="1.0.0a/">invalid</a>
+            <a href="1.0.0/">valid</a>
+        </body></html>"#;
+        assert_eq!(
+            libretro_latest_stable_version(html),
+            Some("1.0.0".to_string())
+        );
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_hyphen_rejected() {
+        let html = r#"<html><body>
+            <a href="1.0.0-beta/">invalid</a>
+            <a href="1.0.0/">valid</a>
+        </body></html>"#;
+        assert_eq!(
+            libretro_latest_stable_version(html),
+            Some("1.0.0".to_string())
+        );
+    }
+
+    #[test]
+    fn libretro_latest_stable_version_large_versions() {
+        let html = r#"<html><body>
+            <a href="0.1.0/">old</a>
+            <a href="20.30.40/">new</a>
+        </body></html>"#;
+        assert_eq!(
+            libretro_latest_stable_version(html),
+            Some("20.30.40".to_string())
+        );
     }
 }

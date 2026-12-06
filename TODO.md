@@ -1,5 +1,13 @@
+src_app
+    theater_thin_pi
+        change to handle two screens
+            one will be the 7" raspberry pi screen via ribbon cable to display currently playing media metadata
+            2nd screen will be the 4k output to reciever/tv that will show the playing media itself
+    theater_roku
+        design an interface that will run on Roku that interfaces with mkwebaxum api.
+        setup mktranscode to be able to stream to said roku device
 
-********** don't do  below this line**********
+********** don't do below this line**********
 
 show search_path
 

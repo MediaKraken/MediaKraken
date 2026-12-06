@@ -837,6 +837,14 @@ async fn main() {
             get(user::bp_hardware::user_hardware_chromecast),
         )
         .route_with_tsr(
+            "/user/hardware/chromecast/add",
+            post(user::bp_hardware::user_hardware_chromecast_add),
+        )
+        .route_with_tsr(
+            "/user/hardware/chromecast/delete/{guid}",
+            post(user::bp_hardware::user_hardware_chromecast_delete),
+        )
+        .route_with_tsr(
             "/user/hardware/tvtuner",
             get(user::bp_hardware::user_hardware_tvtuner),
         )
@@ -874,8 +882,16 @@ async fn main() {
             post(user_media::bp_media_movie::user_media_movie_status),
         )
         .route_with_tsr(
+            "/user/user_media_movie_cast",
+            post(user_media::bp_media_movie::user_media_movie_cast),
+        )
+        .route_with_tsr(
             "/user/user_metadata_movie_status",
             post(user_metadata::bp_meta_movie::user_metadata_movie_status),
+        )
+        .route_with_tsr(
+            "/user/user_metadata_game_status",
+            post(user_metadata::bp_meta_game::user_metadata_game_status),
         )
         .route_with_tsr(
             "/user/user_media_tv_status/{uuid}/{key}",

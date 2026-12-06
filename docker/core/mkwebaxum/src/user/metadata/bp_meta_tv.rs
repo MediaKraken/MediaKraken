@@ -176,6 +176,7 @@ pub async fn user_metadata_tv_detail(
                 &row.mm_metadata_tvshow_json,
                 &row.show_name,
                 &row.cover_path,
+                &row.backdrop_path,
             ),
             Ok(None) => {
                 return (

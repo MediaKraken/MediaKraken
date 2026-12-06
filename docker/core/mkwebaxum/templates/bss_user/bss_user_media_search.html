@@ -6,12 +6,17 @@
     template_search_query: &String
     template_active_filters: &Vec<String>
     template_search_error: &String
-    template_sections: &Vec<SearchSection> (label, hits: Vec<SearchHit>)
+    template_sections: &Vec<SearchSection>
+      (label, placeholder, hits: Vec<SearchHit> with name, url, similarity, poster)
 
   The form targets the registered GET /user/search route.
   The input uses name="q" and each checkbox uses name="filter".
   With no filter selected the handler searches every media type, and the
   submitted filters are echoed back so the selection survives a search.
+
+  Results render as poster cards like the metadata list pages: the stored
+  poster path is served under /metadata; items without a poster fall back to
+  the section placeholder icon.
 #}
 
 {% macro filter_checkbox(value, label) -%}
@@ -87,14 +92,45 @@
             <h2 class="border-b border-zinc-200 bg-zinc-50 px-4 py-3 text-sm font-semibold uppercase tracking-wide text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-200">
                 {{ section.label }} ({{ section.hits.len() }})
             </h2>
-            <ul role="list" class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            <ul role="list" class="grid gap-4 p-4 sm:gap-5
+                grid-cols-2
+                sm:grid-cols-3
+                md:grid-cols-4
+                lg:grid-cols-5
+                xl:grid-cols-6">
                 {% for hit in section.hits %}
-                <li class="flex items-center justify-between gap-4 px-4 py-3">
-                    <a href="{{ hit.url }}"
-                       class="min-w-0 flex-1 truncate text-sm font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">
-                        {{ hit.name }}
+                <li class="group relative overflow-hidden rounded-xl border border-transparent bg-white shadow-sm transition-all duration-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
+                    <a href="{{ hit.url }}" class="block h-full">
+                        <div class="relative aspect-[2/3] overflow-hidden rounded-t-xl bg-zinc-200 dark:bg-zinc-800">
+                            {% if hit.poster == "" %}
+                            <img src="{{ section.placeholder }}"
+                                 alt="No poster for {{ hit.name }}"
+                                 loading="lazy" decoding="async"
+                                 width="200" height="300"
+                                 class="h-full w-full object-contain p-4" />
+                            {% else if hit.poster.starts_with("http") %}
+                            <img src="{{ hit.poster }}"
+                                 alt="Poster for {{ hit.name }}"
+                                 loading="lazy" decoding="async"
+                                 width="200" height="300"
+                                 class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+                            {% else %}
+                            <img src="/metadata{{ hit.poster }}"
+                                 alt="Poster for {{ hit.name }}"
+                                 loading="lazy" decoding="async"
+                                 width="200" height="300"
+                                 class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+                            {% endif %}
+                            <span class="absolute right-2 top-2 rounded-md bg-zinc-900/70 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow-sm backdrop-blur-md">
+                                {{ hit.similarity }}
+                            </span>
+                        </div>
+                        <div class="p-3">
+                            <h3 class="text-sm font-bold leading-tight text-zinc-900 line-clamp-2 dark:text-zinc-100">
+                                {{ hit.name }}
+                            </h3>
+                        </div>
                     </a>
-                    <span class="shrink-0 text-xs text-zinc-400 dark:text-zinc-500">{{ hit.similarity }} match</span>
                 </li>
                 {% endfor %}
             </ul>

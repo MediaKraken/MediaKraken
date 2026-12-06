@@ -8,7 +8,8 @@
         "overview": "Description",
         "year": "2020",
         "genre": ["Drama"],
-        "poster": "/path/or/url/to/art"
+        "poster": "/path/or/url/to/art",
+        "backdrop": "/path/or/url/to/backdrop"
       }
       "mm_metadata_seasons": [
         { "name": "Season 1", "poster": "/path/or/url" }
@@ -22,6 +23,14 @@
 
 {% block content %}
 <section class="max-w-6xl mx-auto px-4 py-6 sm:px-6" x-data="metaTVDetailPage()">
+
+    <!-- Backdrop (page background) when the TV show has one -->
+    {% if let Some(backdrop) = template_data["mm_metadata_json"]["backdrop"].as_str() %}
+    <img src="{{ backdrop }}"
+        alt="" aria-hidden="true"
+        class="fixed inset-0 -z-10 h-full w-full object-cover" />
+    <div class="fixed inset-0 -z-10 bg-zinc-100/80 dark:bg-zinc-950/80" aria-hidden="true"></div>
+    {% endif %}
 
     <a href="/user/metadata/tv/1"
         class="mb-4 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">

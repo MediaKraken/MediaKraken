@@ -485,6 +485,7 @@ pub async fn user_metadata_movie(
 #[template(path = "bss_user/metadata/bss_user_metadata_movie_detail.html")]
 struct TemplateMetaMovieDetailContext<'a> {
     template_data_json: &'a serde_json::Value,
+    template_metadata_guid: uuid::Uuid,
     #[allow(dead_code)]
     template_metadata_name_alt: Option<String>,
     #[allow(dead_code)]
@@ -506,7 +507,6 @@ struct TemplateMetaMovieDetailContext<'a> {
     template_metadata_cast: Vec<MovieCastMember>,
     #[allow(dead_code)]
     template_metadata_crew: Vec<MovieCrewMember>,
-    #[allow(dead_code)]
     template_metadata_user_watched: serde_json::Value,
     #[allow(dead_code)]
     template_metadata_user_rating: serde_json::Value,
@@ -681,6 +681,7 @@ pub async fn user_metadata_movie_detail(
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data_json: &movie_metadata.mm_metadata_movie_json,
+            template_metadata_guid: guid,
             template_metadata_name_alt: movie_metadata.mm_metadata_movie_name_alt.clone(),
             template_metadata_poster: mm_poster,
             template_metadata_backdrop: mm_backdrop,

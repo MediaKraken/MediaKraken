@@ -337,7 +337,7 @@ pub fn person(blob: &Value, name: &str, photo_path: &str) -> Value {
 
 /// TV show (TMDB) blob -> contract. No season table exists, so the season
 /// list is always empty.
-pub fn tv(blob: &Value, name: &str, cover_path: &str) -> Value {
+pub fn tv(blob: &Value, name: &str, cover_path: &str, backdrop_path: &str) -> Value {
     json!({
         "mm_metadata_json": {
             "name": if name.is_empty() {
@@ -349,6 +349,7 @@ pub fn tv(blob: &Value, name: &str, cover_path: &str) -> Value {
             "year": year_from_date(blob, &["first_air_date"]),
             "genre": genres_of(blob),
             "poster": cover_url(cover_path),
+            "backdrop": cover_url(backdrop_path),
         },
         "mm_metadata_seasons": Value::Array(Vec::new()),
     })

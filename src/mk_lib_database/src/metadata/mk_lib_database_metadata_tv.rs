@@ -163,13 +163,14 @@ pub async fn mk_lib_database_metadata_tv_status(
     Ok(())
 }
 
-/// TV show detail: the full metadata json, the display name and the poster
-/// cover path.
+/// TV show detail: the full metadata json, the display name, the poster
+/// cover path and the backdrop image path.
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMetaTVDetail {
     pub mm_metadata_tvshow_json: serde_json::Value,
     pub show_name: String,
     pub cover_path: String,
+    pub backdrop_path: String,
 }
 
 pub async fn mk_lib_database_metadata_tv_detail_by_guid(
@@ -180,7 +181,9 @@ pub async fn mk_lib_database_metadata_tv_detail_by_guid(
         r#"select mm_metadata_tvshow_json,
            COALESCE(mm_metadata_tvshow_name, '') as show_name,
            COALESCE(mm_metadata_tvshow_localimage_json->>'Poster',
-                    mm_metadata_tvshow_localimage_json->'Images'->>'Poster', '') as cover_path
+                    mm_metadata_tvshow_localimage_json->'Images'->>'Poster', '') as cover_path,
+           COALESCE(mm_metadata_tvshow_localimage_json->>'Backdrop',
+                    mm_metadata_tvshow_localimage_json->'Images'->>'Backdrop', '') as backdrop_path
            from mm_metadata_tvshow
            where mm_metadata_tvshow_guid = $1"#,
     )

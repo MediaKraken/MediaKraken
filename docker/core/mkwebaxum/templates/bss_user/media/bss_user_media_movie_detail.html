@@ -128,6 +128,9 @@
                             <th scope="col" class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Runtime</th>
                             <th scope="col" class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Audio</th>
                             <th scope="col" class="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Subtitle</th>
+                            {% if template_chromecast_devices.len() > 0 %}
+                            <th scope="col" class="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Cast</th>
+                            {% endif %}
                             <th scope="col" class="px-4 py-3 text-right text-xs font-medium uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Playback</th>
                         </tr>
                     </thead>
@@ -139,6 +142,22 @@
                             // None entry; the playback handler drops the
                             // negative index so no subtitle is mapped.
                             sub: -1,
+                            {% if template_chromecast_devices.len() > 0 %}
+                            castDevice: '{{ template_chromecast_devices[0].device_ip }}',
+                            cast() {
+                                if (!this.castDevice) {
+                                    return;
+                                }
+                                fetch('/user/user_media_movie_cast', {
+                                    method: 'POST',
+                                    headers: { 'Content-Type': 'application/json' },
+                                    body: JSON.stringify({
+                                        media_guid: '{{ file.mm_media_guid }}',
+                                        device: this.castDevice
+                                    })
+                                }).catch(function () {});
+                            },
+                            {% endif %}
                             playUrl() {
                                 const params = new URLSearchParams();
                                 params.set('media', '{{ file.mm_media_guid }}');
@@ -181,6 +200,24 @@
                                 </select>
                                 {% endif %}
                             </td>
+                            {% if template_chromecast_devices.len() > 0 %}
+                            <td class="px-4 py-3 text-right align-top">
+                                <div class="flex items-center justify-end gap-2">
+                                    <select x-model="castDevice"
+                                        aria-label="Chromecast for {{ file.file_name }}"
+                                        class="max-w-[9rem] truncate rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200">
+                                        {% for device in template_chromecast_devices %}
+                                        <option value="{{ device.device_ip }}">{{ device.device_name }}</option>
+                                        {% endfor %}
+                                    </select>
+                                    <button type="button" @click="cast()"
+                                        aria-label="Cast {{ file.file_name }}"
+                                        class="inline-flex items-center rounded-full border border-zinc-300 bg-white px-3 py-1.5 text-sm font-semibold text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700">
+                                        Cast
+                                    </button>
+                                </div>
+                            </td>
+                            {% endif %}
                             <td class="px-4 py-3 text-right align-top">
                                 <a :href="playUrl()"
                                     aria-label="Play {{ file.file_name }}"

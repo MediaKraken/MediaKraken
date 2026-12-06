@@ -148,3 +148,80 @@ pub async fn mk_lib_database_hardware_delete(
     transaction.commit().await?;
     Ok(())
 }
+
+/// One saved Chromecast from `mm_hardware_device`. The table has no type
+/// column, so the device type lives inside `mm_device_json` as
+/// `{"Type": "Chromecast", "Name": ..., "Model": ..., "IP": ...}`.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBChromecastDevice {
+    pub mm_device_guid: uuid::Uuid,
+    pub device_name: String,
+    pub device_model: String,
+    pub device_ip: String,
+}
+
+/// Saved Chromecast devices, for the Cast button device picker.
+pub async fn mk_lib_database_hardware_device_chromecast_list(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<DBChromecastDevice>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_device_guid,
+           COALESCE(mm_device_json->>'Name', '') as device_name,
+           COALESCE(mm_device_json->>'Model', '') as device_model,
+           COALESCE(mm_device_json->>'IP', '') as device_ip
+           from mm_hardware_device
+           where mm_device_json->>'Type' = 'Chromecast'
+           order by device_name"#,
+    )
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Insert a Chromecast device row unless one with the same name and IP
+/// already exists (mirrors the legacy `db_device_check` + `db_device_upsert`
+/// pair). Returns `true` when a new row was inserted.
+pub async fn mk_lib_database_hardware_device_chromecast_add(
+    sqlx_pool: &sqlx::PgPool,
+    device_name: String,
+    device_ip: String,
+) -> Result<bool, sqlx::Error> {
+    let existing: (i64,) = sqlx::query_as(
+        r#"select count(*) from mm_hardware_device
+           where mm_device_json->>'Type' = 'Chromecast'
+           and mm_device_json->>'Name' = $1
+           and mm_device_json->>'IP' = $2"#,
+    )
+    .bind(&device_name)
+    .bind(&device_ip)
+    .fetch_one(sqlx_pool)
+    .await?;
+    if existing.0 > 0 {
+        return Ok(false);
+    }
+    let device_json = serde_json::json!({
+        "Type": "Chromecast",
+        "Name": device_name,
+        "Model": "NA",
+        "IP": device_ip,
+    });
+    sqlx::query(
+        r#"insert into mm_hardware_device(mm_device_guid, mm_device_json) values ($1, $2)"#,
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(device_json)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(true)
+}
+
+/// Delete a saved device row by guid.
+pub async fn mk_lib_database_hardware_device_delete_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    guid: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(r#"delete from mm_hardware_device where mm_device_guid = $1"#)
+        .bind(guid)
+        .execute(sqlx_pool)
+        .await?;
+    Ok(())
+}

@@ -235,7 +235,8 @@ pub async fn mk_lib_database_metadata_collection_filter_count(
 
 /// One row of the A-Z / digit / `#` filtered collection list. The name is
 /// the extracted display name; the image data is the full
-/// `mm_metadata_collection_imagelocal_json` jsonb.
+/// `mm_metadata_collection_imagelocal` jsonb, aliased to the
+/// `mm_metadata_collection_imagelocal_json` column name the templates read.
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMetaCollectionFilterList {
     pub mm_metadata_collection_guid: uuid::Uuid,
@@ -255,7 +256,7 @@ pub async fn mk_lib_database_metadata_collection_filter_read(
     let sql = format!(
         r#"select mm_metadata_collection_guid,
            {name} as mm_metadata_collection_name,
-           mm_metadata_collection_imagelocal_json
+           mm_metadata_collection_imagelocal as mm_metadata_collection_imagelocal_json
            from mm_metadata_collection
            where (
               $1 = ''
@@ -282,8 +283,8 @@ pub async fn mk_lib_database_metadata_collection_filter_read(
 }
 
 /// Collection detail: the full metadata json plus the poster cover path.
-/// Note the cover comes from the `mm_metadata_collection_imagelocal` column
-/// (not `imagelocal_json`, which the list uses).
+/// The cover comes from the `mm_metadata_collection_imagelocal` column
+/// (the list query aliases it to `..._imagelocal_json` for its struct).
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMetaCollectionDetail {
     pub mm_metadata_collection_json: serde_json::Value,

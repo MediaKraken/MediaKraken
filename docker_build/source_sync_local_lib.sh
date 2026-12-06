@@ -132,20 +132,6 @@
 \rsync -a ../src/mk_lib_rabbitmq/Cargo.toml ../docker/core/mkinotify/mk_lib_rabbitmq/Cargo.toml --exclude target
 \rsync -a ../src/mk_lib_share/Cargo.toml ../docker/core/mkinotify/mk_lib_share/Cargo.toml --exclude target
 
-# mklibretrocorefetchupdate
-\rsync -a ../src/mk_lib_common/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_common/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_compression/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_compression/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_database/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_database/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_file/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_file/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_hardware/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_hardware/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_hash/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_hash/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_image/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_image/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_logging/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_logging/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_metadata/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_metadata/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_network/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_network/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_rabbitmq/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_rabbitmq/Cargo.toml --exclude target
-\rsync -a ../src/mk_lib_share/Cargo.toml ../docker/core/mklibretrocorefetchupdate/mk_lib_share/Cargo.toml --exclude target
-
 # mkmediascanner
 \rsync -a ../src/mk_lib_common/Cargo.toml ../docker/core/mkmediascanner/mk_lib_common/Cargo.toml --exclude target
 \rsync -a ../src/mk_lib_compression/Cargo.toml ../docker/core/mkmediascanner/mk_lib_compression/Cargo.toml --exclude target
