@@ -1,0 +1,192 @@
+' HlsStartTask: ask the server to start (or restart) the HLS transcode for
+' one media guid, then wait until the playlists are actually served.
+'
+' POST /user/playback/hls/start?media=<guid> answers { ok: true,
+' playlist_url: "/user/playback/hls/<guid>/<selection>/master.m3u8?token=…" }
+' when the server has MKWEBAPP_SIGNING_KEY set; the token authorizes every
+' nested playlist/segment fetch without a session cookie. The transcode pod
+' writes the master playlist only once the encoders have spawned (and a
+' variant only after the first segment), and a 404 manifest is a fatal
+' player error — so, exactly like the web player, this task polls the master
+' and the first variant playlist before reporting success.
+'
+' Runs on a Task thread; only reads/writes its own interface fields.
+sub init()
+    m.top.functionName = "execute"
+end sub
+
+sub execute()
+    serverUrl = m.top.serverUrl
+    cookie = m.top.cookie
+    mediaGuid = m.top.mediaGuid
+    if serverUrl = invalid or serverUrl = ""
+        m.top.result = failure(0, "server URL is empty")
+        return
+    end if
+    if mediaGuid = invalid or mediaGuid = ""
+        m.top.result = failure(0, "media guid is empty")
+        return
+    end if
+
+    base = MK_ServerOrigin(serverUrl)
+
+    ' 1) Start the transcode. The Origin header satisfies the server's
+    ' same-origin middleware, which guards every state-changing request.
+    url = base + "/user/playback/hls/start?media=" + urlEscape(mediaGuid)
+    port = CreateObject("roMessagePort")
+    transfer = CreateObject("roUrlTransfer")
+    transfer.setMessagePort(port)
+    transfer.setCertificatesFile("common:/certs/ca-bundle.crt")
+    transfer.initClientCertificates()
+    transfer.setUrl(url)
+    transfer.addHeader("Accept", "application/json")
+    transfer.addHeader("Origin", base)
+    if cookie <> invalid and cookie <> "" then transfer.addHeader("Cookie", cookie)
+    transfer.retainBodyOnError(true)
+
+    if not transfer.asyncPostFromString("") then
+        m.top.result = failure(0, "asyncPostFromString failed for " + url)
+        return
+    end if
+
+    msg = wait(15000, port)
+    if msg = invalid
+        transfer.asyncCancel()
+        m.top.result = failure(0, "hls/start timed out")
+        return
+    end if
+    if type(msg) <> "roUrlEvent"
+        m.top.result = failure(0, "unexpected event " + type(msg))
+        return
+    end if
+
+    code = msg.getResponseCode()
+    body = msg.getString()
+    if code <> 200
+        detail = "HTTP " + code.toStr() + " from server"
+        errorMessage = MK_JsonErrorText(body)
+        if errorMessage <> "" then detail = errorMessage
+        m.top.result = failure(code, detail)
+        return
+    end if
+
+    parsed = ParseJson(body)
+    playlistUrl = ""
+    if type(parsed) = "roAssociativeArray" and parsed.DoesExist("playlist_url")
+        value = parsed.playlist_url
+        if type(value) = "roString" then playlistUrl = value
+    end if
+    if playlistUrl = ""
+        ' The server only signs playlist URLs when MKWEBAPP_SIGNING_KEY is
+        ' set; without one the Roku player cannot fetch anything.
+        m.top.result = failure(code, "server has no playlist URL (set MKWEBAPP_SIGNING_KEY)")
+        return
+    end if
+
+    ' 2) Wait for the master playlist, then the first variant playlist.
+    masterUrl = base + playlistUrl
+    started = CreateObject("roDateTime")
+    deadline = started.AsSeconds() + 60
+    variantUrl = ""
+    ready = false
+    while not ready
+        now = CreateObject("roDateTime").AsSeconds()
+        if now >= deadline then exit while
+        if variantUrl = "" then
+            masterResp = httpGet(masterUrl, cookie)
+            if masterResp.code = 200 then
+                variantUrl = firstVariantUrl(masterResp.body, masterUrl)
+            end if
+        end if
+        if variantUrl <> "" then
+            variantResp = httpGet(variantUrl, cookie)
+            if variantResp.code = 200 then ready = true
+        end if
+        mkSleep(500)
+    end while
+    if not ready then
+        m.top.result = failure(0, "the transcode did not start in time")
+        return
+    end if
+
+    m.top.result = {
+        ok: true,
+        playlistUrl: playlistUrl,
+        code: code,
+        detail: ""
+    }
+end sub
+
+' One GET against url; { code: http status, body: response text }. The code
+' is 0 when the request itself failed or timed out. Runs on the task thread,
+' so the blocking wait is fine here.
+function httpGet(url as string, cookie as string) as object
+    result = { code: 0, body: "" }
+    port = CreateObject("roMessagePort")
+    transfer = CreateObject("roUrlTransfer")
+    transfer.setMessagePort(port)
+    transfer.setCertificatesFile("common:/certs/ca-bundle.crt")
+    transfer.initClientCertificates()
+    transfer.setUrl(url)
+    transfer.addHeader("Accept", "*/*")
+    if cookie <> invalid and cookie <> "" then transfer.addHeader("Cookie", cookie)
+    transfer.retainBodyOnError(true)
+    if not transfer.asyncGetToString() then return result
+    msg = wait(5000, port)
+    if msg = invalid
+        transfer.asyncCancel()
+        return result
+    end if
+    if type(msg) <> "roUrlEvent" then return result
+    result.code = msg.getResponseCode()
+    result.body = msg.getString()
+    return result
+end function
+
+' The first variant playlist URI from a master playlist, resolved against
+' the master URL: the line following the first #EXT-X-STREAM-INF tag, which
+' is either absolute or relative to the master's directory. Returns "" when
+' the master carries no (yet) variant. Mirrors the web player's parser.
+function firstVariantUrl(masterBody as string, masterUrl as string) as string
+    if masterBody = invalid or masterBody = "" then return ""
+    lines = masterBody.Split(Chr(10))
+    for i = 0 to lines.Count() - 2
+        line = lines[i].Trim()
+        if Left(line, 18) = "#EXT-X-STREAM-INF" then
+            candidate = lines[i + 1].Trim()
+            if candidate = "" then exit for
+            if Left(candidate, 7) = "http://" or Left(candidate, 8) = "https://" then
+                return candidate
+            end if
+            ' Relative URI: resolve against the master URL's directory.
+            pos = 0
+            for j = 1 to masterUrl.Len()
+                if masterUrl.Mid(j, 1) = "/" then pos = j
+            end for
+            if pos = 0 then return ""
+            return masterUrl.Left(pos) + candidate
+        end if
+    end for
+    return ""
+end function
+
+' Block the task thread for ms milliseconds: waiting on a port that never
+' receives a message is the only portable pause in BrightScript.
+sub mkSleep(ms as integer)
+    port = CreateObject("roMessagePort")
+    wait(ms, port)
+end sub
+
+function urlEscape(value as string) as string
+    transfer = CreateObject("roUrlTransfer")
+    return transfer.escape(value)
+end function
+
+function failure(code as integer, detail as string) as object
+    return {
+        ok: false,
+        playlistUrl: "",
+        code: code,
+        detail: detail
+    }
+end function

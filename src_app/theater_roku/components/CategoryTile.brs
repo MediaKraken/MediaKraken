@@ -1,5 +1,6 @@
+' CategoryTile: label-only grid tile. The channel ships no category icon
+' assets, so the tile is a plain caption on a rounded-looking panel.
 sub init()
-    m.icon = m.top.findNode("icon")
     m.caption = m.top.findNode("caption")
 end sub
 
@@ -7,5 +8,4 @@ sub onContentChanged()
     content = m.top.itemContent
     if content = invalid then return
     m.caption.text = content.title
-    if content.HDPosterUrl <> "" then m.icon.uri = content.HDPosterUrl
 end sub

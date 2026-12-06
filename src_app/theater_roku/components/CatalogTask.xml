@@ -2,9 +2,11 @@
 <component name="CatalogTask" extends="Task">
     <interface>
         <field id="serverUrl" type="string" />
+        <field id="cookie" type="string" />
         <field id="category" type="string" />
-        <!-- result: { ok: boolean, category: string, items: [], detail: string } -->
+        <!-- result: { ok: boolean, category: string, items: [], code: integer, detail: string } -->
         <field id="result" type="assocarray" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/CatalogTask.brs" />
+    <script type="text/brightscript" uri="pkg:/source/HttpCommon.brs" />
 </component>

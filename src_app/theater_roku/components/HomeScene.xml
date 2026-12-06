@@ -12,33 +12,100 @@
             width="1920"
             height="1080" />
 
-        <Label
-            id="titleLabel"
-            text="MediaKraken"
-            translation="[80, 60]"
-            font="font:LargeBoldSystemFont" />
+        <!-- Sign-in view: shown while there is no session cookie. -->
+        <Group id="loginGroup" visible="false">
+            <Label
+                id="loginTitle"
+                text="MediaKraken"
+                translation="[660, 400]"
+                font="font:LargeBoldSystemFont" />
+            <Label
+                id="loginHint"
+                translation="[660, 480]"
+                color="0x9aa3acff"
+                font="font:MediumSystemFont" />
+            <Label
+                id="loginStatus"
+                translation="[660, 540]"
+                width="600"
+                wrap="true"
+                color="0xc9d2dcff"
+                font="font:SmallSystemFont" />
+        </Group>
 
-        <Label
-            id="serverLabel"
-            translation="[80, 130]"
-            color="0x9aa3acff"
-            font="font:SmallSystemFont" />
+        <!-- Category view: static grid of media categories. -->
+        <Group id="categoriesGroup" visible="false">
+            <Label
+                id="catTitle"
+                text="MediaKraken"
+                translation="[80, 60]"
+                font="font:LargeBoldSystemFont" />
+            <Label
+                id="catServer"
+                translation="[80, 135]"
+                color="0x9aa3acff"
+                font="font:SmallSystemFont" />
+            <Label
+                id="catStatus"
+                translation="[80, 1000]"
+                color="0xc9d2dcff"
+                font="font:SmallSystemFont" />
+            <MarkupGrid
+                id="categoriesGrid"
+                translation="[120, 220]"
+                itemSize="[260, 260]"
+                itemSpacing="[24, 24]"
+                numColumns="6"
+                numRows="2"
+                drawFocusFeedback="true">
+                <itemComponentName>CategoryTile</itemComponentName>
+            </MarkupGrid>
+        </Group>
 
-        <Label
-            id="statusLabel"
-            translation="[80, 970]"
-            color="0xc9d2dcff"
-            font="font:SmallSystemFont" />
+        <!-- Movie view: poster grid of the selected category. -->
+        <Group id="moviesGroup" visible="false">
+            <Label
+                id="movTitle"
+                translation="[80, 60]"
+                font="font:LargeBoldSystemFont" />
+            <Label
+                id="movStatus"
+                translation="[80, 135]"
+                color="0x9aa3acff"
+                font="font:SmallSystemFont" />
+            <PosterGrid
+                id="moviesGrid"
+                translation="[320, 170]"
+                basePosterSize="[240, 340]"
+                itemSpacing="[20, 20]"
+                numColumns="5"
+                numRows="2"
+                caption1NumLines="1"
+                caption2NumLines="1"
+                drawFocusFeedback="true" />
+        </Group>
 
-        <MarkupGrid
-            id="categoryGrid"
-            translation="[80, 200]"
-            itemSize="[260, 260]"
-            itemSpacing="[24, 24]"
-            numColumns="6"
-            numRows="2"
-            drawFocusFeedback="true">
-            <itemComponentName>CategoryTile</itemComponentName>
-        </MarkupGrid>
+        <!-- Playback view: full-screen video plus the start-up overlay. -->
+        <Group id="playerGroup" visible="false">
+            <Video
+                id="player"
+                translation="[0, 0]"
+                width="1920"
+                height="1080" />
+            <Group id="playbackBusy" visible="false">
+                <Rectangle color="0xB0000000" width="1920" height="1080" />
+                <Spinner
+                    id="playbackSpinner"
+                    translation="[920, 470]"
+                    width="80"
+                    height="80" />
+                <Label
+                    id="playbackLabel"
+                    translation="[660, 590]"
+                    width="600"
+                    horizAlign="center"
+                    font="font:MediumSystemFont" />
+            </Group>
+        </Group>
     </children>
 </component>

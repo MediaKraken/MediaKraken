@@ -40,9 +40,11 @@ pub async fn public_login(flashes: IncomingFlashes) -> impl IntoResponse {
 
 #[derive(Deserialize)]
 pub struct LoginInput {
-    username: String,
-    password: String,
-    authy_token: Option<String>,
+    // `pub(crate)` so the JSON login endpoint (api::bp_api_login) can reuse
+    // this exact input shape; not part of any public interface.
+    pub(crate) username: String,
+    pub(crate) password: String,
+    pub(crate) authy_token: Option<String>,
 }
 
 fn env_flag_enabled(var_name: &str) -> bool {
@@ -55,7 +57,14 @@ fn env_flag_enabled(var_name: &str) -> bool {
     }
 }
 
-async fn try_ad_login(sqlx_pool: &PgPool, username: &str, password: &str) -> Option<i64> {
+// `pub(crate)` so the JSON login endpoint (api::bp_api_login) reuses the
+// exact same Active Directory fallback as /public/login instead of
+// duplicating it; not part of any public interface.
+pub(crate) async fn try_ad_login(
+    sqlx_pool: &PgPool,
+    username: &str,
+    password: &str,
+) -> Option<i64> {
     if password.trim().is_empty() || !env_flag_enabled("MKWEBAPP_AD_LOGIN_ENABLED") {
         return None;
     }
@@ -99,7 +108,10 @@ async fn try_ad_login(sqlx_pool: &PgPool, username: &str, password: &str) -> Opt
         .flatten()
 }
 
-async fn verify_authy_token(authy_id: &str, authy_token: &str, api_key: &str) -> bool {
+// `pub(crate)` so the JSON login endpoint (api::bp_api_login) reuses the
+// exact same 2FA verification as /public/login; not part of any public
+// interface.
+pub(crate) async fn verify_authy_token(authy_id: &str, authy_token: &str, api_key: &str) -> bool {
     // Authy tokens are 6-8 numeric digits; the user id is numeric as well.
     // Reject obviously malformed values before making a network call so that
     // log messages (and any error paths) don't echo user-supplied junk.

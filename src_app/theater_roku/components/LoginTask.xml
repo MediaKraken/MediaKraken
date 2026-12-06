@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="LoginTask" extends="Task">
+    <interface>
+        <field id="serverUrl" type="string" />
+        <field id="username" type="string" />
+        <field id="password" type="string" />
+        <!-- result: { ok: boolean, cookie: string, userId: integer, code: integer, detail: string } -->
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/LoginTask.brs" />
+    <script type="text/brightscript" uri="pkg:/source/HttpCommon.brs" />
+</component>

@@ -12,17 +12,14 @@
             color="0x1f242bff"
             width="260"
             height="260" />
-        <Poster
-            id="icon"
-            translation="[40, 30]"
-            width="180"
-            height="160"
-            loadDisplayMode="scaleToFit" />
         <Label
             id="caption"
-            translation="[20, 210]"
+            translation="[20, 105]"
             width="220"
+            height="50"
             horizAlign="center"
+            vertAlign="center"
+            wrap="true"
             font="font:MediumBoldSystemFont" />
     </children>
 </component>

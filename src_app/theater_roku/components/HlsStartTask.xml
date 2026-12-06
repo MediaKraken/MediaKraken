@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<component name="HlsStartTask" extends="Task">
+    <interface>
+        <field id="serverUrl" type="string" />
+        <field id="cookie" type="string" />
+        <field id="mediaGuid" type="string" />
+        <!-- result: { ok: boolean, playlistUrl: string, code: integer, detail: string } -->
+        <field id="result" type="assocarray" />
+    </interface>
+    <script type="text/brightscript" uri="pkg:/components/HlsStartTask.brs" />
+    <script type="text/brightscript" uri="pkg:/source/HttpCommon.brs" />
+</component>

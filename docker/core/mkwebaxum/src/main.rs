@@ -69,7 +69,9 @@ pub mod admin {
 
 #[path = "api"]
 pub mod api {
+    pub mod bp_api_catalog;
     pub mod bp_api_inotify;
+    pub mod bp_api_login;
     pub mod bp_api_title_search;
 }
 
@@ -147,6 +149,7 @@ pub mod user_playback {
     pub mod bp_audio;
     pub mod bp_comic;
     pub mod bp_video;
+    pub mod hls_token;
 }
 
 #[derive(Clone)]
@@ -157,6 +160,11 @@ pub struct AppState {
     client: Client,
     login_limiter: Arc<RateLimiter>,
     register_limiter: Arc<RateLimiter>,
+    /// HMAC key for the short-lived HLS playback tokens that let a Roku
+    /// (cookie-less) Video node fetch playlists and segments. `None` when
+    /// `MKWEBAPP_SIGNING_KEY` is unset or short, which disables token
+    /// playback entirely (no token is issued or accepted).
+    pub hls_token_key: Option<Arc<[u8]>>,
 }
 
 // Our state type must implement this trait. That is how the config
@@ -187,6 +195,26 @@ fn load_signing_key() -> Key {
                  and replicas will not share cookies."
             );
             Key::generate()
+        }
+    }
+}
+
+/// The raw bytes of `MKWEBAPP_SIGNING_KEY` used as the HMAC key for the
+/// short-lived HLS playback tokens (see `user_playback::hls_token`), or
+/// `None` when the variable is unset or shorter than 32 bytes — in which
+/// case token playback (e.g. Roku) is disabled and no token is ever issued
+/// or accepted. Unlike the session signing key this is not hashed: HMAC
+/// takes the secret directly and the value only ever authenticates HLS
+/// playlist/segment fetches, never a session or cookie.
+fn load_hls_token_key() -> Option<Arc<[u8]>> {
+    match std::env::var("MKWEBAPP_SIGNING_KEY") {
+        Ok(secret) if secret.len() >= 32 => Some(Arc::from(secret.into_bytes())),
+        _ => {
+            tracing::warn!(
+                "MKWEBAPP_SIGNING_KEY not set or shorter than 32 bytes; \
+                 HLS token playback (e.g. Roku) is disabled."
+            );
+            None
         }
     }
 }
@@ -319,7 +347,9 @@ async fn rate_limit_auth(State(state): State<AppState>, req: Request, next: Next
     }
     let path = req.uri().path();
     let limiter = match path {
-        "/public/login" | "/public/forgot_password" => &state.login_limiter,
+        // /api/login is the JSON mirror of /public/login for non-browser
+        // clients (Roku); throttle it with the same login budget.
+        "/public/login" | "/public/forgot_password" | "/api/login" => &state.login_limiter,
         "/public/register" => &state.register_limiter,
         _ => return next.run(req).await,
     };
@@ -442,6 +472,7 @@ async fn main() {
         client: client.clone(),
         login_limiter: login_limiter.clone(),
         register_limiter: register_limiter.clone(),
+        hls_token_key: load_hls_token_key(),
     };
 
     // route_with_tsr creates two routes.....one with trailing slash
@@ -457,6 +488,17 @@ async fn main() {
         // program (same registration position and session-auth pattern as
         // title search; JSON in and out).
         .route_with_tsr("/api/inotify", post(api::bp_api_inotify::api_inotify))
+        // JSON login for non-browser clients (Roku). Mirrors /public/login's
+        // verification but answers JSON with no redirect, so the session
+        // cookie is returned on the 200 for clients that cannot read the
+        // Set-Cookie off a 303 they do not control.
+        .route_with_tsr("/api/login", post(api::bp_api_login::api_login))
+        // Read-only movie catalog for the Roku client: session-authed JSON
+        // list of movies that have local media.
+        .route_with_tsr(
+            "/api/catalog/{category}",
+            get(api::bp_api_catalog::api_catalog),
+        )
         .route_with_tsr("/admin", get(admin::bp_home::admin_home))
         .route_with_tsr("/admin/backup/{page}", get(admin::bp_backup::admin_backup))
         .route_with_tsr("/admin/cron", get(admin::bp_cron::admin_cron))

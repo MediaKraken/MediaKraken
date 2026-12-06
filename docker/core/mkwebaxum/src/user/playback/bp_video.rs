@@ -1,5 +1,6 @@
 use crate::AppState;
 use crate::mk_lib_database;
+use crate::user_playback::hls_token;
 use askama::Template;
 use axum::{
     body::{Body, Bytes},
@@ -9,6 +10,7 @@ use axum::{
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
+use chrono::Utc;
 use futures::Stream;
 use serde::Deserialize;
 use serde_json::json;
@@ -72,6 +74,15 @@ pub struct PlaybackVideoQuery {
     /// 0-based index of the subtitle stream to play, from the scanner's
     /// ffprobe document; ignored when absent or out of range.
     sub: Option<i32>,
+}
+
+/// Query string of one HLS playlist/segment fetch. The optional `token` is
+/// the short-lived signed token `user_playback_hls_start` hands a
+/// cookie-less client (Roku); when present and valid it authorizes the
+/// request in place of the session cookie.
+#[derive(Debug, Deserialize)]
+pub struct HlsSegmentQuery {
+    token: Option<String>,
 }
 
 pub async fn user_playback_video(
@@ -292,6 +303,55 @@ fn valid_hls_selection(selection: &str) -> bool {
         return false;
     };
     s_pos >= 2 && single(&selection[..s_pos]) && single(&selection[s_pos..])
+}
+
+/// Appends `?token=<token>` (or `&token=<token>` when the URI already
+/// carries a query string) to one playlist URI. The token is hex plus a
+/// single `.`, all URL-safe characters, so no escaping is needed.
+fn append_token_to_uri(uri: &str, token: &str) -> String {
+    let separator = if uri.contains('?') { '&' } else { '?' };
+    format!("{uri}{separator}token={token}")
+}
+
+/// Rewrites a `URI="..."` attribute (as used by `#EXT-X-KEY` and similar
+/// tags) in place, or `None` when the line carries no such attribute.
+fn rewrite_uri_attribute(line: &str, token: &str) -> Option<String> {
+    let attribute = "URI=\"";
+    let start = line.find(attribute)? + attribute.len();
+    let remainder = &line[start..];
+    let end = remainder.find('"')?;
+    let uri = &remainder[..end];
+    Some(format!(
+        "{}{}{}",
+        &line[..start],
+        append_token_to_uri(uri, token),
+        &remainder[end..]
+    ))
+}
+
+/// Rewrites every URI in an HLS playlist so a token-authed client can fetch
+/// the nested playlists and segments without a session cookie: bare URI
+/// lines (the rendition/segment paths mktranscode writes) and any
+/// `URI="..."` attribute each get the token appended. Tag and comment lines
+/// without a URI pass through unchanged.
+fn rewrite_playlist_uris(playlist: &str, token: &str) -> String {
+    let mut output = String::with_capacity(playlist.len());
+    for (index, line) in playlist.split('\n').enumerate() {
+        if index > 0 {
+            output.push('\n');
+        }
+        if let Some(rewritten) = rewrite_uri_attribute(line, token) {
+            output.push_str(&rewritten);
+            continue;
+        }
+        let trimmed = line.trim();
+        if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            output.push_str(&append_token_to_uri(trimmed, token));
+            continue;
+        }
+        output.push_str(line);
+    }
+    output
 }
 
 /// Resolves the stored path and the scanner's ffprobe document for
@@ -600,7 +660,22 @@ pub async fn user_playback_hls_start(
         )
             .into_response();
     }
-    (StatusCode::OK, Json(json!({"ok": true}))).into_response()
+    let mut body = json!({"ok": true});
+    // Hand cookie-less clients (Roku) a signed playlist URL: the token lets
+    // their Video node fetch the master playlist and every nested
+    // playlist/segment without a session cookie. The path is server-relative
+    // so the client only prepends its configured server base; the token is
+    // bound to this exact (media, selection). Disabled — no `playlist_url` —
+    // when MKWEBAPP_SIGNING_KEY is unset.
+    if let Some(key) = state.hls_token_key.as_ref() {
+        let selection = hls_selection_label(audio_track, subtitle_track);
+        let expiry = Utc::now().timestamp() + hls_token::TTL_SECS;
+        let token = hls_token::sign(key, media_guid, &selection, expiry);
+        body["playlist_url"] = json!(format!(
+            "/user/playback/hls/{media_guid}/{selection}/master.m3u8?token={token}"
+        ));
+    }
+    (StatusCode::OK, Json(body)).into_response()
 }
 
 /// Publishes an `FFMPEG/HlsStop` message. Best-effort by design: the
@@ -685,24 +760,51 @@ pub async fn user_playback_hls_stop(
 /// Serves one playlist or segment of an HLS session from the shared
 /// working volume. No Range support: hls.js fetches both whole.
 pub async fn user_playback_hls_segment(
+    State(state): State<AppState>,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Path((media_guid, selection, file_name)): Path<(uuid::Uuid, String, String)>,
+    Query(query): Query<HlsSegmentQuery>,
 ) -> impl IntoResponse {
-    let current_user = auth.current_user.clone().unwrap_or_default();
-    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
-        [Method::GET],
-        false,
-    )
-    .requires(Rights::any([Rights::permission("User::View")]))
-    .validate(&current_user, &method, None)
-    .await
-    {
-        let template = TemplateError401Context {
-            signed_in: current_user.is_authenticated(),
-        };
-        let reply_html = template.render().unwrap();
-        return (StatusCode::UNAUTHORIZED, Html(reply_html)).into_response();
+    // A Roku Video node cannot send the session cookie, so a signed
+    // `?token=` is accepted in place of it. A token that is present but
+    // invalid is rejected outright (it signals a broken client) rather than
+    // silently falling back to the cookie the node does not have.
+    let token_authed = match query.token.as_deref() {
+        Some(token) => {
+            let valid = state.hls_token_key.as_ref().is_some_and(|key| {
+                hls_token::verify(key, token, media_guid, &selection, Utc::now().timestamp())
+            });
+            if !valid {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"error": "invalid playback token"})),
+                )
+                    .into_response();
+            }
+            true
+        }
+        None => false,
+    };
+
+    // Without a token, fall back to the session-cookie path exactly as
+    // before (the browser player sends the cookie, not a token).
+    if !token_authed {
+        let current_user = auth.current_user.clone().unwrap_or_default();
+        if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+            [Method::GET],
+            false,
+        )
+        .requires(Rights::any([Rights::permission("User::View")]))
+        .validate(&current_user, &method, None)
+        .await
+        {
+            let template = TemplateError401Context {
+                signed_in: current_user.is_authenticated(),
+            };
+            let reply_html = template.render().unwrap();
+            return (StatusCode::UNAUTHORIZED, Html(reply_html)).into_response();
+        }
     }
 
     if !valid_hls_selection(&selection) || !valid_hls_segment_name(&file_name) {
@@ -710,24 +812,45 @@ pub async fn user_playback_hls_segment(
     }
 
     let file_path = format!("{HLS_ROOT}/{media_guid}/{selection}/{file_name}");
-    let Ok(file_metadata) = tokio::fs::metadata(&file_path).await else {
-        return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
-    };
-    let file_size = file_metadata.len();
     let content_type = if file_name.ends_with(".m3u8") {
         "application/vnd.apple.mpegurl"
     } else {
         "video/mp2t"
     };
 
-    let stream = match MediaFileStream::open(&file_path, 0, file_size).await {
-        Ok(stream) => stream,
-        Err(_) => {
-            return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+    // A token-authed playlist is read whole and every URI rewritten with the
+    // token, so the nested playlists/segments stay fetchable without a
+    // cookie. Everything else — segments, and playlists for the
+    // cookie-authed browser — streams unchanged.
+    let (body, content_length) = if file_name.ends_with(".m3u8") && token_authed {
+        match tokio::fs::read(&file_path).await {
+            Ok(bytes) => {
+                let playlist = String::from_utf8_lossy(&bytes);
+                let token = query.token.as_deref().unwrap_or_default();
+                let rewritten = rewrite_playlist_uris(&playlist, token);
+                let length = rewritten.len();
+                (Body::from(rewritten.into_bytes()), length as u64)
+            }
+            Err(_) => {
+                return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+            }
+        }
+    } else {
+        let file_metadata = match tokio::fs::metadata(&file_path).await {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+            }
+        };
+        match MediaFileStream::open(&file_path, 0, file_metadata.len()).await {
+            Ok(stream) => (Body::from_stream(stream), file_metadata.len()),
+            Err(_) => {
+                return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+            }
         }
     };
 
-    let mut response = Response::new(Body::from_stream(stream));
+    let mut response = Response::new(body);
     *response.status_mut() = StatusCode::OK;
     let headers = response.headers_mut();
     headers.insert(
@@ -735,7 +858,7 @@ pub async fn user_playback_hls_segment(
         HeaderValue::from_str(content_type)
             .unwrap_or_else(|_| HeaderValue::from_static("application/octet-stream")),
     );
-    headers.insert("content-length", HeaderValue::from(file_size));
+    headers.insert("content-length", HeaderValue::from(content_length));
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
     response
 }
@@ -986,6 +1109,39 @@ mod tests {
         ] {
             assert!(!valid_hls_selection(selection), "{selection} should fail");
         }
+    }
+
+    #[test]
+    fn playlist_uri_rewriting() {
+        // Master playlist: bare rendition URI lines get the token, tags pass.
+        let master =
+            "#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n720.m3u8\n";
+        assert_eq!(
+            rewrite_playlist_uris(master, "abc.def"),
+            "#EXTM3U\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:BANDWIDTH=1000\n720.m3u8?token=abc.def\n"
+        );
+
+        // Media playlist: segment URI lines get the token, #EXTINF passes.
+        let media = "#EXTM3U\n#EXTINF:6.0,\n720_seg_00001.ts\n#EXTINF:6.0,\n720_seg_00002.ts\n";
+        assert_eq!(
+            rewrite_playlist_uris(media, "t"),
+            "#EXTM3U\n#EXTINF:6.0,\n720_seg_00001.ts?token=t\n#EXTINF:6.0,\n720_seg_00002.ts?token=t\n"
+        );
+
+        // A URI that already carries a query string uses '&'.
+        assert_eq!(
+            rewrite_playlist_uris("seg.ts?existing=1\n", "t"),
+            "seg.ts?existing=1&token=t\n"
+        );
+
+        // A URI="..." attribute (EXT-X-KEY) is rewritten in place.
+        assert_eq!(
+            rewrite_playlist_uris("#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin\"\n", "t"),
+            "#EXT-X-KEY:METHOD=AES-128,URI=\"key.bin?token=t\"\n"
+        );
+
+        // Blank lines and pure tags are untouched.
+        assert_eq!(rewrite_playlist_uris("#EXTM3U\n\n", "t"), "#EXTM3U\n\n");
     }
 
     /// A minimal ffprobe document with the given `format_name` and streams.

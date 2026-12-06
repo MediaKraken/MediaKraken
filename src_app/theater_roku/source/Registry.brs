@@ -25,3 +25,34 @@ end function
 function MK_GetServerUrl() as string
     return MK_RegistryRead("ServerUrl", MK_DefaultServerUrl())
 end function
+
+' The server base URL without a trailing slash, for the Origin header the
+' same-origin middleware compares against MKWEBAPP_ALLOWED_ORIGINS.
+function MK_GetServerOrigin() as string
+    url = MK_GetServerUrl()
+    while url.Len() > 0 and url.Right(1) = "/"
+        url = url.Left(url.Len() - 1)
+    end while
+    return url
+end function
+
+' Session cookie persistence. The value is the full "name=value" pair taken
+' from the Set-Cookie header of POST /api/login, echoed back verbatim as the
+' Cookie header on authenticated requests. Empty string means "not logged in".
+function MK_GetSessionCookie() as string
+    return MK_RegistryRead("SessionCookie", "")
+end function
+
+function MK_SaveSessionCookie(cookie as string) as boolean
+    if cookie = "" then return MK_ClearSessionCookie()
+    return MK_RegistryWrite("SessionCookie", cookie)
+end function
+
+function MK_ClearSessionCookie() as boolean
+    section = CreateObject("roRegistrySection", "MediaKraken")
+    if section = invalid then return false
+    if not section.Exists("SessionCookie") then return true
+    section.Delete("SessionCookie")
+    section.Flush()
+    return true
+end function
