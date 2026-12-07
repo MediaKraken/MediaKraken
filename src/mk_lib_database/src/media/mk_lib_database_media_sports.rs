@@ -58,6 +58,13 @@ pub struct DBMediaSportsListRow {
 
 /// The web media sports list.
 ///
+/// NOTE: superseded by [`mk_lib_database_media_sports_media_read`]. This
+/// legacy variant references columns that do not exist in the live schema
+/// (`mm_metadata_sports_user_json`, `mm_media_class_guid`,
+/// `mmr_media_class_guid`) and the never-written
+/// `mm_media_json->>'DateAdded'` key (mkmediascanner writes `'Added'`).
+/// Do not wire it up.
+///
 /// `recent_addition` restricts to media added within the last 7 days;
 /// `list_genre` is "all" (no genre filter) or a genre name matched (jsonb
 /// containment) against the genres array in the sports json;
@@ -147,6 +154,10 @@ pub async fn mk_lib_database_media_sports_list(
 }
 
 /// The web media sports list count.
+///
+/// NOTE: superseded by [`mk_lib_database_media_sports_media_count`]; see the
+/// note on [`mk_lib_database_media_sports_list`] — the legacy SQL references
+/// columns that do not exist in the live schema.
 ///
 /// `recent_addition` restricts to media added within the last 7 days;
 /// `list_genre` is "all" (no genre filter) or a genre name matched (jsonb
@@ -245,10 +256,10 @@ pub async fn mk_lib_database_media_sports_count_by_genre(
         count(mm_metadata_sports_json->'genres') as gen_count
         from ((select distinct on (mm_media_metadata_guid)
         mm_metadata_sports_json from mm_media, mm_metadata_sports
-        where mm_media_class_guid = $1
+        where mm_media_class_enum = $1
         and mm_media_metadata_guid = mm_metadata_sports_guid) union (select distinct
         on (mmr_media_metadata_guid) mm_metadata_sports_json from mm_media_remote,
-        mm_metadata_sports where mmr_media_class_guid = $2
+        mm_metadata_sports where mmr_media_class_enum = $2
         and mmr_media_metadata_guid = mm_metadata_sports_guid))
         as temp group by gen"#,
     )

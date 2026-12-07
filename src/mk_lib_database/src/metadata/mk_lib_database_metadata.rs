@@ -11,7 +11,11 @@ pub async fn mk_lib_database_metadata_genre_count_read(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<DBMetadataGenreCountList>, sqlx::Error> {
     let table_rows: Vec<DBMetadataGenreCountList> = sqlx::query_as(
-        r#"select jsonb_array_elements_text(mm_metadata_json->'genres')b as genre, count(mm_metadata_json->'genres') as mm_count from mm_metadata_movie group by genre order by jsonb_array_elements_text(mm_metadata_json->'genres')b"#,
+        r#"select jsonb_array_elements_text(mm_metadata_movie_json->'genres') as genre,
+         count(*) as mm_count
+         from mm_metadata_movie
+         group by genre
+         order by genre"#,
     )
     .fetch_all(sqlx_pool)
     .await?;
@@ -29,7 +33,10 @@ pub async fn mk_lib_database_metadata_genre_read(
     limit: i64,
 ) -> Result<Vec<DBMetadataGenreList>, sqlx::Error> {
     let table_rows: Vec<DBMetadataGenreList> = sqlx::query_as(
-        r#"select distinct jsonb_array_elements_text(mm_metadata_json->'genres')b as genre from mm_metadata_movie order by jsonb_array_elements_text(mm_metadata_json->'genres')b offset $1 limit $2"#,
+        r#"select distinct jsonb_array_elements_text(mm_metadata_movie_json->'genres') as genre
+         from mm_metadata_movie
+         order by genre
+         offset $1 limit $2"#,
     )
     .bind(offset)
     .bind(limit)
@@ -41,8 +48,13 @@ pub async fn mk_lib_database_metadata_genre_read(
 pub async fn mk_lib_database_metadata_genre_count(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<i64, sqlx::Error> {
+    // Count the distinct genres (the original fetched a single row of a
+    // multi-row text result into an i64, which could never decode).
     let row: (i64,) = sqlx::query_as(
-        r#"select distinct jsonb_array_elements_text(mm_metadata_json->'genres')b from mm_metadata_movie"#,
+        r#"select count(*) from (
+             select distinct jsonb_array_elements_text(mm_metadata_movie_json->'genres') as genre
+             from mm_metadata_movie
+           ) as genres"#,
     )
     .fetch_one(sqlx_pool)
     .await?;
@@ -165,6 +177,17 @@ def db_meta_update_media_id_from_scudlee(self, media_tvid, media_imdbid,
 /// NOTE: the Python original selected `mm_metadata_guid` / `mm_metadata_name`
 /// (no such movie columns) and `mm_media_music_video_band` (typo); ported to
 /// `mm_metadata_movie_*` / `mm_metadata_music_video_band`.
+///
+/// The legacy `mm_metadata_*_user_json->'UserStats'[user]->>'queue'` model
+/// does not exist in the live schema; per-user state lives in
+/// `mm_metadata_user_status` (one row per user + item). This reads a
+/// `queue` flag from `mm_status_user_json` — no current writer sets it, so
+/// the list is empty until a status writer adds the key (the value shape
+/// `'True'` matches the original). The `mm_user_queue` table exists but has
+/// no writer either, and its only reader
+/// (`mk_lib_database_user_queue::mk_lib_database_meta_queue_count`) is
+/// uncalled; its `user_id` column
+/// is a uuid while the app's user ids are i64, so it was not used here.
 pub async fn mk_lib_database_metadata_queue_list(
     sqlx_pool: &sqlx::PgPool,
     user_id: i64,
@@ -173,35 +196,43 @@ pub async fn mk_lib_database_metadata_queue_list(
 ) -> Result<Vec<(uuid::Uuid, String)>, sqlx::Error> {
     // TODO sort by release date as well
     // TODO use the search value
-    let user_key = user_id.to_string();
     match records {
         Some(records) => {
             let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
-                r#"(select mm_metadata_movie_guid, mm_metadata_movie_name
-                from mm_metadata_movie
-                where mm_metadata_movie_user_json->'UserStats'->$1->>'queue' = 'True'
-                order by LOWER(mm_metadata_movie_name))
+                r#"(select m.mm_metadata_movie_guid, m.mm_metadata_movie_name
+                from mm_metadata_movie m
+                join mm_metadata_user_status s
+                  on s.mm_status_type_movie = m.mm_metadata_movie_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(m.mm_metadata_movie_name))
                 UNION ALL
-                (select mm_metadata_tvshow_guid, mm_metadata_tvshow_name
-                from mm_metadata_tvshow
-                where mm_metadata_tvshow_user_json->'UserStats'->$2->>'queue' = 'True'
-                order by LOWER(mm_metadata_tvshow_name))
+                (select t.mm_metadata_tvshow_guid, t.mm_metadata_tvshow_name
+                from mm_metadata_tvshow t
+                join mm_metadata_user_status s
+                  on s.mm_status_type_tvshow = t.mm_metadata_tvshow_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(t.mm_metadata_tvshow_name))
                 UNION ALL
-                (select mm_metadata_music_guid, mm_metadata_music_name
-                from mm_metadata_music
-                where mm_metadata_music_user_json->'UserStats'->$3->>'queue' = 'True'
-                order by LOWER(mm_metadata_music_name))
+                (select mu.mm_metadata_music_guid, mu.mm_metadata_music_name
+                from mm_metadata_music mu
+                join mm_metadata_user_status s
+                  on s.mm_status_type_music = mu.mm_metadata_music_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(mu.mm_metadata_music_name))
                 UNION ALL
-                (select mm_metadata_music_video_guid, mm_metadata_music_video_band
-                from mm_metadata_music_video
-                where mm_metadata_music_video_user_json->'UserStats'->$4->>'queue' = 'True'
-                order by LOWER(mm_metadata_music_video_band))
-                offset $5 limit $6"#,
+                (select mv.mm_metadata_music_video_guid, mv.mm_metadata_music_video_band
+                from mm_metadata_music_video mv
+                join mm_metadata_user_status s
+                  on s.mm_status_type_music_video = mv.mm_metadata_music_video_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(mv.mm_metadata_music_video_band))
+                offset $2 limit $3"#,
             )
-            .bind(&user_key)
-            .bind(&user_key)
-            .bind(&user_key)
-            .bind(&user_key)
+            .bind(user_id)
             .bind(offset)
             .bind(records)
             .fetch_all(sqlx_pool)
@@ -210,31 +241,40 @@ pub async fn mk_lib_database_metadata_queue_list(
         }
         None => {
             let rows: Vec<(uuid::Uuid, String)> = sqlx::query_as(
-                r#"(select mm_metadata_movie_guid, mm_metadata_movie_name
-                from mm_metadata_movie
-                where mm_metadata_movie_user_json->'UserStats'->$1->>'queue' = 'True'
-                order by LOWER(mm_metadata_movie_name))
+                r#"(select m.mm_metadata_movie_guid, m.mm_metadata_movie_name
+                from mm_metadata_movie m
+                join mm_metadata_user_status s
+                  on s.mm_status_type_movie = m.mm_metadata_movie_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(m.mm_metadata_movie_name))
                 UNION ALL
-                (select mm_metadata_tvshow_guid, mm_metadata_tvshow_name
-                from mm_metadata_tvshow
-                where mm_metadata_tvshow_user_json->'UserStats'->$2->>'queue' = 'True'
-                order by LOWER(mm_metadata_tvshow_name))
+                (select t.mm_metadata_tvshow_guid, t.mm_metadata_tvshow_name
+                from mm_metadata_tvshow t
+                join mm_metadata_user_status s
+                  on s.mm_status_type_tvshow = t.mm_metadata_tvshow_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(t.mm_metadata_tvshow_name))
                 UNION ALL
-                (select mm_metadata_music_guid, mm_metadata_music_name
-                from mm_metadata_music
-                where mm_metadata_music_user_json->'UserStats'->$3->>'queue' = 'True'
-                order by LOWER(mm_metadata_music_name))
+                (select mu.mm_metadata_music_guid, mu.mm_metadata_music_name
+                from mm_metadata_music mu
+                join mm_metadata_user_status s
+                  on s.mm_status_type_music = mu.mm_metadata_music_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(mu.mm_metadata_music_name))
                 UNION ALL
-                (select mm_metadata_music_video_guid, mm_metadata_music_video_band
-                from mm_metadata_music_video
-                where mm_metadata_music_video_user_json->'UserStats'->$4->>'queue' = 'True'
-                order by LOWER(mm_metadata_music_video_band))
-                offset $5"#,
+                (select mv.mm_metadata_music_video_guid, mv.mm_metadata_music_video_band
+                from mm_metadata_music_video mv
+                join mm_metadata_user_status s
+                  on s.mm_status_type_music_video = mv.mm_metadata_music_video_guid
+                 and s.mm_status_user_id = $1
+                where s.mm_status_user_json->>'queue' = 'True'
+                order by LOWER(mv.mm_metadata_music_video_band))
+                offset $2"#,
             )
-            .bind(&user_key)
-            .bind(&user_key)
-            .bind(&user_key)
-            .bind(&user_key)
+            .bind(user_id)
             .bind(offset)
             .fetch_all(sqlx_pool)
             .await?;

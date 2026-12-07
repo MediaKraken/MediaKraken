@@ -17,7 +17,7 @@ pub async fn mk_lib_database_metadata_music_count(
 ) -> Result<i64, sqlx::Error> {
     if !search_value.is_empty() {
         let row: (i64,) = sqlx::query_as(
-            r#"select count(*) from mm_mtadata_album where mm_metadata_album_name &@ $1"#,
+            r#"select count(*) from mm_metadata_album where mm_metadata_album_name % $1"#,
         )
         .bind(search_value)
         .fetch_one(sqlx_pool)
@@ -41,7 +41,11 @@ pub async fn mk_lib_database_metadata_music_read(
     // TODO order by release year
     if !search_value.is_empty() {
         sqlx::query_as(
-            r#"select mm_metadata_album_guid, mm_metadata_album_name, mm_metadata_album_json, mm_metadata_album_localimage from mm_metadata_album where LOWER(mm_metadata_album_name) % LOWER($1) order by LOWER(mm_metadata_album_name) offset $2 limit $3"#,
+            // pg_trgm comparisons are case-insensitive in a default build,
+            // so the raw column can be used directly — that keeps
+            // mm_metadata_album_name_trigram_idx usable (a lower() wrapper
+            // would not match the index expression).
+            r#"select mm_metadata_album_guid, mm_metadata_album_name, mm_metadata_album_json, mm_metadata_album_localimage from mm_metadata_album where mm_metadata_album_name % $1 order by LOWER(mm_metadata_album_name) offset $2 limit $3"#,
         )
         .bind(search_value)
         .bind(offset)

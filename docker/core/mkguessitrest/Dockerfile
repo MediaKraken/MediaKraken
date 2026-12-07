@@ -1,4 +1,4 @@
-FROM tiangolo/uwsgi-nginx-flask:python3.11-2024-02-05
+FROM tiangolo/uwsgi-nginx-flask:python3.12-2026-11-30
 LABEL maintainer="Remi Alvergnat <toilal.dev@gmail.com>"
 
 COPY / /guessit-rest

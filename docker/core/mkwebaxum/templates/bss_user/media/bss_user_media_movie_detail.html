@@ -44,7 +44,7 @@
 
             <div>
                 {% if let Some(title) = template_data_json["title"].as_str() %}
-                <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{{ title }}</h1>
+                <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">{{ title }}{{ template_data_json["release_date"]|year_suffix }}</h1>
                 {% else %}
                 <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Unknown Title</h1>
                 {% endif %}

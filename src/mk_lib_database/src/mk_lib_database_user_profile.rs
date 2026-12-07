@@ -1,3 +1,12 @@
+//! Per-user profile settings (profile image URL, pagination count,
+//! number-format language, ...), keyed by profile name (`axum_user_{id}`).
+//!
+//! NOTE: migration 53 dropped `mm_user_profile` together with the legacy
+//! user model, which silently broke every save (mkwebaxum profile handlers
+//! redirect to `?error=save-failed`) and made every load fall back to
+//! defaults. Migration 89 recreates the table; these functions target it
+//! again as-is.
+
 pub async fn mk_lib_database_user_profile_insert(
     sqlx_pool: &sqlx::PgPool,
     profile_name: String,

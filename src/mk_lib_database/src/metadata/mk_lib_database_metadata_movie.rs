@@ -65,8 +65,8 @@ pub async fn mk_lib_database_metadata_movie_read(
              ON mm_metadata_user_status.mm_status_type_movie = mm_metadata_movie.mm_metadata_movie_guid
              and mm_metadata_user_status.mm_status_user_id = $1
              WHERE (
-                mm_metadata_movie_name &@ $2
-                OR mm_metadata_movie_name_alt &@ $3
+                mm_metadata_movie_name % $2
+                OR mm_metadata_movie_name_alt % $3
              )
              AND (
                 $4 = ''
@@ -78,7 +78,7 @@ pub async fn mk_lib_database_metadata_movie_read(
              )
              AND (
                 $5 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($5)
+                OR mm_metadata_movie_primary_lang_gen = lower($5)
              )
              AND (
                 $6 = ''
@@ -134,7 +134,7 @@ pub async fn mk_lib_database_metadata_movie_read(
             )
             AND (
                 $4 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($4)
+                OR mm_metadata_movie_primary_lang_gen = lower($4)
             )
             AND (
                 $5 = ''
@@ -170,10 +170,13 @@ pub struct DBMetaMoviePrimaryLanguage {
 pub async fn mk_lib_database_metadata_movie_languages(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<DBMetaMoviePrimaryLanguage>, sqlx::Error> {
+    // The generated column is already lower-cased at generation time, so
+    // select it directly (no lower() wrapper) — that keeps the existing
+    // mm_metadata_movie_primary_lang_gen_ndx index usable.
     sqlx::query_as(
-        r#"select lower(mm_metadata_movie_primary_lang_gen) as primary_language
+        r#"select mm_metadata_movie_primary_lang_gen as primary_language
         from mm_metadata_movie
-        where coalesce(mm_metadata_movie_primary_lang_gen, '') <> ''
+        where mm_metadata_movie_primary_lang_gen <> ''
         group by 1
         order by 1"#,
     )
@@ -196,7 +199,7 @@ pub async fn mk_lib_database_metadata_movie_count(
             LEFT JOIN mm_metadata_user_status
             ON mm_metadata_user_status.mm_status_type_movie = mm_metadata_movie.mm_metadata_movie_guid
             and mm_metadata_user_status.mm_status_user_id = $1
-            where mm_metadata_movie_name &@ $2
+            where mm_metadata_movie_name % $2
             AND (
                 $3 = ''
                 OR EXISTS (
@@ -207,7 +210,7 @@ pub async fn mk_lib_database_metadata_movie_count(
             )
             AND (
                 $4 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($4)
+                OR mm_metadata_movie_primary_lang_gen = lower($4)
             )
             AND (
                 $5 = ''
@@ -249,7 +252,7 @@ pub async fn mk_lib_database_metadata_movie_count(
             )
             AND (
                 $4 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($4)
+                OR mm_metadata_movie_primary_lang_gen = lower($4)
             )
             AND (
                 $5 = ''

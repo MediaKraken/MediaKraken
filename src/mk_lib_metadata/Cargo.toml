@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_metadata"
-version = "0.0.299"
+version = "0.0.301"
 edition = "2024"
 
 [profile.release]
@@ -17,12 +17,12 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.286", registry = "kellnr" }
-mk_lib_database = { version = "0.0.322", registry = "kellnr" }
-mk_lib_hash = { version = "0.0.289", registry = "kellnr" }
-mk_lib_image = { version = "0.0.286", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.287", registry = "kellnr" }
-mk_lib_network = { version = "0.0.288", registry = "kellnr" }
+mk_lib_common = { version = "0.0.288", registry = "kellnr" }
+mk_lib_database = { version = "0.0.324", registry = "kellnr" }
+mk_lib_hash = { version = "0.0.291", registry = "kellnr" }
+mk_lib_image = { version = "0.0.288", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.289", registry = "kellnr" }
+mk_lib_network = { version = "0.0.290", registry = "kellnr" }
 
 discid = { version = "0.7.1", optional = true }
 flickr = "0.1.1"
@@ -31,7 +31,7 @@ id3 = "1.17.1"
 #lib-mal = "0.5.1"  # myanimelist
 mangadex = "0.1.2"
 # musicbrainz_rs = { version = "0.5.0", features = ["async"] }
-parse-torrent-title = "2.0.10"
+parse-torrent-title = "2.0.15"
 quick-xml = "0.42.0"
 rand = "0.10.2"
 reqwest = "0.13.4"

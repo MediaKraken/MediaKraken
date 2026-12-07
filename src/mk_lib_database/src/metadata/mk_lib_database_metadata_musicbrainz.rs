@@ -40,7 +40,7 @@ pub async fn mk_lib_database_metadata_musicbrainz_band_count(
         let row: (i64,) = sqlx::query_as(
             r#"select count(*)
                from musicbrainz.mkstack_bands
-               where left(lower(name), 1) !~ '^[a-z0-9]'"#,
+               where left(lower(name), 1) !~ '^[a-z0-9]$'"#,
         )
         .fetch_one(sqlx_pool)
         .await?;

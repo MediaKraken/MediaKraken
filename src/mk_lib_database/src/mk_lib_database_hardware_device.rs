@@ -73,6 +73,9 @@ pub async fn mk_lib_database_hardware_model_device_count_by_type(
     Ok(row.0)
 }
 
+/// NOTE: non-functional against the live schema — the `mm_hardware_json`
+/// table does not exist (hardware metadata lives in `mm_hardware_model` /
+/// `mm_hardware_specifications`); no caller. Kept for reference.
 pub async fn mk_lib_database_hardware_json_read_by_type(
     sqlx_pool: &sqlx::PgPool,
     manufacturer: String,
@@ -88,6 +91,9 @@ pub async fn mk_lib_database_hardware_json_read_by_type(
     Ok(row.0)
 }
 
+/// NOTE: non-functional against the live schema — the `mm_hardware_json`
+/// table does not exist; see
+/// [`mk_lib_database_hardware_json_read_by_type`]. No caller.
 pub async fn mk_lib_database_hardware_device_count(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<i64, sqlx::Error> {
@@ -115,6 +121,9 @@ pub async fn mk_lib_database_hardware_device_read(
     Ok(table_rows)
 }
 
+/// NOTE: non-functional against the live schema — the `mm_hardware_json`
+/// table does not exist; see
+/// [`mk_lib_database_hardware_json_read_by_type`]. No caller.
 pub async fn mk_lib_database_hardware_insert(
     sqlx_pool: &sqlx::PgPool,
     manufacturer: String,
@@ -136,6 +145,9 @@ pub async fn mk_lib_database_hardware_insert(
     Ok(new_guid)
 }
 
+/// NOTE: non-functional against the live schema — the `mm_hardware_json`
+/// table does not exist; see
+/// [`mk_lib_database_hardware_json_read_by_type`]. No caller.
 pub async fn mk_lib_database_hardware_delete(
     sqlx_pool: &sqlx::PgPool,
     hardware_uuid: Uuid,

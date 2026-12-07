@@ -49,7 +49,8 @@ struct TemplateMediaNewContext<'a> {
 }
 
 /// Count media of any type added since `date_added` (a `%Y-%m-%d` string
-/// compared against `mm_media_json->>'DateAdded'`).
+/// compared against `mm_media_json->>'Added'`, the key mkmediascanner
+/// writes).
 async fn media_new_count(sqlx_pool: &PgPool, date_added: &str) -> Result<i64, sqlx::Error> {
     mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_new_all_count(
         sqlx_pool, date_added,
@@ -162,7 +163,7 @@ pub async fn user_media_new(
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
         let db_offset: i64 = (page * pagination_count) - pagination_count;
-        // same DateAdded idiom as the dashboard "new media" badge
+        // same Added-key idiom as the dashboard "new media" badge
         let date_added = (Utc::now() - Duration::days(7))
             .format("%Y-%m-%d")
             .to_string();

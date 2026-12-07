@@ -12,18 +12,18 @@ sub init()
     ' Static category list mirroring theater_tizen's layout. Only "movie"
     ' has a server endpoint in v1; the other tiles explain themselves.
     m.categories = [
-        { title: "Movies",        slug: "movie",        available: true }
-        { title: "Music",         slug: "music",        available: false }
-        { title: "TV",            slug: "tv",           available: false }
-        { title: "Sports",        slug: "sports",       available: false }
-        { title: "Live TV",       slug: "livetv",       available: false }
-        { title: "Image Gallery", slug: "imagegallery", available: false }
-        { title: "Games",         slug: "games",        available: false }
-        { title: "Books",         slug: "books",        available: false }
-        { title: "iRadio",        slug: "iradio",       available: false }
-        { title: "Home Movies",   slug: "home_media",   available: false }
-        { title: "3D",            slug: "3D",           available: false }
-        { title: "Internet",      slug: "internet",     available: false }
+        { title: "Movies",        slug: "movie",        icon: "cat-movie",     available: true }
+        { title: "Music",         slug: "music",        icon: "cat-music",     available: false }
+        { title: "TV",            slug: "tv",           icon: "cat-tv",        available: false }
+        { title: "Sports",        slug: "sports",       icon: "cat-sports",    available: false }
+        { title: "Live TV",       slug: "livetv",       icon: "cat-livetv",    available: false }
+        { title: "Image Gallery", slug: "imagegallery", icon: "cat-photo",     available: false }
+        { title: "Games",         slug: "games",        icon: "cat-games",     available: false }
+        { title: "Books",         slug: "books",        icon: "cat-books",     available: false }
+        { title: "iRadio",        slug: "iradio",       icon: "cat-radio",     available: false }
+        { title: "Home Movies",   slug: "home_media",   icon: "cat-homemovie", available: false }
+        { title: "3D",            slug: "3D",           icon: "cat-3d",        available: false }
+        { title: "Internet",      slug: "internet",     icon: "cat-internet",  available: false }
     ]
 
     m.loginGroup = m.top.findNode("loginGroup")
@@ -139,6 +139,7 @@ function buildCategoryContent() as object
     for each entry in m.categories
         node = root.createChild("ContentNode")
         node.title = entry.title
+        node.HDPosterUrl = "pkg:/images/" + entry.icon + ".png"
     end for
     return root
 end function

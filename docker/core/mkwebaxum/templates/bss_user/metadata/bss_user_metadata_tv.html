@@ -42,7 +42,7 @@
 
         <div class="space-y-1 p-3">
           <h2 class="text-sm font-bold leading-tight text-zinc-900 line-clamp-2 dark:text-zinc-100">
-            {{ row_data.mm_metadata_tvshow_name }}
+            {{ row_data.mm_metadata_tvshow_name }}{{ row_data.air_date|year_suffix }}
           </h2>
           {% if let Some(alt_name) = row_data.mm_metadata_tvshow_name_alt %}
             {% if alt_name != &row_data.mm_metadata_tvshow_name %}

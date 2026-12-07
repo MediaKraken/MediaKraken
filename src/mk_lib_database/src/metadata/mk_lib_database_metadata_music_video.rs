@@ -19,7 +19,7 @@ pub async fn mk_lib_database_metadata_music_video_read(
 ) -> Result<Vec<DBMetaMusicVideoList>, sqlx::Error> {
     if !search_value.is_empty() {
         sqlx::query_as(
-            r#"select mm_metadata_music_video_guid, mm_metadata_music_video_band, mm_metadata_music_video_song, mm_metadata_music_video_localimage_json from mm_metadata_music_video where mm_metadata_music_video_song &@ $1 offset $2 limit $3"#,
+            r#"select mm_metadata_music_video_guid, mm_metadata_music_video_band, mm_metadata_music_video_song, mm_metadata_music_video_localimage_json from mm_metadata_music_video where mm_metadata_music_video_song % $1 offset $2 limit $3"#,
         )
         .bind(search_value)
         .bind(offset)
@@ -43,7 +43,7 @@ pub async fn mk_lib_database_metadata_music_video_lookup(
     song_title: String,
 ) -> Result<uuid::Uuid, sqlx::Error> {
     let row: (Uuid,) = sqlx::query_as(
-        r#"select mm_metadata_music_video_guid from mm_metadata_music_video where lower(mm_media_music_video_band) = $1 and lower(mm_media_music_video_song) = $2"#,
+        r#"select mm_metadata_music_video_guid from mm_metadata_music_video where lower(mm_metadata_music_video_band) = $1 and lower(mm_metadata_music_video_song) = $2"#,
     )
     .bind(artist_name.to_lowercase())
     .bind(song_title.to_lowercase())
@@ -60,7 +60,7 @@ pub async fn mk_lib_database_metadata_music_video_count(
     if imvdb_id == 0 {
         if !search_value.is_empty() {
             let row: (i64,) = sqlx::query_as(
-                r#"select count(*) from mm_metadata_music_video where mm_media_music_video_song &@ $1"#,
+                r#"select count(*) from mm_metadata_music_video where mm_metadata_music_video_song % $1"#,
             )
             .bind(search_value)
             .fetch_one(sqlx_pool)
@@ -88,7 +88,7 @@ pub async fn mk_lib_database_metadata_music_video_detail(
     music_video_uuid: String,
 ) -> Result<PgRow, sqlx::Error> {
     let row: PgRow = sqlx::query(
-        r#"select mm_media_music_video_band, mm_media_music_video_song, mm_metadata_music_video_json, mm_metadata_music_video_localimage_json from mm_metadata_music_video where mm_metadata_music_video_guid = $1"#,
+        r#"select mm_metadata_music_video_band, mm_metadata_music_video_song, mm_metadata_music_video_json, mm_metadata_music_video_localimage_json from mm_metadata_music_video where mm_metadata_music_video_guid = $1"#,
     )
     .bind(music_video_uuid)
     .fetch_one(sqlx_pool)
@@ -107,7 +107,7 @@ pub async fn mk_lib_database_metadata_music_video_insert(
     let new_guid = uuid::Uuid::now_v7();
     let mut transaction = sqlx_pool.begin().await?;
     sqlx::query(
-        r#"insert into mm_metadata_music_video (mm_metadata_music_video_guid, mm_metadata_music_video_media_id, mm_media_music_video_band, mm_media_music_video_song, mm_metadata_music_video_json, mm_metadata_music_video_localimage_json) values ($1,$2,$3,$4,$5,$6)"#,
+        r#"insert into mm_metadata_music_video (mm_metadata_music_video_guid, mm_metadata_music_video_media_id, mm_metadata_music_video_band, mm_metadata_music_video_song, mm_metadata_music_video_json, mm_metadata_music_video_localimage_json) values ($1,$2,$3,$4,$5,$6)"#,
     )
     .bind(new_guid)
     .bind(id_json)

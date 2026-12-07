@@ -111,4 +111,27 @@ pub mod filters {
         let s = s.to_string();
         Ok(s.replace("\"", ""))
     }
+
+    /// Renders a `" (YYYY)"` suffix when the input starts with a four-digit
+    /// year, for showing e.g. "Inception (2010)" behind a title.
+    ///
+    /// Handles plain date strings (movie `release_date`, like
+    /// `"2010-07-16"`) and json values (tv `first_air_date`: its `Display`
+    /// wraps strings in quotes, which are stripped here; `null` yields
+    /// nothing). Returns an empty string when no year is present, so
+    /// templates can append it directly to the title.
+    #[askama::filter_fn]
+    pub fn year_suffix<T: std::fmt::Display>(
+        s: T,
+        _env: &dyn askama::Values,
+    ) -> askama::Result<String> {
+        let s = s.to_string();
+        let s = s.trim_matches('"');
+        let year: String = s.chars().take(4).collect();
+        if year.len() == 4 && year.chars().all(|c| c.is_ascii_digit()) {
+            Ok(format!(" ({year})"))
+        } else {
+            Ok(String::new())
+        }
+    }
 }

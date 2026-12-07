@@ -132,34 +132,43 @@ pub async fn mk_lib_database_metadata_tv_guid_by_tmdb(
     Ok(row.map(|row| row.0))
 }
 
+/// Ensure the user has a status row for this TV show.
+///
+/// The legacy model stored per-user stats in a single
+/// `mm_metadata_tv_user_json` document on a `mm_metadata_tv` table; neither
+/// exists in the live schema. Per-user status lives in
+/// `mm_metadata_user_status` (one row per user + show, keyed by the unique
+/// index on `(mm_status_user_id, mm_status_type_tvshow)`), and the list
+/// filters read boolean flags (`watched`, `favorite`, ...) from
+/// `mm_status_user_json` — the same shape as `MediaStatusUpdatePayload`.
+/// Existing rows are left untouched (defaults are only seeded when the row
+/// is missing); `_key` stays unused, as in the ported original.
 pub async fn mk_lib_database_metadata_tv_status(
     sqlx_pool: &sqlx::PgPool,
     uuid_id: Uuid,
     _key: String,
     user_id: i64,
 ) -> Result<(), sqlx::Error> {
-    let mut transaction = sqlx_pool.begin().await?;
-    let row: (serde_json::Value,) = sqlx::query_as(
-        r#"select mm_metadata_tv_user_json from mm_metadata_tv where mm_metadata_tv_guid = $1"#,
-    )
-    .bind(uuid_id)
-    .fetch_one(sqlx_pool)
-    .await?;
-    // extract user json, update status, update
-    let mut user_json: serde_json::Value = row.0;
-    let user_id = user_id.to_string();
-    if user_json["UserStats"][&user_id].is_null() {
-        user_json["UserStats"][&user_id] = serde_json::json!({"Rating": false, "Watched": false, "Requested": false, "Queue": false});
-    }
-    // TODO set the "keys"
+    let default_status = serde_json::json!({
+        "guid": uuid_id,
+        "favorite": false,
+        "watched": false,
+        "good": false,
+        "bad": false,
+        "trash": false,
+    });
     sqlx::query(
-        r#"update mm_metadata_tv set mm_metadata_tv_user_json = $1 where mm_metadata_tv_guid = $2"#,
+        r#"insert into mm_metadata_user_status
+           (mm_status_guid, mm_status_user_id, mm_status_user_json, mm_status_type_tvshow)
+           values ($1, $2, $3, $4)
+           on conflict (mm_status_user_id, mm_status_type_tvshow) do nothing"#,
     )
-    .bind(user_json)
+    .bind(uuid::Uuid::now_v7())
+    .bind(user_id)
+    .bind(default_status)
     .bind(uuid_id)
-    .execute(&mut *transaction)
+    .execute(sqlx_pool)
     .await?;
-    transaction.commit().await?;
     Ok(())
 }
 

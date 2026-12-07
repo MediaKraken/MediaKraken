@@ -43,6 +43,11 @@ pub async fn mk_lib_database_metadata_game_by_blake3(
     Ok(row.0)
 }
 
+/// NOTE: superseded by [`mk_lib_database_metadata_game_filter_count`].
+/// This legacy variant references the non-existent `gi_gc_category` column
+/// and the legacy `gi_game_info_json->'user_status'` model; the live
+/// per-user data lives in `mm_metadata_user_status` (joined by the filter
+/// count/read). Do not wire it up.
 pub async fn mk_lib_database_metadata_game_count(
     sqlx_pool: &sqlx::PgPool,
     search_value: String,
@@ -91,6 +96,11 @@ pub struct DBMetaGameList {
     pub gi_gc_category: Option<String>,
 }
 
+/// NOTE: superseded by [`mk_lib_database_metadata_game_filter_read`]. This
+/// legacy variant references the non-existent `gi_gc_category` column and
+/// the legacy `gi_game_info_json->'user_status'` model; the live per-user
+/// data lives in `mm_metadata_user_status` (joined by the filter
+/// count/read). Do not wire it up.
 pub async fn mk_lib_database_metadata_game_read(
     sqlx_pool: &sqlx::PgPool,
     search_value: String,
@@ -140,19 +150,19 @@ pub async fn mk_lib_database_metadata_game_read(
     .await
 }
 
+/// Distinct game categories for the metadata game filter dropdown.
+///
+/// NOTE: the live schema has no game category column (`gi_gc_category`
+/// never existed here) and no `mm_game_category` table; category data
+/// (progettosnaps catver) is not fetched yet — the `[Category]` parsing in
+/// `mkmetadatamame` is a TODO. The dropdown is therefore empty until that
+/// data model lands; this used to select the non-existent
+/// `gi_gc_category` column.
 pub async fn mk_lib_database_metadata_game_genres(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        r#"select distinct gi_gc_category
-           from mm_metadata_game_software_info
-           where coalesce(gi_gc_category, '') <> ''
-           order by gi_gc_category"#,
-    )
-    .fetch_all(sqlx_pool)
-    .await?;
-
-    Ok(rows.into_iter().map(|row| row.0).collect())
+    let _ = sqlx_pool;
+    Ok(Vec::new())
 }
 
 pub async fn mk_lib_database_metadata_game_uuid_by_name_and_system(
@@ -162,7 +172,11 @@ pub async fn mk_lib_database_metadata_game_uuid_by_name_and_system(
 ) -> Result<uuid::Uuid, sqlx::Error> {
     if !game_system_short_name.is_empty() {
         let row: (uuid::Uuid,) = sqlx::query_as(
-            r#"select gi_id from mm_metadata_game_software_info where gi_game_info_name = $1 and game_system_short_name = $2 limit 1"#,
+            r#"select gi.gi_game_info_id
+               from mm_metadata_game_software_info gi
+               join mm_metadata_game_systems_info gs
+                 on gs.gs_game_system_id = gi.gi_game_info_system_id
+               where gi.gi_game_info_name = $1 and gs.gs_game_system_name = $2 limit 1"#,
         )
         .bind(game_name)
         .bind(game_system_short_name)
@@ -171,7 +185,7 @@ pub async fn mk_lib_database_metadata_game_uuid_by_name_and_system(
         Ok(row.0)
     } else {
         let row: (uuid::Uuid,) = sqlx::query_as(
-            r#"select gi_id from mm_metadata_game_software_info where gi_game_info_name = $1 and gi_game_info_system_id IS NULL limit 1"#,
+            r#"select gi_game_info_id from mm_metadata_game_software_info where gi_game_info_name = $1 and gi_game_info_system_id IS NULL limit 1"#,
         )
         .bind(game_name)
         .fetch_one(sqlx_pool)
@@ -195,7 +209,7 @@ pub async fn mk_lib_database_metadata_game_by_name_and_system(
 ) -> Result<Vec<DBMetaGameNameMatchList>, sqlx::Error> {
     if !game_system_short_name.is_empty() {
         sqlx::query_as(
-            r#"select gi_id, gi_game_info_json from mm_metadata_game_software_info, mm_metadata_game_systems_info where gi_game_info_name = $1 and gs_game_system_name = $2 and gi_game_info_system_id = gs_game_system_id offset $3 limit $4"#,
+            r#"select gi_game_info_id as gi_id, gi_game_info_json from mm_metadata_game_software_info, mm_metadata_game_systems_info where gi_game_info_name = $1 and gs_game_system_name = $2 and gi_game_info_system_id = gs_game_system_id offset $3 limit $4"#,
         )
         .bind(game_name)
         .bind(game_system_short_name)
@@ -205,7 +219,7 @@ pub async fn mk_lib_database_metadata_game_by_name_and_system(
         .await
     } else {
         sqlx::query_as(
-            r#"select gi_id, gi_game_info_json from mm_metadata_game_software_info where gi_game_info_name = $1 and gi_game_info_system_id IS NULL offset $2 limit $3"#,
+            r#"select gi_game_info_id as gi_id, gi_game_info_json from mm_metadata_game_software_info where gi_game_info_name = $1 and gi_game_info_system_id IS NULL offset $2 limit $3"#,
         )
         .bind(game_name)
         .bind(offset)
@@ -446,9 +460,11 @@ pub async fn mk_lib_database_metadata_game_image_random(
 
 /// Game category guid by category name.
 ///
-/// NOTE: `mm_game_category` is not in the schema dump but is used by
-/// `mk_lib_database_metadata_game_category_insert`; confirm against the
-/// live database.
+/// NOTE: non-functional against the live schema — the `mm_game_category`
+/// table does not exist (and the referenced
+/// `mk_lib_database_metadata_game_category_insert` was never ported);
+/// game category data (progettosnaps catver) is not fetched yet. Kept for
+/// when that data model lands.
 pub async fn mk_lib_database_metadata_game_category_by_name(
     sqlx_pool: &sqlx::PgPool,
     category_name: &str,

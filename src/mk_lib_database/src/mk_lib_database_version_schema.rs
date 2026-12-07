@@ -1283,6 +1283,145 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 88).await?;
     }
 
+    if version_no < 89 {
+        // Performance and cleanup migration (2026-12):
+        //
+        // Recreate mm_user_profile: migration 53 dropped it together with
+        // the legacy user model (mm_user, mm_user_group), but the axum
+        // profile code still reads and writes it (profile image URL,
+        // pagination count, number-format language — ~35 handlers in
+        // mkwebaxum). Until now every settings save failed
+        // ("save-failed") and every load silently fell back to defaults.
+        //
+        // New indexes for the hot query paths found by auditing
+        // mk_lib_database's SQL against the live schema dump:
+        //   - mm_media class + metadata filter (movie/sports/images list
+        //     pages filter mm_media by class on every request)
+        //   - mm_media_json->>'Added' (the scanner writes "Added"; the
+        //     "recently added" pages and the report list filter/sort on it)
+        //   - mm_tv_stations.mm_tv_station_id (the live TV schedule joins
+        //     mm_tv_schedule.station_id to it; only the UUID PK existed)
+        //   - mm_user_activity.mm_activity_datecreated (retention delete
+        //     `datecreated < now() - interval` seq-scanned the table)
+        //   - trigram indexes replacing the removed pgroonga `&@` operator
+        //     (pg_trgm `%` on movie_name_alt, game system name, person name)
+        //
+        // Dropped redundant indexes (exact duplicates of constraints or of
+        // each other):
+        //   - mm_metadata_tvshow_idxgin_localimage_json duplicated
+        //     mm_metadata_tvshow_idxgin_json (same mm_metadata_tvshow_json
+        //     column despite the name)
+        //   - mm_hardware_manu_idx_name / mm_hardware_type_idx_name
+        //     duplicated the UNIQUE constraints on the same columns
+        //   - mm_metadata_game_systems_info_ndx_name was a second unique
+        //     index on gs_game_system_name (system_name_unique exists)
+        //
+        // Dropped unused objects (verified: no query in the codebase can
+        // use them):
+        //   - title_search generated columns (simple-config tsvector left
+        //     behind when migration 82 replaced the FTS indexes with
+        //     english_unaccent expression indexes); search is trigram-based
+        //   - the english_unaccent FTS expression indexes (nothing queries
+        //     with @@ / tsquery)
+        //   - mm_metadata_movie_original_language_lower_ndx (language
+        //     filtering uses mm_metadata_movie_primary_lang_gen)
+        //   - mm_media_idxgin_ffprobe (ffprobe json is only read/written by
+        //     primary key; no @>/? predicate exists)
+        //   - whole-column GIN indexes on the media-id jsonb columns of
+        //     music/sports: the lookups use `col->'provider' ? $id`, which
+        //     a whole-column GIN cannot serve (sports already has
+        //     per-provider expression GINs; if the music provider lookup
+        //     becomes hot, add per-provider expression GINs then)
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE TABLE IF NOT EXISTS mm_user_profile (
+            mm_user_profile_guid uuid NOT NULL,
+            mm_user_profile_name text,
+            mm_user_profile_json jsonb
+        );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_user_profile_name_ndx ON mm_user_profile (mm_user_profile_name);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_media_class_metadata_ndx ON mm_media (mm_media_class_enum, mm_media_metadata_guid);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_media_json_added_ndx ON mm_media ((mm_media_json->>'Added'));"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_tv_stations_station_id_ndx ON mm_tv_stations (mm_tv_station_id);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_user_activity_datecreated_ndx ON mm_user_activity (mm_activity_datecreated);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_name_alt_trigram_idx ON mm_metadata_movie USING gist (mm_metadata_movie_name_alt public.gist_trgm_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_game_systems_name_trigram_idx ON mm_metadata_game_systems_info USING gist (gs_game_system_name public.gist_trgm_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_person_name_trigram_idx ON mm_metadata_person USING gist (mm_metadata_person_name public.gist_trgm_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_tvshow_idxgin_localimage_json;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_hardware_manu_idx_name;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_hardware_type_idx_name;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_game_systems_info_ndx_name;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_movie_original_language_lower_ndx;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_movie_fts_ndx;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_tvshow_fts_ndx;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"ALTER TABLE mm_metadata_movie DROP COLUMN IF EXISTS title_search;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"ALTER TABLE mm_metadata_tvshow DROP COLUMN IF EXISTS title_search;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_media_idxgin_ffprobe;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_music_idxgin_media_id;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(r#"DROP INDEX IF EXISTS mm_metadata_sports_idxgin_media_id;"#)
+            .execute(&mut *transaction)
+            .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 89).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

@@ -7,7 +7,7 @@ pub async fn mk_lib_database_metadata_sports_count(
 ) -> Result<i64, sqlx::Error> {
     if !search_value.is_empty() {
         let row: (i64,) = sqlx::query_as(
-            r#"select count(*) from mm_metadata_sports where mm_metadata_sports_name &@ $1"#,
+            r#"select count(*) from mm_metadata_sports where mm_metadata_sports_name % $1"#,
         )
         .bind(search_value)
         .fetch_one(sqlx_pool)
@@ -39,7 +39,7 @@ pub async fn mk_lib_database_metadata_sports_read(
                 mm_metadata_sports_guid,
                 coalesce(mm_metadata_sports_name, 'Unknown Event') as mm_metadata_sports_name
             from mm_metadata_sports
-            where mm_metadata_sports_name &@ $1
+            where mm_metadata_sports_name % $1
             order by lower(coalesce(mm_metadata_sports_name, 'Unknown Event'))
             offset $2 limit $3"#,
         )

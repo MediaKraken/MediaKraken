@@ -18,12 +18,12 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.286", registry = "kellnr" }
-mk_lib_compression = { version = "0.0.285", registry = "kellnr" }
-mk_lib_database = { version = "0.0.322", registry = "kellnr" }
-mk_lib_file = { version = "0.0.296", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.287", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.291", registry = "kellnr" }
+mk_lib_common = { version = "0.0.288", registry = "kellnr" }
+mk_lib_compression = { version = "0.0.287", registry = "kellnr" }
+mk_lib_database = { version = "0.0.324", registry = "kellnr" }
+mk_lib_file = { version = "0.0.298", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.289", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.293", registry = "kellnr" }
 
 chrono = { version = "0.4.45", features = ["serde"] }
 reqwest = { version = "0.13.4", default-features = false, features = [

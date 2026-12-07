@@ -1,14 +1,34 @@
 src_app
-    done: theater_thin_pi
-        done: change to handle two screens
-            done: one will be the 7" raspberry pi screen via ribbon cable to display currently playing media metadata
-            done: 2nd screen will be the 4k output to reciever/tv that will show the playing media itself
-    done: theater_roku
-        done: design an interface that will run on Roku that interfaces with mkwebaxum api.
-        done: setup mktranscode to be able to stream to said roku device
+    theater_roku
+        use k3.png as the app icon and the recrop thing from Tizen code
+        crashes and goes back to main page upon launch
+
+mkglobalcache
+    not saving devices and models
+
+mkiradio
+    find/scrape iradio stations
+        https://mytuner-radio.com/radio
+        https://www.internet-radio.com
+        icecast list https://dir.xiph.org
+        https://github.com/mikepierce/internet-radio-streams
+        https://github.com/deroverda/recommended-radio-streams
+        https://en.wikipedia.org/wiki/List_of_Internet_radio_stations
+        https://www.getmeradio.com/stations/genre/
 
 mkwebaxum
-    done: https://mk.mediakraken.media/user/media/genre is suppossed to link to matched/known media....NOT metadata
+    https://mk.mediakraken.media/user/metadata/tv/7?starts_with=M, get rid of the opening/closing quotes via the method that movie metadata does
+    metadata person detail, add a "As seen in:" then movie/tv metadata cards where they are cast or crew....split up into two sections with cast first
+    metadata openlibary list is very very slow, possible use of materialized view as this will be updated every few months if that
+        also, list is not in alpha order (via unaccent as well)
+
+
+
+determine how/when to regen any materialized views
+    
+
+https://github.com/guessit-io/guessit
+    rewrite into rust lib, src/mk_lib_guessit
 
 ********** don't do below this line**********
 

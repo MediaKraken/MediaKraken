@@ -9,15 +9,15 @@ pub async fn mk_lib_database_media_movie_genre_count(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<PgRow>, sqlx::Error> {
     let rows: Vec<PgRow> = sqlx::query(
-        r#"select mm_metadata_json->'genres' as gen,
-        count(mm_metadata_json->'genres') as gen_count
+        r#"select mm_metadata_movie_json->'genres' as gen,
+        count(mm_metadata_movie_json->'genres') as gen_count
         from ((select distinct on (mm_media_metadata_guid)
-        mm_metadata_json from mm_media, mm_metadata_movie
-        where mm_media_class_guid = $1
-        and mm_media_metadata_guid = mm_metadata_guid) union (select distinct
-        on (mmr_media_metadata_guid) mm_metadata_json from mm_media_remote,
-        mm_metadata_movie where mmr_media_class_guid = $2
-        and mmr_media_metadata_guid = mm_metadata_guid))
+        mm_metadata_movie_json from mm_media, mm_metadata_movie
+        where mm_media_class_enum = $1
+        and mm_media_metadata_guid = mm_metadata_movie_guid) union (select distinct
+        on (mmr_media_metadata_guid) mm_metadata_movie_json from mm_media_remote,
+        mm_metadata_movie where mmr_media_class_enum = $2
+        and mmr_media_metadata_guid = mm_metadata_movie_guid))
         as temp group by gen"#,
     )
     .bind(mk_lib_common_enum_media_type::DLMediaType::MOVIE)
@@ -31,9 +31,9 @@ pub async fn mk_lib_database_media_movie_random(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<(Uuid, Uuid), sqlx::Error> {
     let row: (Uuid, Uuid) = sqlx::query_as(
-        r#"select mm_metadata_guid, mm_media_guid
+        r#"select mm_metadata_movie_guid, mm_media_guid
         from mm_media, mm_metadata_movie
-        where mm_media_metadata_guid = mm_metadata_guid
+        where mm_media_metadata_guid = mm_metadata_movie_guid
         and random() < 0.01 limit 1"#,
     )
     .fetch_one(sqlx_pool)
@@ -223,6 +223,15 @@ fn movie_genre_filter_jsonb(genre: &str) -> serde_json::Value {
     serde_json::json!([{ "name": genre }])
 }
 
+/// The web media movie list.
+///
+/// NOTE: superseded by [`mk_lib_database_media_movie_filter_read`]. This
+/// legacy variant references columns that do not exist in the live schema
+/// (`mm_media_name`, `mm_media_class_guid`, `mmr_media_class_guid`,
+/// `mm_metadata_movie_user_json`) and the never-written
+/// `mm_media_json->>'DateAdded'` key (mkmediascanner writes `'Added'`).
+/// Do not wire it up; the filter read/count join `mm_metadata_user_status`
+/// for per-user data.
 pub async fn mk_lib_database_media_movie_list(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
@@ -304,6 +313,10 @@ pub async fn mk_lib_database_media_movie_list(
 /// is ported as `mm_metadata_movie_guid`. The Python self-join
 /// `mm_media_metadata_guid = mm_metadata_guid` was a tautology against a
 /// non-existent column; ported as `= mm_metadata_movie_guid`.
+///
+/// NOTE: superseded by [`mk_lib_database_media_movie_filter_count`]; see the
+/// note on [`mk_lib_database_media_movie_list`] — the legacy SQL references
+/// columns that do not exist in the live schema.
 pub async fn mk_lib_database_media_movie_list_count(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
@@ -375,6 +388,11 @@ const MEDIA_MOVIE_FILTER_TEMP_SQL: &str =
 /// `starts_with` ($3) is "", "#", or a single character prefix; empty
 /// genre ($4), language ($5), and status ($6) values disable the
 /// respective filter (`unwatched` is a special status value).
+///
+/// The language predicate compares the generated column directly (it is
+/// already lower-cased at generation time), so
+/// `mm_metadata_movie_primary_lang_gen_ndx` can serve it; wrapping the
+/// column in `lower()` would have defeated the index.
 const MEDIA_MOVIE_FILTER_WHERE_SQL: &str = "where (
                 ($3 = '#' AND left(lower(mm_metadata_movie_name), 1) !~ '^[a-z0-9]$')
                 OR ($3 <> '#' AND lower(mm_metadata_movie_name) LIKE lower($3) || '%')
@@ -389,7 +407,7 @@ const MEDIA_MOVIE_FILTER_WHERE_SQL: &str = "where (
             )
             AND (
                 $5 = ''
-                OR lower(mm_metadata_movie_primary_lang_gen) = lower($5)
+                OR mm_metadata_movie_primary_lang_gen = lower($5)
             )
             AND (
                 $6 = ''

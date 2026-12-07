@@ -50,7 +50,7 @@
             <div>
                 {% if let Some(title) = template_data["mm_metadata_json"]["name"].as_str() %}
                 <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
-                    {{ title }}
+                    {{ title }}{{ template_data["mm_metadata_json"]["first_air_date"]|year_suffix }}
                 </h1>
                 {% else %}
                 <h1 class="text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">

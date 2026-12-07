@@ -25,13 +25,18 @@ pub async fn mk_lib_database_metadata_collection_count(
     search_value: String,
 ) -> Result<i64, sqlx::Error> {
     if !search_value.is_empty() {
-        let row: (i64,) = sqlx::query_as(
+        // The name column is jsonb (`{"name": ...}` or a scalar); search the
+        // extracted display name with pg_trgm `%` (the pgroonga `&@`
+        // operator is gone from the stack).
+        let sql = format!(
             r#"select count(*) from mm_metadata_collection
-            where mm_metadata_collection_name &@ $1"#,
-        )
-        .bind(search_value)
-        .fetch_one(sqlx_pool)
-        .await?;
+            where ({name}) % $1"#,
+            name = COLLECTION_DISPLAY_NAME_SQL,
+        );
+        let row: (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(search_value)
+            .fetch_one(sqlx_pool)
+            .await?;
         Ok(row.0)
     } else {
         let row: (i64,) = sqlx::query_as(r#"select count(*) from mm_metadata_collection"#)
@@ -55,38 +60,44 @@ pub async fn mk_lib_database_metadata_collection_read(
     limit: i64,
 ) -> Result<Vec<DBMetaCollectionList>, sqlx::Error> {
     if !search_value.is_empty() {
-        sqlx::query_as(
+        let sql = format!(
             r#"select mm_metadata_collection_guid,
-            mm_metadata_collection_name,
-            mm_metadata_collection_imagelocal_json from mm_metadata_collection
+            {name} as mm_metadata_collection_name,
+            mm_metadata_collection_imagelocal as mm_metadata_collection_imagelocal_json
+            from mm_metadata_collection
             where mm_metadata_collection_guid in (
                 select mm_metadata_collection_guid
                 from mm_metadata_collection
-                where mm_metadata_collection_name &@ $1
+                where ({name}) % $1
                 offset $2 limit $3
             )"#,
-        )
-        .bind(search_value)
-        .bind(offset)
-        .bind(limit)
-        .fetch_all(sqlx_pool)
-        .await
+            name = COLLECTION_DISPLAY_NAME_SQL,
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(search_value)
+            .bind(offset)
+            .bind(limit)
+            .fetch_all(sqlx_pool)
+            .await
     } else {
-        sqlx::query_as(
+        let sql = format!(
             r#"select mm_metadata_collection_guid,
-            mm_metadata_collection_name,
-            mm_metadata_collection_imagelocal_json from mm_metadata_collection
+            {name} as mm_metadata_collection_name,
+            mm_metadata_collection_imagelocal as mm_metadata_collection_imagelocal_json
+            from mm_metadata_collection
             where mm_metadata_collection_guid in (
                 select mm_metadata_collection_guid
                 from mm_metadata_collection
-                order by LOWER(mm_metadata_collection_name)
+                order by ({name})
                 offset $1 limit $2
             )"#,
-        )
-        .bind(offset)
-        .bind(limit)
-        .fetch_all(sqlx_pool)
-        .await
+            name = COLLECTION_DISPLAY_NAME_SQL,
+        );
+        sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(offset)
+            .bind(limit)
+            .fetch_all(sqlx_pool)
+            .await
     }
 }
 
@@ -96,7 +107,7 @@ pub async fn mk_lib_database_meta_collection_detail(
 ) -> Result<PgRow, sqlx::Error> {
     let row: PgRow = sqlx::query(
         r#"select mm_metadata_collection_json,
-        mm_metadata_collection_imagelocal_json from mm_metadata_collection
+        mm_metadata_collection_imagelocal from mm_metadata_collection
         where mm_metadata_collection_guid = $1"#,
     )
     .bind(collection_uuid)
@@ -115,12 +126,16 @@ pub async fn mk_lib_database_meta_collection_by_name(
     sqlx_pool: &sqlx::PgPool,
     collection_name: String,
 ) -> Result<Vec<DBMetaCollectionByNameList>, sqlx::Error> {
+    // Movies whose TMDB json links them to the named collection. The
+    // original predicate ignored the bound name and compared the jsonb
+    // extraction to a text literal (no such operator); match on the
+    // collection's `name` field instead.
     let table_rows: Vec<DBMetaCollectionByNameList> = sqlx::query_as(
-        r#"select mm_metadata_guid, mm_metadata_json
+        r#"select mm_metadata_movie_guid as mm_metadata_guid,
+         mm_metadata_movie_json as mm_metadata_json
          from mm_metadata_movie
-         where mm_metadata_json->'belongs_to_collection'::text
-         <> '{}'::text
-         order by mm_metadata_json->'belongs_to_collection'"#,
+         where mm_metadata_movie_json->'belongs_to_collection'->>'name' = $1
+         order by mm_metadata_movie_json->'belongs_to_collection'->>'name'"#,
     )
     .bind(collection_name)
     .fetch_all(sqlx_pool)
@@ -149,7 +164,7 @@ pub async fn mk_lib_database_metadata_collection_guid_by_tmdb(
 ) -> Result<uuid::Uuid, sqlx::Error> {
     let row: (uuid::Uuid,) = sqlx::query_as(
         r#"select mm_metadata_collection_guid from mm_metadata_collection
-        where mm_metadata_collection_json @> '{"id":$1}'"#,
+        where mm_metadata_collection_json->>'id' = $1"#,
     )
     .bind(tmdb_id)
     .fetch_one(sqlx_pool)
@@ -172,11 +187,13 @@ pub async fn mk_lib_database_meta_collection_insert(
         mm_metadata_collection_name,
         mm_metadata_collection_media_ids,
         mm_metadata_collection_json,
-        mm_metadata_collection_imagelocal_json
+        mm_metadata_collection_imagelocal
         ) values ($1,$2,$3,$4,$5)"#,
     )
     .bind(new_guid)
-    .bind(collection_name)
+    // The name column is jsonb; sync writes `{"name": ...}` (see
+    // COLLECTION_DISPLAY_NAME_SQL), so store the same shape.
+    .bind(serde_json::json!({ "name": collection_name }))
     .bind(guid_json)
     .bind(metadata_json)
     .bind(local_image_json)

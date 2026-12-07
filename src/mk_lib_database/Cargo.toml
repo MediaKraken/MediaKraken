@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_database"
-version = "0.0.322"
+version = "0.0.324"
 edition = "2024"
 
 [profile.release]
@@ -17,7 +17,7 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.286", registry = "kellnr" }
+mk_lib_common = { version = "0.0.288", registry = "kellnr" }
 
 anyhow = "1.0.103"
 async-trait = "0.1.92"

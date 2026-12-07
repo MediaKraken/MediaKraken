@@ -18,8 +18,8 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.322", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.291", registry = "kellnr" }
+mk_lib_database = { version = "0.0.324", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.293", registry = "kellnr" }
 
 serde_json = "1.0.150"
 tokio = { version = "1.53.1", features = ["full"] }

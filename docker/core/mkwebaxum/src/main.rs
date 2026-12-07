@@ -4,6 +4,7 @@ use axum::{
     Router,
     body::Body,
     extract::ConnectInfo,
+    extract::DefaultBodyLimit,
     extract::FromRef,
     extract::Request,
     extract::State,
@@ -908,6 +909,12 @@ async fn main() {
             "/user/profile/photo",
             post(user::bp_profile::user_profile_photo_post),
         )
+        // axum's default 2 MB body limit would reject larger profile
+        // pictures before the handler runs; allow the handler's size cap
+        // plus slack for the multipart framing overhead.
+        .layer(DefaultBodyLimit::max(
+            user::bp_profile::MAX_PROFILE_IMAGE_BYTES + 1024 * 1024,
+        ))
         .route(
             "/user/profile/pagination",
             post(user::bp_profile::user_profile_pagination_post),

@@ -7,7 +7,7 @@ pub async fn mk_lib_database_metadata_image_count(
 ) -> Result<i64, sqlx::Error> {
     let row: (i64,) = sqlx::query_as(
         r#"select count(*) from mm_media
-        where mm_media_class_guid = $1"#,
+        where mm_media_class_enum = $1"#,
     )
     .bind(class_id)
     .fetch_one(sqlx_pool)
@@ -28,7 +28,7 @@ pub async fn mk_lib_database_metadata_image_read(
 ) -> Result<Vec<MediaImageList>, sqlx::Error> {
     let table_rows: Vec<MediaImageList> = sqlx::query_as(
         r#"select mm_media_path from mm_media
-        where mm_media_class_guid = $1
+        where mm_media_class_enum = $1
         offset $2 limit $3"#,
     )
     .bind(class_id)

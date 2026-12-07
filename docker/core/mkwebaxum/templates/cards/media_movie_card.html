@@ -47,7 +47,7 @@
     <div class="p-3 flex flex-col justify-between min-h-[160px]">
         <div class="space-y-1">
             <h2 class="text-sm font-bold leading-tight line-clamp-2 text-zinc-900 dark:text-zinc-100">
-                {{ row_data.template_metadata_name }}
+                {{ row_data.template_metadata_name }}{{ row_data.template_metadata_date|year_suffix }}
             </h2>
             
             {% if let Some(alt_name) = row_data.template_metadata_tagline %}

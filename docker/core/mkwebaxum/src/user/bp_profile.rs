@@ -15,7 +15,10 @@ use sqlx::postgres::PgPool;
 
 const DEFAULT_PROFILE_IMAGE_URL: &str = "/static/image/K3.png";
 const PROFILE_IMAGE_DIR: &str = "static/image/user_profile";
-const MAX_PROFILE_IMAGE_BYTES: usize = 5 * 1024 * 1024;
+/// Maximum profile picture size. The `/user/profile/photo` route raises its
+/// body limit on top of this (the multipart body carries a little overhead
+/// beyond the file itself); see `main.rs`.
+pub const MAX_PROFILE_IMAGE_BYTES: usize = 10 * 1024 * 1024;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
@@ -129,7 +132,7 @@ pub async fn user_profile(
                 Some("invalid-type") => {
                     Some("Profile pictures must be a PNG, JPEG, GIF, or WebP image.".to_string())
                 }
-                Some("too-large") => Some("Profile pictures must be 5 MB or smaller.".to_string()),
+                Some("too-large") => Some("Profile pictures must be 10 MB or smaller.".to_string()),
                 Some("save-failed") => {
                     Some("MediaKraken could not save that profile picture right now.".to_string())
                 }

@@ -196,12 +196,12 @@ pub async fn mk_lib_database_media_duplicate(
     // TODO technically this will "dupe" things like subtitles atm
     let table_rows: Vec<DBMediaDuplicateList> = sqlx::query_as(
         r#"select mm_media_metadata_guid,
-        mm_media_name, count(*) as mm_count
+        mm_metadata_movie_name as mm_media_name, count(*) as mm_count
         from mm_media, mm_metadata_movie
         where mm_media_metadata_guid is not null
-        and mm_media_metadata_guid = mm_metadata_guid
+        and mm_media_metadata_guid = mm_metadata_movie_guid
         group by mm_media_metadata_guid,
-        mm_media_name HAVING count(*) > 1 order by LOWER(mm_media_name)
+        mm_metadata_movie_name HAVING count(*) > 1 order by LOWER(mm_metadata_movie_name)
         offset $1 limit $2"#,
     )
     .bind(offset)
@@ -244,9 +244,9 @@ pub async fn mk_lib_database_media_image_path_by_uuid(
     mm_media_guid: Uuid,
 ) -> Result<serde_json::Value, sqlx::Error> {
     let row: (serde_json::Value,) = sqlx::query_as(
-        r#"select mm_metadata_localimage_json
+        r#"select mm_metadata_movie_localimage_json
         from mm_media, mm_metadata_movie
-        where mm_media_metadata_guid = mm_metadata_guid
+        where mm_media_metadata_guid = mm_metadata_movie_guid
         and mm_media_guid = $1"#,
     )
     .bind(mm_media_guid)
@@ -303,7 +303,7 @@ pub async fn mk_lib_database_media_new_count(
     let row: (i64,) = sqlx::query_as(
         r#"select count(*) from mm_media, mm_metadata_movie 
         where mm_media_metadata_guid = mm_metadata_movie_guid 
-        and mm_media_json->>'DateAdded' >= $1"#,
+        and mm_media_json->>'Added' >= $1"#,
     )
     .bind(date_added)
     .fetch_one(sqlx_pool)
@@ -311,24 +311,37 @@ pub async fn mk_lib_database_media_new_count(
     Ok(row.0)
 }
 
+/// One row of the "new media" list: the display name (from the joined movie
+/// metadata — `mm_media` has no name column), the media guid and the media
+/// class.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaNewList {
+    pub mm_media_name: String,
+    pub mm_media_guid: uuid::Uuid,
+    pub mm_media_class_enum: i16,
+}
+
+/// Media added within the last `days_old` days. The scanner writes the add
+/// date as `mm_media_json->>'Added'` (mkmediascanner); the older
+/// `DateAdded` key was never written by any current writer.
 pub async fn mk_lib_database_media_new(
     sqlx_pool: &sqlx::PgPool,
     days_old: i64,
     offset: i64,
     limit: i64,
-) -> Result<Vec<DBMediaKnownList>, sqlx::Error> {
+) -> Result<Vec<DBMediaNewList>, sqlx::Error> {
     let date_added = (Utc::now() - Duration::days(days_old))
         .format("%Y-%m-%d")
         .to_string();
-    let table_rows: Vec<DBMediaKnownList> = sqlx::query_as(
-        r#"select mm_media_name,
+    let table_rows: Vec<DBMediaNewList> = sqlx::query_as(
+        r#"select mm_metadata_movie_name as mm_media_name,
          mm_media_guid,
-         mm_media_class_guid
+         mm_media_class_enum
          from mm_media, mm_metadata_movie
          where mm_media_metadata_guid = mm_metadata_movie_guid
-         and mm_media_json->>'DateAdded' >= $1
-         order by LOWER(mm_media_name),
-         mm_media_class_guid offset $2 limit $3"#,
+         and mm_media_json->>'Added' >= $1
+         order by LOWER(mm_metadata_movie_name),
+         mm_media_class_enum offset $2 limit $3"#,
     )
     .bind(date_added)
     .bind(offset)
@@ -456,12 +469,12 @@ pub async fn mk_lib_database_media_by_metadata_guid(
     media_class: i16,
 ) -> Result<Vec<(String, Uuid)>, sqlx::Error> {
     let rows: Vec<(String, Uuid)> = sqlx::query_as(
-        r#"select mm_media_name,
+        r#"select mm_metadata_movie_name,
         mm_media_guid
         from mm_media, mm_metadata_movie
         where mm_media_metadata_guid = mm_metadata_movie_guid
         and mm_media_metadata_guid = $1
-        and mm_media_class_guid = $2"#,
+        and mm_media_class_enum = $2"#,
     )
     .bind(metadata_guid)
     .bind(media_class)
@@ -493,7 +506,7 @@ pub async fn mk_lib_database_media_read_media_metadata_both(
     media_guid: Uuid,
 ) -> Result<Option<DBMediaMetadataBothList>, sqlx::Error> {
     let row: Option<DBMediaMetadataBothList> = sqlx::query_as(
-        r#"select mm_media_name,
+        r#"select mm_metadata_movie_name as mm_media_name,
         mm_media_metadata_guid,
         mm_media_ffprobe_json,
         mm_media_json,
@@ -552,7 +565,7 @@ pub async fn mk_lib_database_media_ffprobe_all_media_guid(
         and mm_media_metadata_guid =
         (select mm_media_metadata_guid
         from mm_media where mm_media_guid = $1)
-        and mm_media_class_guid = $2"#,
+        and mm_media_class_enum = $2"#,
     )
     .bind(media_guid)
     .bind(media_class)
@@ -593,7 +606,8 @@ fn upsert_media_user_stat(
 }
 
 /// Count media of any type added since `date_added` (a `%Y-%m-%d` string
-/// compared against `mm_media_json->>'DateAdded'`).
+/// compared against `mm_media_json->>'Added'`, the key mkmediascanner
+/// writes; the legacy `DateAdded` key was never written).
 pub async fn mk_lib_database_media_new_all_count(
     sqlx_pool: &sqlx::PgPool,
     date_added: &str,
@@ -601,7 +615,7 @@ pub async fn mk_lib_database_media_new_all_count(
     let row: (i64,) = sqlx::query_as(
         r#"select count(*)
            from mm_media
-           where mm_media_json->>'DateAdded' >= $1"#,
+           where mm_media_json->>'Added' >= $1"#,
     )
     .bind(date_added)
     .fetch_one(sqlx_pool)
@@ -629,15 +643,20 @@ pub async fn mk_lib_database_media_new_all_read(
     offset: i64,
     limit: i64,
 ) -> Result<Vec<DBMediaNewAllList>, sqlx::Error> {
+    // Order by the raw `->>'Added'` expression so the
+    // `mm_media_json_added_ndx` expression index can serve the sort (the
+    // scanner writes ISO-like timestamps, so text order is chronological;
+    // the `>= $1` filter already excludes rows without the key, so the
+    // NULLS-FIRST default for DESC never surfaces).
     sqlx::query_as(
         r#"select mm_media_guid,
            mm_media_metadata_guid,
            coalesce(mm_media_path, '') as mm_media_path,
            coalesce(mm_media_class_enum, 0) as mm_media_class_enum,
-           coalesce(mm_media_json->>'DateAdded', '') as date_added
+           coalesce(mm_media_json->>'Added', '') as date_added
            from mm_media
-           where mm_media_json->>'DateAdded' >= $1
-           order by date_added desc, mm_media_path
+           where mm_media_json->>'Added' >= $1
+           order by (mm_media_json->>'Added') desc, mm_media_path
            offset $2 limit $3"#,
     )
     .bind(date_added)

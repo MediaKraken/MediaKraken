@@ -22,7 +22,7 @@ pub async fn mk_lib_database_metadata_person_count(
 ) -> Result<i64, sqlx::Error> {
     if !search_value.is_empty() {
         let row: (i64,) = sqlx::query_as(
-            r#"select count(*) from mm_metadata_person where mm_metadata_person_name &@ $1"#,
+            r#"select count(*) from mm_metadata_person where mm_metadata_person_name % $1"#,
         )
         .bind(search_value)
         .fetch_one(sqlx_pool)
@@ -51,13 +51,16 @@ pub async fn mk_lib_database_metadata_person_read(
     limit: i64,
 ) -> Result<Vec<DBMetaPersonList>, sqlx::Error> {
     // TODO order by birth date
+    // `mm_metadata_person_image` is a plain text path column (not jsonb),
+    // so select it directly; COALESCE keeps the non-Option String fields
+    // decodable when the column or the json key is NULL.
     if !search_value.is_empty() {
         sqlx::query_as(
             r#"select mm_metadata_person_guid,
             mm_metadata_person_name,
-            COALESCE(mm_metadata_person_image->>'Poster', '') as mm_metadata_person_image,
-            mm_metadata_person_meta_json->>'profile_path' as mm_metadata_person_profile
-            from mm_metadata_person where mm_metadata_person_name &@ $1 offset $2 limit $3"#,
+            COALESCE(mm_metadata_person_image, '') as mm_metadata_person_image,
+            COALESCE(mm_metadata_person_meta_json->>'profile_path', '') as mm_metadata_person_profile
+            from mm_metadata_person where mm_metadata_person_name % $1 offset $2 limit $3"#,
         )
         .bind(search_value)
         .bind(offset)
@@ -68,8 +71,8 @@ pub async fn mk_lib_database_metadata_person_read(
         sqlx::query_as(
             r#"select mm_metadata_person_guid,
             mm_metadata_person_name,
-            COALESCE(mm_metadata_person_image->>'Poster', '') as mm_metadata_person_image,
-            mm_metadata_person_meta_json->>'profile_path' as mm_metadata_person_profile
+            COALESCE(mm_metadata_person_image, '') as mm_metadata_person_image,
+            COALESCE(mm_metadata_person_meta_json->>'profile_path', '') as mm_metadata_person_profile
             from mm_metadata_person order by LOWER(mm_metadata_person_name) offset $1 limit $2"#,
         )
         .bind(offset)
@@ -108,8 +111,16 @@ pub async fn mk_lib_database_meta_person_by_name(
     sqlx_pool: &sqlx::PgPool,
     person_name: String,
 ) -> Result<Vec<DBMetaPersonNameList>, sqlx::Error> {
+    // The pre-rename `mm_metadata_person_person_*` columns do not exist;
+    // select the real columns, cast to the String field types (the struct
+    // predates the rename and is kept for callers of the old shape).
     let table_rows: Vec<DBMetaPersonNameList> = sqlx::query_as(
-        r#"select mm_metadata_person_guid, mm_metadata_person_person_media_id, mm_metadata_person_person_meta_json, mm_metadata_person_person_image, mm_metadata_person_person_name from mm_metadata_person where mm_metadata_person_person_name = $1"#,
+        r#"select mm_metadata_person_guid as mm_metadata_person_id,
+         COALESCE(mm_metadata_person_media_id::text, '') as mm_metadata_person_person_media_id,
+         COALESCE(mm_metadata_person_meta_json::text, '') as mm_metadata_person_person_meta_json,
+         COALESCE(mm_metadata_person_image, '') as mm_metadata_person_person_image,
+         mm_metadata_person_name as mm_metadata_person_person_name
+         from mm_metadata_person where mm_metadata_person_name = $1"#,
     )
     .bind(person_name)
     .fetch_all(sqlx_pool)

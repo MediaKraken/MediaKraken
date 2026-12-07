@@ -5,6 +5,9 @@ use sqlx::FromRow;
 pub struct DBMediaTVShowList {
     pub mm_metadata_tvshow_guid: uuid::Uuid,
     pub mm_metadata_tvshow_name: String,
+    /// `mm_metadata_tvshow_json->'first_air_date'` (json string or null);
+    /// the media TV list shows the year behind the title from it.
+    pub air_date: serde_json::Value,
     mm_count: i32,
     mm_poster: serde_json::Value,
 }
@@ -19,6 +22,7 @@ pub async fn mk_lib_database_media_tv_read(
         sqlx::query_as(
             r#"select mm_metadata_tvshow_guid,
             mm_metadata_tvshow_name,
+            mm_metadata_tvshow_json->'first_air_date' as air_date,
             count(*) as mm_count,
             mm_metadata_tvshow_localimage_json->'Images'->>'Poster' as mm_poster
             from mm_metadata_tvshow,
@@ -37,6 +41,7 @@ pub async fn mk_lib_database_media_tv_read(
         sqlx::query_as(
             r#"select mm_metadata_tvshow_guid,
             mm_metadata_tvshow_name,
+            mm_metadata_tvshow_json->'first_air_date' as air_date,
             count(*) as mm_count,
             mm_metadata_tvshow_localimage_json->'Images'->>'Poster' as mm_poster
             from mm_metadata_tvshow,

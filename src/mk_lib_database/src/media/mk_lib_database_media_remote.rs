@@ -29,7 +29,7 @@ pub async fn mk_lib_database_media_remote_insert(
     let mut transaction = sqlx_pool.begin().await?;
     sqlx::query(
         r#"insert into mm_media_remote (mmr_media_guid, mmr_media_link_guid,
-        mmr_media_uuid, mmr_media_class_guid, mmr_media_metadata_guid,
+        mmr_media_uuid, mmr_media_class_enum, mmr_media_metadata_guid,
         mmr_media_ffprobe_json)
         values ($1,$2,$3,$4,$5,$6)"#,
     )
@@ -114,6 +114,10 @@ pub async fn mk_lib_database_media_remote_read(
 /// (`mm_metadata_tvshow_guid = mm_metadata_tvshow_guid` etc.); all branches
 /// join on `mm_media_metadata_guid = mm_metadata_<class>_guid`. The fourth
 /// union column (int/jsonb/text mix) is cast to text in every branch.
+///
+/// NOTE: no current caller (uncalled). The branch filter uses the legacy
+/// `mm_media_json->>'DateAdded'` key, which no writer populates —
+/// mkmediascanner writes `'Added'`; switch the key before wiring this up.
 /// TODO add games to this
 #[allow(clippy::too_many_arguments)]
 pub async fn mk_lib_database_media_remote_read_new(
