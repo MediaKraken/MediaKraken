@@ -1,4 +1,5 @@
 use crate::AppState;
+use crate::axum_custom_filters::filters;
 use crate::user_preferences;
 use askama::Template;
 use axum::{
@@ -11,6 +12,7 @@ use axum_session_sqlx::SessionPgPool;
 use mk_lib_common::mk_lib_common_pagination;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, postgres::PgPool};
+use std::collections::{HashMap, HashSet};
 
 use crate::mk_lib_database;
 
@@ -243,10 +245,179 @@ pub async fn user_metadata_person(
     }
 }
 
+/// One "As seen in" credit card: a local movie/TV metadata row the person
+/// is credited on, paired with the role from their TMDB combined credits.
+/// Credits without a local metadata row are skipped — the section renders
+/// local metadata cards only.
+struct AsSeenCreditCard {
+    detail_url: String,
+    name: String,
+    date: String,
+    role: String,
+    poster: Option<String>,
+}
+
+/// Cast or crew entries from a TMDB person blob's `combined_credits` (the
+/// person fetch appends it): (media_type, tmdb id, role, date). Entries
+/// without a usable id or with an unexpected media_type are skipped.
+fn collect_credit_entries(
+    blob: &serde_json::Value,
+    section: &str,
+    role_key: &str,
+) -> Vec<(String, i32, String, String)> {
+    let mut entries: Vec<(String, i32, String, String)> = Vec::new();
+    let Some(list) = blob
+        .get("combined_credits")
+        .and_then(|credits| credits.get(section))
+        .and_then(|value| value.as_array())
+    else {
+        return entries;
+    };
+    for entry in list {
+        let Some(media_type) = entry.get("media_type").and_then(|value| value.as_str()) else {
+            continue;
+        };
+        if media_type != "movie" && media_type != "tv" {
+            continue;
+        }
+        let Some(id) = entry
+            .get("id")
+            .and_then(|value| value.as_i64())
+            .and_then(|id| i32::try_from(id).ok())
+        else {
+            continue;
+        };
+        let role = entry
+            .get(role_key)
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_string();
+        // TMDB dates differ per media type; accept either spelling.
+        let date = ["release_date", "first_air_date"]
+            .iter()
+            .filter_map(|key| entry.get(*key).and_then(|value| value.as_str()))
+            .find(|value| !value.is_empty())
+            .unwrap_or_default()
+            .to_string();
+        entries.push((media_type.to_string(), id, role, date));
+    }
+    entries
+}
+
+/// Resolve a person's TMDB combined credits to local metadata cards, split
+/// into cast and crew. One batched query per table against the media_id
+/// btree indexes; entries are deduped per (media_type, id) and sorted
+/// newest-first, then by name.
+async fn resolve_as_seen_credits(
+    pool: &PgPool,
+    blob: &serde_json::Value,
+) -> (Vec<AsSeenCreditCard>, Vec<AsSeenCreditCard>) {
+    let cast_entries = collect_credit_entries(blob, "cast", "character");
+    let crew_entries = collect_credit_entries(blob, "crew", "job");
+
+    let mut movie_ids: Vec<i32> = Vec::new();
+    let mut tv_ids: Vec<i32> = Vec::new();
+    for (media_type, id, _, _) in cast_entries.iter().chain(crew_entries.iter()) {
+        if *media_type == "movie" && !movie_ids.contains(id) {
+            movie_ids.push(*id);
+        } else if *media_type == "tv" && !tv_ids.contains(id) {
+            tv_ids.push(*id);
+        }
+    }
+
+    let mut local_movies: HashMap<i32, (uuid::Uuid, String, Option<String>)> = HashMap::new();
+    if !movie_ids.is_empty() {
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_movie::
+            mk_lib_database_metadata_movie_cards_by_tmdb_ids(pool, &movie_ids)
+            .await
+        {
+            Ok(rows) => {
+                for row in rows {
+                    local_movies.insert(
+                        row.mm_metadata_movie_media_id,
+                        (
+                            row.mm_metadata_movie_guid,
+                            row.mm_metadata_movie_name,
+                            row.poster,
+                        ),
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "person credit movie resolution failed");
+            }
+        }
+    }
+    let mut local_tv: HashMap<i32, (uuid::Uuid, String, Option<String>)> = HashMap::new();
+    if !tv_ids.is_empty() {
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_tv::
+            mk_lib_database_metadata_tv_cards_by_tmdb_ids(pool, &tv_ids)
+            .await
+        {
+            Ok(rows) => {
+                for row in rows {
+                    local_tv.insert(
+                        row.mm_metadata_media_tvshow_id,
+                        (
+                            row.mm_metadata_tvshow_guid,
+                            row.mm_metadata_tvshow_name,
+                            row.poster,
+                        ),
+                    );
+                }
+            }
+            Err(error) => {
+                tracing::error!(%error, "person credit tv resolution failed");
+            }
+        }
+    }
+
+    let build = |entries: &[(String, i32, String, String)]| -> Vec<AsSeenCreditCard> {
+        let mut seen: HashSet<(String, i32)> = HashSet::new();
+        let mut cards: Vec<AsSeenCreditCard> = Vec::new();
+        for (media_type, id, role, date) in entries {
+            if !seen.insert((media_type.clone(), *id)) {
+                continue;
+            }
+            let local = match media_type.as_str() {
+                "movie" => local_movies.get(id),
+                "tv" => local_tv.get(id),
+                _ => None,
+            };
+            let Some((guid, name, poster)) = local else {
+                continue;
+            };
+            let detail_url = if media_type == "movie" {
+                format!("/user/metadata/movie_detail/{guid}")
+            } else {
+                format!("/user/metadata/tv_detail/{guid}")
+            };
+            cards.push(AsSeenCreditCard {
+                detail_url,
+                name: name.clone(),
+                date: date.clone(),
+                role: role.clone(),
+                poster: poster.clone(),
+            });
+        }
+        // Filmography order: newest first (empty dates last), then by name.
+        cards.sort_by(|a, b| {
+            b.date
+                .cmp(&a.date)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        cards
+    };
+
+    (build(&cast_entries), build(&crew_entries))
+}
+
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_person_detail.html")]
 struct TemplateMetaPersonDetailContext {
     template_data: serde_json::Value,
+    as_seen_cast: Vec<AsSeenCreditCard>,
+    as_seen_crew: Vec<AsSeenCreditCard>,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -278,14 +449,18 @@ pub async fn user_metadata_person_detail(
         let row = mk_lib_database::database_metadata::mk_lib_database_metadata_person::
             mk_lib_database_metadata_person_detail_by_guid(&state.sqlx_pool_ro, guid)
             .await;
-        let template_data = match row {
+        let (template_data, as_seen_cast, as_seen_crew) = match row {
             Ok(Some(row)) => {
                 let photo_path = extract_person_image_path(row.mm_metadata_person_image);
-                crate::user::detail_map::person(
+                let template_data = crate::user::detail_map::person(
                     &row.mm_metadata_person_meta_json,
                     &row.person_name,
                     &photo_path,
-                )
+                );
+                let (as_seen_cast, as_seen_crew) =
+                    resolve_as_seen_credits(&state.sqlx_pool_ro, &row.mm_metadata_person_meta_json)
+                        .await;
+                (template_data, as_seen_cast, as_seen_crew)
             }
             Ok(None) => {
                 return (
@@ -305,6 +480,8 @@ pub async fn user_metadata_person_detail(
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data,
+            as_seen_cast,
+            as_seen_crew,
             page_title: Some("MediaKraken Metadata Person Detail".to_string()),
         };
         let reply_html = template.render().unwrap();

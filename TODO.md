@@ -1,13 +1,5 @@
-src_app
-    theater_roku
-        use k3.png as the app icon and the recrop thing from Tizen code
-        crashes and goes back to main page upon launch
-
-mkglobalcache
-    not saving devices and models
-
 mkiradio
-    find/scrape iradio stations
+    find/scrape iradio stations and add to db
         https://mytuner-radio.com/radio
         https://www.internet-radio.com
         icecast list https://dir.xiph.org
@@ -17,20 +9,19 @@ mkiradio
         https://www.getmeradio.com/stations/genre/
 
 mkwebaxum
-    https://mk.mediakraken.media/user/metadata/tv/7?starts_with=M, get rid of the opening/closing quotes via the method that movie metadata does
-    metadata person detail, add a "As seen in:" then movie/tv metadata cards where they are cast or crew....split up into two sections with cast first
-    metadata openlibary list is very very slow, possible use of materialized view as this will be updated every few months if that
+    DONE — https://mk.mediakraken.media/user/metadata/tv/7?starts_with=M, get rid of the opening/closing quotes via the method that movie metadata does
+    DONE — metadata person detail, add a "As seen in:" then movie/tv metadata cards where they are cast or crew....split up into two sections with cast first
+    DONE — metadata openlibary list is very very slow, possible use of materialized view as this will be updated every few months if that
         also, list is not in alpha order (via unaccent as well)
-
-
-
-determine how/when to regen any materialized views
-    
+    DONE — https://mk.mediakraken.media/user/profile, add stats section, this will be used for owned media count (via upc), watched total, favorite total, etc
+    DONE — when creating a new user.....mm_axum_user_permissions needs a record for the new user 'User::View'
+        I've added this for now.....but every page 401's that i access with new user
 
 https://github.com/guessit-io/guessit
-    rewrite into rust lib, src/mk_lib_guessit
+    DONE — rewrite into rust lib, src/mk_lib_guessit
 
 ********** don't do below this line**********
+determine how/when to regen any materialized views
 
 show search_path
 

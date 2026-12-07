@@ -59,6 +59,33 @@ pub async fn mk_lib_database_usage_top10_tv(
     Ok(table_rows)
 }
 
+#[derive(Debug, Default, FromRow, Deserialize, Serialize)]
+pub struct DBUsageUserStats {
+    pub watched_total: i64,
+    pub favorite_total: i64,
+}
+
+/// Per-user profile stats: watched and favorite totals across all media
+/// types from `mm_metadata_user_status` (one row per user + item; the type
+/// column identifies the media kind). Flag reads follow the usage queries
+/// above: `->>` text cast to boolean with COALESCE, so both JSON booleans
+/// and legacy `'True'` strings count.
+pub async fn mk_lib_database_usage_user_stats(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+) -> Result<DBUsageUserStats, sqlx::Error> {
+    let stats: DBUsageUserStats = sqlx::query_as(
+        r#"select count(*) filter (where COALESCE((mm_status_user_json->>'watched')::boolean, false)) as watched_total,
+           count(*) filter (where COALESCE((mm_status_user_json->>'favorite')::boolean, false)) as favorite_total
+           from mm_metadata_user_status
+           where mm_status_user_id = $1"#,
+    )
+    .bind(user_id)
+    .fetch_one(sqlx_pool)
+    .await?;
+    Ok(stats)
+}
+
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBUsageAllTimeList {
     mm_review_guid: uuid::Uuid,

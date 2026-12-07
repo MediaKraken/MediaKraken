@@ -230,6 +230,16 @@ pub async fn mk_lib_database_user_insert(
     .bind(password)
     .fetch_one(&mut *transaction)
     .await?;
+    // Every non-anonymous user needs the User::View token in the same
+    // transaction: the rights middleware checks mm_axum_user_permissions
+    // and every protected page 401s without it. (New id, so no conflict is
+    // possible; set_admin adds Admin::View on top of this.)
+    sqlx::query(
+        r#"insert into mm_axum_user_permissions (user_id, token) values ($1, 'User::View')"#,
+    )
+    .bind(row.0)
+    .execute(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     Ok(row.0)
 }

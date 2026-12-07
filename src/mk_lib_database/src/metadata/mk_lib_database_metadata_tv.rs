@@ -20,8 +20,8 @@ pub struct DBMetaTVShowList {
     pub mm_metadata_tvshow_guid: uuid::Uuid,
     pub mm_metadata_tvshow_name: String,
     pub mm_metadata_tvshow_name_alt: Option<String>,
-    pub air_date: serde_json::Value,
-    pub image_json: serde_json::Value,
+    pub air_date: Option<String>,
+    pub image_json: Option<String>,
 }
 
 pub async fn mk_lib_database_metadata_tv_read(
@@ -35,8 +35,8 @@ pub async fn mk_lib_database_metadata_tv_read(
             r#"select mm_metadata_tvshow_guid,
             mm_metadata_tvshow_name,
             mm_metadata_tvshow_name_alt,
-            mm_metadata_tvshow_json->'first_air_date' as air_date,
-            mm_metadata_tvshow_localimage_json->'Poster' as image_json
+            mm_metadata_tvshow_json->>'first_air_date' as air_date,
+            mm_metadata_tvshow_localimage_json->>'Poster' as image_json
             from mm_metadata_tvshow
             where (
                 ($1 = '#' AND left(lower(mm_metadata_tvshow_name), 1) !~ '^[a-z0-9]$')
@@ -55,7 +55,7 @@ pub async fn mk_lib_database_metadata_tv_read(
         .await
     } else {
         sqlx::query_as(
-            r#"select mm_metadata_tvshow_guid, mm_metadata_tvshow_name, mm_metadata_tvshow_name_alt, mm_metadata_tvshow_json->'first_air_date' as air_date, mm_metadata_tvshow_localimage_json->'Poster' as image_json from mm_metadata_tvshow order by LOWER(mm_metadata_tvshow_name), mm_metadata_tvshow_json->'first_air_date' offset $1 limit $2"#,
+            r#"select mm_metadata_tvshow_guid, mm_metadata_tvshow_name, mm_metadata_tvshow_name_alt, mm_metadata_tvshow_json->>'first_air_date' as air_date, mm_metadata_tvshow_localimage_json->>'Poster' as image_json from mm_metadata_tvshow order by LOWER(mm_metadata_tvshow_name), mm_metadata_tvshow_json->'first_air_date' offset $1 limit $2"#,
         )
         .bind(offset)
         .bind(limit)
@@ -130,6 +130,38 @@ pub async fn mk_lib_database_metadata_tv_guid_by_tmdb(
     .fetch_optional(sqlx_pool)
     .await?;
     Ok(row.map(|row| row.0))
+}
+
+/// One local TV show metadata row for the person "As seen in" credit cards:
+/// the TMDB id used to match the credit, the guid for the detail link, the
+/// display name, and the local poster path (NULL when the show has none).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaTVShowCardByTmdb {
+    pub mm_metadata_media_tvshow_id: i32,
+    pub mm_metadata_tvshow_guid: Uuid,
+    pub mm_metadata_tvshow_name: String,
+    pub poster: Option<String>,
+}
+
+/// Local TV metadata for a batch of TMDB ids, as returned by the person
+/// credit resolution (their TMDB `combined_credits` reference movies/TV by
+/// id). Backed by the btree index `mm_metadata_media_tvshow_id_idx`; an
+/// empty id list simply matches nothing.
+pub async fn mk_lib_database_metadata_tv_cards_by_tmdb_ids(
+    sqlx_pool: &sqlx::PgPool,
+    media_ids: &[i32],
+) -> Result<Vec<DBMetaTVShowCardByTmdb>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_media_tvshow_id,
+                  mm_metadata_tvshow_guid,
+                  coalesce(mm_metadata_tvshow_name, '') as mm_metadata_tvshow_name,
+                  mm_metadata_tvshow_localimage_json->>'Poster' as poster
+           from mm_metadata_tvshow
+           where mm_metadata_media_tvshow_id = any($1)"#,
+    )
+    .bind(media_ids)
+    .fetch_all(sqlx_pool)
+    .await
 }
 
 /// Ensure the user has a status row for this TV show.

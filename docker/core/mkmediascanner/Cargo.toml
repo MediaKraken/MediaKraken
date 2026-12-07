@@ -18,12 +18,12 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.288", registry = "kellnr" }
-mk_lib_database = { version = "0.0.324", registry = "kellnr" }
-mk_lib_hash = { version = "0.0.291", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.289", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.293", registry = "kellnr" }
-mk_lib_share = { version = "0.0.297", registry = "kellnr" }
+mk_lib_common = { version = "0.0.290", registry = "kellnr" }
+mk_lib_database = { version = "0.0.326", registry = "kellnr" }
+mk_lib_hash = { version = "0.0.293", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.291", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.295", registry = "kellnr" }
+mk_lib_share = { version = "0.0.299", registry = "kellnr" }
 
 amqprs = "2.1.3"
 chrono = { version = "0.4.45", features = ["serde"] }

@@ -152,19 +152,23 @@ function firstVariantUrl(masterBody as string, masterUrl as string) as string
     lines = masterBody.Split(Chr(10))
     for i = 0 to lines.Count() - 2
         line = lines[i].Trim()
-        if Left(line, 18) = "#EXT-X-STREAM-INF" then
+        ' "#EXT-X-STREAM-INF" is exactly 17 characters; a longer Left()
+        ' would include the ":" and never match.
+        if Left(line, 17) = "#EXT-X-STREAM-INF" then
             candidate = lines[i + 1].Trim()
             if candidate = "" then exit for
             if Left(candidate, 7) = "http://" or Left(candidate, 8) = "https://" then
                 return candidate
             end if
             ' Relative URI: resolve against the master URL's directory.
-            pos = 0
+            ' The variable must not be named "pos": Pos is a BrightScript
+            ' reserved word and the compiler rejects it as an identifier.
+            lastSlash = 0
             for j = 1 to masterUrl.Len()
-                if masterUrl.Mid(j, 1) = "/" then pos = j
+                if masterUrl.Mid(j, 1) = "/" then lastSlash = j
             end for
-            if pos = 0 then return ""
-            return masterUrl.Left(pos) + candidate
+            if lastSlash = 0 then return ""
+            return masterUrl.Left(lastSlash) + candidate
         end if
     end for
     return ""

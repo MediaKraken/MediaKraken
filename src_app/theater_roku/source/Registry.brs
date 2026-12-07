@@ -19,7 +19,7 @@ end function
 function MK_DefaultServerUrl() as string
     ' Override at sideload time by writing the "ServerUrl" registry key, or
     ' edit this fallback for a fixed deployment.
-    return "http://mediakraken.local:8080"
+    return "https://mk.mediakraken.media"
 end function
 
 function MK_GetServerUrl() as string

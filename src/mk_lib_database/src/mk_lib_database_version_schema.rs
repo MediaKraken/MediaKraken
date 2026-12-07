@@ -1422,6 +1422,63 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 89).await?;
     }
 
+    if version_no < 90 {
+        // Backfill: users created before mk_lib_database_user_insert granted
+        // permissions have no mm_axum_user_permissions row at all, so every
+        // rights-protected page 401'd for them. Grant User::View to every
+        // existing non-anonymous user missing it (idempotent; the guest row
+        // is anonymous and untouched).
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"insert into mm_axum_user_permissions (user_id, token)
+               select u.id, 'User::View'
+               from mm_axum_users u
+               where u.anonymous = false
+                 and not exists (
+                     select 1 from mm_axum_user_permissions p
+                     where p.user_id = u.id and p.token = 'User::View'
+                 );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 90).await?;
+    }
+
+    if version_no < 91 {
+        // OpenLibrary browse: order works alphabetically by unaccented,
+        // lowercased title with a deterministic `key` tiebreaker. The
+        // composite btree index keeps deep offset pagination fast; the
+        // per-request count(*) is dropped by the caller (fetch limit+1
+        // instead). `immutable_unaccent` is the standard IMMUTABLE wrapper
+        // around the unaccent extension's C entry point (it already exists
+        // in the live schema; CREATE OR REPLACE keeps fresh databases
+        // working). Index build is one-time and read-only w.r.t. rows.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(r#"CREATE EXTENSION IF NOT EXISTS unaccent;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(
+            r#"CREATE OR REPLACE FUNCTION public.immutable_unaccent(regdictionary, text)
+               RETURNS text
+               LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+               AS '$libdir/unaccent', 'unaccent_dict';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_openlib_work_title_sort_idx
+               ON public.mm_openlib_work (
+                   lower(public.immutable_unaccent('unaccent'::regdictionary, data->>'title')),
+                   key
+               );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 91).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

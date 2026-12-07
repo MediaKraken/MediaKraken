@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_image"
-version = "0.0.288"
+version = "0.0.290"
 dependencies = [
  "image",
  "tokio",

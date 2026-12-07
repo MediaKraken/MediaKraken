@@ -103,34 +103,36 @@ pub async fn user_inter_openlibrary(
     // (`type`, `key`, `revision`, `last_modified`, `data`); the
     // `mm_openlib_work_id`/`mm_openlib_work_json` columns from the
     // `CREATE TABLE IF NOT EXISTS` migration were never created because
-    // the table pre-existed. Order by the indexed `key` column.
+    // the table pre-existed. Ordered by unaccented lowercased title with a
+    // `key` tiebreaker (index `mm_openlib_work_title_sort_idx`, v91).
+    // Fetch one row past the page to detect a next page instead of running
+    // a count(*) over the whole mirror on every request.
     let db_offset = (page - 1) * PAGE_SIZE;
     let rows_result =
         mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::
-            mk_lib_database_metadata_openlib_legacy_browse(&state.sqlx_pool_ro, db_offset, PAGE_SIZE)
-                .await;
+            mk_lib_database_metadata_openlib_legacy_browse(
+                &state.sqlx_pool_ro,
+                db_offset,
+                PAGE_SIZE + 1,
+            )
+            .await;
 
-    let count_result =
-        mk_lib_database::database_metadata::mk_lib_database_metadata_openlib::
-            mk_lib_database_metadata_openlib_legacy_count(&state.sqlx_pool_ro)
-                .await;
-
-    let (rows, total_count) = match (rows_result, count_result) {
-        (Ok(rows), Ok(total_count)) => (rows, total_count),
-        (Err(error), _) => {
+    let rows = match rows_result {
+        Ok(rows) => rows,
+        Err(error) => {
             tracing::error!(%error, "openlibrary browse query failed");
             return render_500(current_user.is_authenticated());
         }
-        (_, Err(error)) => {
-            tracing::error!(%error, "openlibrary browse count query failed");
-            return render_500(current_user.is_authenticated());
-        }
     };
+    let has_next = rows.len() as i64 > PAGE_SIZE;
 
-    let items: Vec<OpenLibraryBrowseItem> = rows.iter().map(map_work_to_browse_item).collect();
+    let items: Vec<OpenLibraryBrowseItem> = rows
+        .iter()
+        .take(PAGE_SIZE as usize)
+        .map(map_work_to_browse_item)
+        .collect();
     let has_items = !items.is_empty();
     let has_prev = page > 1;
-    let has_next = db_offset + PAGE_SIZE < total_count;
 
     let template = TemplateOpenLibraryBrowse {
         is_admin: current_user.is_authenticated()

@@ -317,6 +317,38 @@ pub async fn mk_lib_database_metadata_movie_guid_by_tmdb(
     Ok(row.map(|row| row.0))
 }
 
+/// One local movie metadata row for the person "As seen in" credit cards:
+/// the TMDB id used to match the credit, the guid for the detail link, the
+/// display name, and the local poster path (NULL when the show has none).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaMovieCardByTmdb {
+    pub mm_metadata_movie_media_id: i32,
+    pub mm_metadata_movie_guid: uuid::Uuid,
+    pub mm_metadata_movie_name: String,
+    pub poster: Option<String>,
+}
+
+/// Local movie metadata for a batch of TMDB ids, as returned by the person
+/// credit resolution (their TMDB `combined_credits` reference movies/TV by
+/// id). Backed by the btree index `mm_metadata_movie_ndx_media_id`; an
+/// empty id list simply matches nothing.
+pub async fn mk_lib_database_metadata_movie_cards_by_tmdb_ids(
+    sqlx_pool: &sqlx::PgPool,
+    media_ids: &[i32],
+) -> Result<Vec<DBMetaMovieCardByTmdb>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_metadata_movie_media_id,
+                  mm_metadata_movie_guid,
+                  coalesce(mm_metadata_movie_name, '') as mm_metadata_movie_name,
+                  mm_metadata_movie_localimage_json->>'Poster' as poster
+           from mm_metadata_movie
+           where mm_metadata_movie_media_id = any($1)"#,
+    )
+    .bind(media_ids)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMetaMovieDetail {
     pub mm_metadata_movie_guid: uuid::Uuid,

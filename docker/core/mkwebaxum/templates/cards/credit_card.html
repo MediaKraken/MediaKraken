@@ -1,0 +1,40 @@
+{#
+  One "As seen in" credit card (person detail page). Expects `credit` from
+  the enclosing loop: AsSeenCreditCard { guid, detail_url, name, date,
+  role, poster }. Styled after the TV metadata list cards; poster paths are
+  local (served under /metadata) and fall back to the missing-poster icon.
+#}
+<li
+    class="group relative overflow-hidden rounded-xl border border-transparent bg-white shadow-sm transition-all duration-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
+    <a href="{{ credit.detail_url }}" class="block h-full">
+        <div
+            class="relative aspect-[2/3] overflow-hidden rounded-t-xl bg-zinc-200 dark:bg-zinc-800">
+            {% if let Some(img) = credit.poster %}{% if !img.is_empty() %}
+            <img src="/metadata{{ img }}"
+                alt="Poster for {{ credit.name }}"
+                loading="lazy" decoding="async" width="200" height="300"
+                class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+            {% else %}
+            <img src="/static/image/missing_icon.jpg"
+                alt="Missing poster for {{ credit.name }}"
+                loading="lazy" decoding="async" width="200" height="300"
+                class="h-full w-full object-cover" />
+            {% endif %}{% else %}
+            <img src="/static/image/missing_icon.jpg"
+                alt="Missing poster for {{ credit.name }}"
+                loading="lazy" decoding="async" width="200" height="300"
+                class="h-full w-full object-cover" />
+            {% endif %}
+        </div>
+        <div class="space-y-1 p-3">
+            <h4 class="text-sm font-bold leading-tight text-zinc-900 line-clamp-2 dark:text-zinc-100">
+                {{ credit.name }}{{ credit.date|year_suffix }}
+            </h4>
+            {% if credit.role != "" %}
+            <p class="text-[11px] italic text-zinc-500 line-clamp-2 dark:text-zinc-400">
+                {{ credit.role }}
+            </p>
+            {% endif %}
+        </div>
+    </a>
+</li>

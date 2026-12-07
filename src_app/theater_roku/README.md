@@ -45,7 +45,7 @@ or `make` arguments.
 On first launch the channel reads the `ServerUrl` value from the
 `MediaKraken` registry section. If unset, it falls back to the value returned
 by `MK_DefaultServerUrl()` in `source/Registry.brs`
-(`http://mediakraken.local:8080`).
+(`https://mk.mediakraken.media`).
 
 To change the server URL press the `*` (Options) button on the categories or
 movies screen and enter a new URL in the keyboard dialog. The value is

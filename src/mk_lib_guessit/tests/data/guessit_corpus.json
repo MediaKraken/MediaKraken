@@ -1,0 +1,1075 @@
+[
+ {
+  "filename": "The.Matrix.1999.1080p.BluRay.x264-GRP.mkv",
+  "guessit": {
+   "title": "The Matrix",
+   "year": 1999,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GRP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "The.Matrix.1999.2160p.BluRay.x265.10bit.HDR.TrueHD.7.1.Atmos-GROUP.mkv",
+  "guessit": {
+   "title": "The Matrix",
+   "year": 1999,
+   "screen_size": "2160p",
+   "source": "Ultra HD Blu-ray",
+   "video_codec": "H.265",
+   "color_depth": "10-bit",
+   "other": "HDR10",
+   "audio_codec": [
+    "Dolby TrueHD",
+    "Dolby Atmos"
+   ],
+   "audio_channels": "7.1",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "movie.name.2020.720p.web.h264-eztv.mkv",
+  "guessit": {
+   "title": "movie name",
+   "year": 2020,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "eztv",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Big.Buck.Hunters.2008.1080p.BluRay.x264-Fiend.mkv",
+  "guessit": {
+   "title": "Big Buck Hunters",
+   "year": 2008,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "Fiend",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Inception.2010.1080p.BluRay.DTS.x264-VHS.mkv",
+  "guessit": {
+   "title": "Inception",
+   "year": 2010,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "audio_codec": "DTS",
+   "video_codec": "H.264",
+   "release_group": "VHS",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2010.DVDRip.XviD-GROUP.avi",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2010,
+   "source": "DVD",
+   "other": "Rip",
+   "video_codec": "Xvid",
+   "release_group": "GROUP",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.1995.DVDRip.AC3.XviD-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 1995,
+   "source": "DVD",
+   "other": "Rip",
+   "audio_codec": "Dolby Digital",
+   "video_codec": "Xvid",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.x264-GRP.part1.rar",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GRP",
+   "part": 1,
+   "container": "rar",
+   "mimetype": "application/vnd.rar",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.x264-GRP.cd1.bin",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "cd": 1,
+   "mimetype": "application/octet-stream",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.AVC.DTS-HD.MA.5.1-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "video_profile": "Advanced Video Codec High Definition",
+   "audio_codec": "DTS-HD",
+   "audio_profile": "Master Audio",
+   "audio_channels": "5.1",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.Remux.AVC.DTS-HD.MA.7.1-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "other": "Remux",
+   "video_codec": "H.264",
+   "video_profile": "Advanced Video Codec High Definition",
+   "audio_codec": "DTS-HD",
+   "audio_profile": "Master Audio",
+   "audio_channels": "7.1",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.2160p.WEB-DL.DV.HDR.DDP5.1.x265-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "2160p",
+   "source": "Web",
+   "other": [
+    "Dolby Vision",
+    "HDR10"
+   ],
+   "audio_codec": "Dolby Digital Plus",
+   "audio_channels": "5.1",
+   "video_codec": "H.265",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.NF.WEB-DL.DDP5.1.H.264-PUB.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "streaming_service": "Netflix",
+   "source": "Web",
+   "audio_codec": "Dolby Digital Plus",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "PUB",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.WEB-DL.DD5.1.H264-FGT.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Web",
+   "audio_codec": "Dolby Digital",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "FGT",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.WEB-DL.AAC2.0.H.264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Web",
+   "audio_codec": "AAC",
+   "audio_channels": "2.0",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.PROPER.720p.WEBRip.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": [
+    "Proper",
+    "Rip"
+   ],
+   "proper_count": 1,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.REPACK.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": "Proper",
+   "proper_count": 1,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.EXTENDED.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "edition": "Extended",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.iNTERNAL.1080p.WEB.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": "Internal",
+   "screen_size": "1080p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.1985.REMASTERED.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 1985,
+   "edition": "Remastered",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "The.Lord.of.the.Rings.The.Fellowship.of.the.Ring.Extended.2001.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "The Lord of the Rings The Fellowship of the Ring",
+   "edition": "Extended",
+   "year": 2001,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "The.Hobbit.An.Unexpected.Journey.2012.EXTENDED.1080p.BluRay.DTS.x264-GRP.mkv",
+  "guessit": {
+   "title": "The Hobbit An Unexpected Journey",
+   "year": 2012,
+   "edition": "Extended",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "audio_codec": "DTS",
+   "video_codec": "H.264",
+   "release_group": "GRP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Interstellar.2014.1080p.BluRay.x265.DDP5.1.Atmos-GROUP.mkv",
+  "guessit": {
+   "title": "Interstellar",
+   "year": 2014,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.265",
+   "audio_codec": [
+    "Dolby Digital Plus",
+    "Dolby Atmos"
+   ],
+   "audio_channels": "5.1",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Ocean's.Thirteen.2007.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Ocean's Thirteen",
+   "year": 2007,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "300.Rise.of.an.Empire.2011.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "300 Rise of an Empire",
+   "year": 2011,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Battlestar.Galactica.2003.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Battlestar Galactica",
+   "year": 2003,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.x264-GRP[EtHD].mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GRP[EtHD]",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.3D.H-SBS.1080p.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": [
+    "3D",
+    "Half Side By Side"
+   ],
+   "screen_size": "1080p",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.720p.HDTV.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "720p",
+   "source": "HDTV",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "show.s01e01.720p.bluray.x264-group",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": 1,
+   "screen_size": "720p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "group",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Movie Name (2020) [1080p] [WEB-DL] [x264].mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "movie.name.2020.1080p.bluray.x264-distortion.mkv",
+  "guessit": {
+   "title": "movie name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "distortion",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.DVDRip.XviD-GRP.avi",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "source": "DVD",
+   "other": "Rip",
+   "video_codec": "Xvid",
+   "release_group": "GRP",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.HDRip.XviD-MoviX.avi",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": [
+    "HD",
+    "Rip"
+   ],
+   "video_codec": "Xvid",
+   "release_group": "MoviX",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.BDRip.XviD-ViP3R.avi",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "source": "Blu-ray",
+   "other": "Rip",
+   "video_codec": "Xvid",
+   "release_group": "ViP3R",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.DTS-HD.MA.5.1.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "audio_codec": "DTS-HD",
+   "audio_profile": "Master Audio",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.480p.DVDrip.XviD-GROUP.avi",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "480p",
+   "source": "DVD",
+   "other": "Rip",
+   "video_codec": "Xvid",
+   "release_group": "GROUP",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.x264-VETO.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "VETO",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E01E02.1080p.AMZN.WEBRip.DDP5.1.x264-NTb.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": [
+    1,
+    2
+   ],
+   "screen_size": "1080p",
+   "streaming_service": "Amazon Prime",
+   "source": "Web",
+   "other": "Rip",
+   "audio_codec": "Dolby Digital Plus",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "NTb",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.Season 2 Episode 5 HDTV x264-GROUP.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 2,
+   "episode": 5,
+   "source": "HDTV",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show - 05x02 - Episode Name.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 5,
+   "episode": 2,
+   "episode_title": "Episode Name",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01.COMPLETE.720p.WEB-DL.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "other": "Complete",
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Battlestar.Galactica.S01.720p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Battlestar Galactica",
+   "season": 1,
+   "screen_size": "720p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "show.s01e01.repack.720p.web.h264-group.mkv",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": 1,
+   "other": "Proper",
+   "proper_count": 1,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "group",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.GERMAN.1080p.WEB-DL.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "language": "de",
+   "screen_size": "1080p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "show.s01e01.720p.HDTV.x264-GROUP.mkv",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": 1,
+   "screen_size": "720p",
+   "source": "HDTV",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "show.s01e01.hdtv.xvid-fqm.avi",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": 1,
+   "source": "HDTV",
+   "video_codec": "Xvid",
+   "release_group": "fqm",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "show.s01e01.720p.webrip.x264-aac.mkv",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": 1,
+   "screen_size": "720p",
+   "source": "Web",
+   "other": "Rip",
+   "video_codec": "H.264",
+   "release_group": "aac",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E01.Part.1.720p.WEB-DL.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 1,
+   "part": 1,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "The.Walking.Dead.S01E01.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb.mkv",
+  "guessit": {
+   "title": "The Walking Dead",
+   "season": 1,
+   "episode": 1,
+   "screen_size": "1080p",
+   "streaming_service": "Amazon Prime",
+   "source": "Web",
+   "audio_codec": "Dolby Digital Plus",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "NTb",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "show.s01e01e02e03.720p.web-dl.x264-group.mkv",
+  "guessit": {
+   "title": "show",
+   "season": 1,
+   "episode": [
+    1,
+    2,
+    3
+   ],
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "group",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-PUB.mkv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "1080p",
+   "source": "Web",
+   "audio_codec": "Dolby Digital Plus",
+   "audio_channels": "5.1",
+   "video_codec": "H.264",
+   "release_group": "PUB",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Anime.Series - 05 [1080p].mkv",
+  "guessit": {
+   "title": "Anime Series",
+   "episode": 5,
+   "screen_size": "1080p",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Anime.Series - 05v2 [Group] [1080p].mkv",
+  "guessit": {
+   "title": "Anime Series",
+   "episode": 5,
+   "version": 2,
+   "release_group": "Group",
+   "screen_size": "1080p",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "[SubGroup] Show Name - 05 [1080p].mkv",
+  "guessit": {
+   "release_group": "SubGroup",
+   "title": "Show Name",
+   "episode": 5,
+   "screen_size": "1080p",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "[SubGroup] Anime Title S01E05 [1080p].mkv",
+  "guessit": {
+   "release_group": "SubGroup",
+   "title": "Anime Title",
+   "season": 1,
+   "episode": 5,
+   "screen_size": "1080p",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Some.Random.File.txt",
+  "guessit": {
+   "title": "Some Random File txt",
+   "mimetype": "text/plain",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "",
+  "guessit": {
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "no_extension_file",
+  "guessit": {
+   "title": "no extension file",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.x264-GRP.mkv.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GRP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "movie.name.2020.1080p.bluray.x264-group.nfo",
+  "guessit": {
+   "title": "movie name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "group",
+   "container": "nfo",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.mp4",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mp4",
+   "mimetype": "video/mp4",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.avi",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "avi",
+   "mimetype": "video/x-msvideo",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.mov",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mov",
+   "mimetype": "video/quicktime",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.wmv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "wmv",
+   "mimetype": "video/x-ms-wmv",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.flv",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "flv",
+   "mimetype": "video/x-flv",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Show.S01E02.720p.WEB-DL.x264-GROUP.ts",
+  "guessit": {
+   "title": "Show",
+   "season": 1,
+   "episode": 2,
+   "screen_size": "720p",
+   "source": "Web",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "ts",
+   "mimetype": "text/vnd.trolltech.linguist",
+   "type": "episode"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.MULTi.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "language": "mul",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.FRENCH.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "language": "fr",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.DUAL.AUDIO.1080p.BluRay.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "other": "Dual Audio",
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ },
+ {
+  "filename": "Movie.Name.2020.1080p.BluRay.Dual.Audio.x264-GROUP.mkv",
+  "guessit": {
+   "title": "Movie Name",
+   "year": 2020,
+   "screen_size": "1080p",
+   "source": "Blu-ray",
+   "other": "Dual Audio",
+   "video_codec": "H.264",
+   "release_group": "GROUP",
+   "container": "mkv",
+   "mimetype": "video/matroska",
+   "type": "movie"
+  }
+ }
+]

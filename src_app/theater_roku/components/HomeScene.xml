@@ -53,13 +53,12 @@
             <MarkupGrid
                 id="categoriesGrid"
                 translation="[120, 220]"
+                itemComponentName="CategoryTile"
                 itemSize="[260, 260]"
                 itemSpacing="[24, 24]"
                 numColumns="6"
                 numRows="2"
-                drawFocusFeedback="true">
-                <itemComponentName>CategoryTile</itemComponentName>
-            </MarkupGrid>
+                drawFocusFeedback="true" />
         </Group>
 
         <!-- Movie view: poster grid of the selected category. -->
@@ -94,11 +93,12 @@
                 height="1080" />
             <Group id="playbackBusy" visible="false">
                 <Rectangle color="0xB0000000" width="1920" height="1080" />
-                <Spinner
+                <!-- No width/height fields: this firmware's BusySpinner
+                     sizes itself from the bitmap (80x80); setting them warns. -->
+                <BusySpinner
                     id="playbackSpinner"
-                    translation="[920, 470]"
-                    width="80"
-                    height="80" />
+                    uri="pkg:/images/spinner.png"
+                    translation="[920, 470]" />
                 <Label
                     id="playbackLabel"
                     translation="[660, 590]"

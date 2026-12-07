@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_compression"
-version = "0.0.287"
+version = "0.0.289"
 edition = "2024"
 
 [profile.release]

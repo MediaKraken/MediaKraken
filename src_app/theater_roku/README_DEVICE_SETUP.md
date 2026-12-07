@@ -16,7 +16,12 @@
 
 
 2. Sideload the AppOnce the TV reboots:
-On your computer, open a browser and go to http://192.168.1.189.
+On your computer, open a browser and go to http://192.168.1.189
 Log in with:Username: rokudev
 Password: (the password you just created)
 Click Upload, select your app .zip file, and click Install.
+
+
+
+# debug
+telnet 192.168.1.189 8085

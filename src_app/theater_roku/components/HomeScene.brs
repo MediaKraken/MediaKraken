@@ -59,6 +59,10 @@ sub init()
     ' -1 means the dialog was dismissed with Back/Home instead of a button.
     m.loginUserChoice = -1
     m.loginUserText = ""
+    ' True while the username dialog hands off to the password dialog: the
+    ' hand-off runs in the button handler (see onLoginUserButton), so the
+    ' wasClosed observer must not repeat it.
+    m.loginHandoff = false
     m.loginPassChoice = -1
     m.loginPassText = ""
     m.serverChoice = -1
@@ -84,6 +88,10 @@ sub init()
     else
         showCategories()
     end if
+
+    ' Temporary diagnostics (remove once the login flow is verified): these
+    ' prints land in the debug console (telnet 8085), never on screen.
+    print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
 ' ---------------------------------------------------------------- views ---
@@ -330,6 +338,7 @@ sub showLoginUserDialog()
     dlg.observeField("wasClosed", "onLoginUserClosed")
     m.loginUserDialog = dlg
     m.top.dialog = dlg
+    print("MK-DBG: username dialog shown")
 end sub
 
 sub onLoginUserButton()
@@ -337,16 +346,33 @@ sub onLoginUserButton()
     if dlg = invalid then return
     m.loginUserChoice = dlg.buttonSelected
     if m.loginUserChoice = 0 then m.loginUserText = dlg.text
-    dlg.close = true
+    print("MK-DBG: user button choice=" + m.loginUserChoice.toStr() + " textlen=" + m.loginUserText.Len().toStr())
+    if m.loginUserChoice = 0 and m.loginUserText <> ""
+        ' Hand off to the password dialog now, while this dialog is still
+        ' open: setting the scene's dialog field displays the new dialog and
+        ' the runtime auto-closes this one. Handing off from wasClosed
+        ' instead never displayed on device - the closing dialog's teardown
+        ' clears the dialog field after the set (the password dialog was
+        ' assigned, then wiped, and keys fell through to the scene).
+        m.loginHandoff = true
+        showLoginPassDialog()
+    else
+        dlg.close = true
+    end if
 end sub
 
 sub onLoginUserClosed()
     choice = m.loginUserChoice
     m.loginUserChoice = -1
     m.loginUserDialog = invalid
-    if choice = 0 and m.loginUserText <> ""
-        showLoginPassDialog()
-    else if choice = 0
+    print("MK-DBG: user dialog closed choice=" + choice.toStr())
+    if m.loginHandoff
+        ' Auto-closed by the password dialog replacement; the hand-off
+        ' already ran in onLoginUserButton.
+        m.loginHandoff = false
+        return
+    end if
+    if choice = 0
         m.loginStatus.text = "The username is empty. Press OK to try again."
     end if
     ' Cancel or Back: stay on the login view (OK restarts, Back exits).
@@ -357,13 +383,23 @@ sub showLoginPassDialog()
     dlg.title = "Sign in"
     dlg.message = "Enter the password for " + m.loginUserText
     dlg.buttons = ["Sign in", "Cancel"]
-    ' Mask the entry: the legacy KeyboardDialog hides input through the
-    ' secureMode flag of the TextEditBox inside its Keyboard node.
-    dlg.keyboard.textEditBox.secureMode = true
     dlg.observeField("buttonSelected", "onLoginPassButton")
     dlg.observeField("wasClosed", "onLoginPassClosed")
     m.loginPassDialog = dlg
     m.top.dialog = dlg
+    ' Mask the entry via the secureMode flag of the TextEditBox inside the
+    ' dialog's internal Keyboard node. Set it only AFTER the dialog is
+    ' displayed and guard the access: the internal Keyboard/TextEditBox may
+    ' not exist until the dialog is shown, and touching them earlier aborts
+    ' this hand-off (the password dialog then never appears). Worst case
+    ' without the mask the typed password is briefly visible - preferable
+    ' to a dead login flow.
+    kb = dlg.keyboard
+    if kb <> invalid
+        teb = kb.textEditBox
+        if teb <> invalid then teb.secureMode = true
+    end if
+    print("MK-DBG: pass dialog shown keyboard=" + (dlg.keyboard <> invalid).toStr())
 end sub
 
 sub onLoginPassButton()
@@ -371,6 +407,7 @@ sub onLoginPassButton()
     if dlg = invalid then return
     m.loginPassChoice = dlg.buttonSelected
     if m.loginPassChoice = 0 then m.loginPassText = dlg.text
+    print("MK-DBG: pass button choice=" + m.loginPassChoice.toStr())
     dlg.close = true
 end sub
 
@@ -380,6 +417,7 @@ sub onLoginPassClosed()
     password = m.loginPassText
     m.loginPassText = ""
     m.loginPassDialog = invalid
+    print("MK-DBG: pass dialog closed choice=" + choice.toStr() + " pwlen=" + password.Len().toStr())
     if choice = 0 and password <> ""
         runLoginTask(m.loginUserText, password)
     else if choice = 0
@@ -389,6 +427,7 @@ end sub
 
 sub runLoginTask(username as string, password as string)
     if m.loginTask <> invalid and m.loginTask.state = "run" then return
+    print("MK-DBG: login task starting")
     m.loginStatus.text = "Signing in..."
     task = CreateObject("roSGNode", "LoginTask")
     task.serverUrl = MK_GetServerUrl()
@@ -405,6 +444,7 @@ sub onLoginResult()
     result = task.result
     if result = invalid then return
     m.loginTask = invalid
+    print("MK-DBG: login result ok=" + result.ok.toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
 
     if result.ok and result.cookie <> ""
         MK_SaveSessionCookie(result.cookie)
@@ -447,28 +487,35 @@ sub onErrorButton()
     dlg = m.errorDialog
     if dlg = invalid then return
     m.errorChoice = dlg.buttonSelected
-    dlg.close = true
-end sub
-
-sub onErrorClosed()
     action = m.errorAction
-    m.errorChoice = -1
-    m.errorAction = ""
-    m.errorDialog = invalid
     if action = "login-retry" or action = "relogin"
+        ' Hand off to the login view now, while this dialog is still open
+        ' (same race reason as onLoginUserButton: a hand-off from wasClosed
+        ' gets wiped by the closing dialog's teardown). Showing the username
+        ' dialog auto-closes this one.
         if action = "relogin"
             MK_ClearSessionCookie()
             m.cookie = ""
         end if
         showLogin()
         showLoginUserDialog()
+    else
+        dlg.close = true
     end if
+end sub
+
+sub onErrorClosed()
+    m.errorChoice = -1
+    m.errorAction = ""
+    m.errorDialog = invalid
+    ' The login-retry/relogin hand-off already ran in onErrorButton; this
+    ' only fires from the auto-close (or a Back/Home dismissal).
 end sub
 
 sub showServerDialog()
     dlg = CreateObject("roSGNode", "KeyboardDialog")
     dlg.title = "MediaKraken server URL"
-    dlg.message = "Server base URL, e.g. http://mediakraken.local:8080"
+    dlg.message = "Server base URL, e.g. https://mk.mediakraken.media"
     dlg.text = MK_GetServerUrl()
     dlg.buttons = ["Save", "Cancel"]
     dlg.observeField("buttonSelected", "onServerButton")
@@ -482,14 +529,10 @@ sub onServerButton()
     if dlg = invalid then return
     m.serverChoice = dlg.buttonSelected
     if m.serverChoice = 0 then m.serverText = dlg.text
-    dlg.close = true
-end sub
-
-sub onServerClosed()
-    choice = m.serverChoice
-    m.serverChoice = -1
-    m.serverDialog = invalid
-    if choice <> 0 then return
+    if m.serverChoice <> 0
+        dlg.close = true
+        return
+    end if
     url = m.serverText.Trim()
     m.serverText = ""
     if url.Left(7) <> "http://" and url.Left(8) <> "https://"
@@ -498,11 +541,18 @@ sub onServerClosed()
     end if
     MK_RegistryWrite("ServerUrl", url)
     ' The session cookie belongs to the old server; start over against the
-    ' new one.
+    ' new one. Hand off to the login view now, while this dialog is still
+    ' open (same race reason as onLoginUserButton); showing the username
+    ' dialog auto-closes this one.
     MK_ClearSessionCookie()
     m.cookie = ""
     showLogin()
     showLoginUserDialog()
+end sub
+
+sub onServerClosed()
+    m.serverChoice = -1
+    m.serverDialog = invalid
 end sub
 
 ' ------------------------------------------------------------ deep link ---
@@ -525,6 +575,7 @@ end sub
 ' the OK key is "OK"; the asterisk key is "options" on current firmware and
 ' "info" on older firmware, so both spellings are accepted.
 function onKeyEvent(key as string, press as boolean) as boolean
+    print("MK-DBG: key=" + key + " press=" + press.toStr() + " view=" + m.view)
     if not press then return false
     if key = "options" or key = "info"
         if m.view = "categories" or m.view = "movies"

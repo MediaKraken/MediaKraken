@@ -72,7 +72,6 @@ async fn fetch_json<T: for<'de> Deserialize<'de>>(url: String) -> Result<T, Box<
 
 async fn refresh_catalog(
     sqlx_pool_rw: &sqlx::PgPool,
-    sqlx_pool_ro: &sqlx::PgPool,
 ) -> Result<(), Box<dyn Error>> {
     let brands: Vec<ApiBrands> = fetch_json(format!("{IRDB_BASE_URL}/brands/")).await?;
 
@@ -144,7 +143,7 @@ async fn refresh_catalog(
                 let model_name = sanitize(&item_model.brand_model);
 
                 let device_count = match mk_lib_database::mk_lib_database_hardware_device::mk_lib_database_hardware_model_device_count_by_type(
-                    sqlx_pool_ro,
+                    sqlx_pool_rw,
                     brand_name.clone(),
                     type_name.clone(),
                     model_name.clone(),
@@ -237,7 +236,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     let mut success = false;
 
                     while !success && retry_count < MAX_RETRIES {
-                        match refresh_catalog(&sqlx_pool_rw, &sqlx_pool_ro).await {
+                        match refresh_catalog(&sqlx_pool_rw).await {
                             Ok(_) => {
                                 success = true;
                                 eprintln!("mkglobalcache: catalog refresh succeeded");

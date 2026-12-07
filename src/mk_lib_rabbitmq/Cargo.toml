@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_rabbitmq"
-version = "0.0.293"
+version = "0.0.295"
 edition = "2024"
 
 [profile.release]

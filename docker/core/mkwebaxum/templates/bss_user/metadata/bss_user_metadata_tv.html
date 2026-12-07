@@ -19,7 +19,7 @@
     <li class="group relative overflow-hidden rounded-xl border border-transparent bg-white shadow-sm transition-all duration-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
       <a href="/user/metadata/tv_detail/{{row_data.mm_metadata_tvshow_guid}}" class="block h-full">
         <div class="relative aspect-[2/3] overflow-hidden rounded-t-xl bg-zinc-200 dark:bg-zinc-800">
-          {% if row_data.image_json == "" %}
+          {% if let Some(img) = row_data.image_json %}{% if img.is_empty() %}
           <img
             src="/static/image/missing_icon.jpg"
             alt="Missing poster for {{ row_data.mm_metadata_tvshow_name }}"
@@ -30,19 +30,28 @@
             class="h-full w-full object-cover" />
           {% else %}
           <img
-            src="/metadata/{{row_data.image_json|unquote_json}}"
+            src="/metadata/{{ img }}"
             alt="Poster for {{ row_data.mm_metadata_tvshow_name }}"
             loading="lazy"
             decoding="async"
             width="200"
             height="300"
             class="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]" />
+          {% endif %}{% else %}
+          <img
+            src="/static/image/missing_icon.jpg"
+            alt="Missing poster for {{ row_data.mm_metadata_tvshow_name }}"
+            loading="lazy"
+            decoding="async"
+            width="200"
+            height="300"
+            class="h-full w-full object-cover" />
           {% endif %}
         </div>
 
         <div class="space-y-1 p-3">
           <h2 class="text-sm font-bold leading-tight text-zinc-900 line-clamp-2 dark:text-zinc-100">
-            {{ row_data.mm_metadata_tvshow_name }}{{ row_data.air_date|year_suffix }}
+            {{ row_data.mm_metadata_tvshow_name }}{% if let Some(d) = row_data.air_date %}{{ d|year_suffix }}{% endif %}
           </h2>
           {% if let Some(alt_name) = row_data.mm_metadata_tvshow_name_alt %}
             {% if alt_name != &row_data.mm_metadata_tvshow_name %}
@@ -52,7 +61,7 @@
             {% endif %}
           {% endif %}
           <p class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
-            First aired: {{ row_data.air_date|unquote_json }}
+            First aired: {% if let Some(d) = row_data.air_date %}{{ d }}{% else %}unknown{% endif %}
           </p>
         </div>
       </a>

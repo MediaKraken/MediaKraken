@@ -268,7 +268,12 @@ pub struct DBOpenLibraryWorkLegacy {
     pub mm_openlib_work_json: serde_json::Value,
 }
 
-/// Browse the legacy OpenLibrary work mirror, `key` ordered, paginated.
+/// Browse the legacy OpenLibrary work mirror, paginated, ordered
+/// alphabetically by unaccented lowercased title with `key` as a
+/// deterministic tiebreaker (works without a title sort last, by key).
+/// The ORDER BY matches the `mm_openlib_work_title_sort_idx` composite
+/// btree index expression exactly (migration v91) so the index supplies
+/// the ordering without a sort step.
 pub async fn mk_lib_database_metadata_openlib_legacy_browse(
     sqlx_pool: &sqlx::PgPool,
     offset: i64,
@@ -278,7 +283,7 @@ pub async fn mk_lib_database_metadata_openlib_legacy_browse(
         r#"select key as mm_openlib_work_id,
            coalesce(data, '{}'::jsonb) as mm_openlib_work_json
            from mm_openlib_work
-           order by key
+           order by lower(public.immutable_unaccent('unaccent'::regdictionary, data->>'title')), key
            offset $1 limit $2"#,
     )
     .bind(offset)
