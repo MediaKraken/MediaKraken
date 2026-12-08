@@ -233,42 +233,51 @@ pub async fn admin_library_media_scan(
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
+    // POST route (the library page triggers it via fetch): queueing a scan
+    // mutates state, so it sits behind the same-origin CSRF check.
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
-        [Method::GET],
+        [Method::POST],
         false,
     )
     .requires(Rights::any([Rights::permission("Admin::View")]))
     .validate(&current_user, &method, None)
     .await
     {
-        Redirect::to("/error/403?admin=true").into_response()
-    } else {
-        let (rabbit_connection, rabbit_channel) =
-            mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp")
-                .await
-                .unwrap();
-        // Collapse the publish result before the next await: the error type
-        // (Box<dyn std::error::Error>) is not Send and must not live across it.
-        let publish_ok = matches!(
-            mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
-                &rabbit_connection,
-                "mkmediascanner",
-                json!({"Type": "Library Scan"}).to_string(),
-            )
-            .await,
-            Ok(())
-        );
-        let _ = mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection)
-            .await;
-        if !publish_ok {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Unable to queue the media scan.",
-            )
-                .into_response();
-        }
-        Redirect::to("/admin/library").into_response()
+        return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
+    let (rabbit_connection, rabbit_channel) =
+        match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
+            Ok(connection) => connection,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to connect to the message queue.",
+                )
+                    .into_response();
+            }
+        };
+    // Collapse the publish result before the next await: the error type
+    // (Box<dyn std::error::Error>) is not Send and must not live across it.
+    let publish_ok = matches!(
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
+            &rabbit_connection,
+            "mkmediascanner",
+            json!({"Type": "Library Scan"}).to_string(),
+        )
+        .await,
+        Ok(())
+    );
+    let _ =
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection).await;
+    if !publish_ok {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Unable to queue the media scan.",
+        )
+            .into_response();
+    }
+    // The library page reloads on success.
+    StatusCode::NO_CONTENT.into_response()
 }
 
 pub async fn admin_library_share_add(
@@ -349,42 +358,51 @@ pub async fn admin_library_share_scan(
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
+    // POST route (the library page triggers it via fetch): queueing a scan
+    // mutates state, so it sits behind the same-origin CSRF check.
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
-        [Method::GET],
+        [Method::POST],
         false,
     )
     .requires(Rights::any([Rights::permission("Admin::View")]))
     .validate(&current_user, &method, None)
     .await
     {
-        Redirect::to("/error/403?admin=true").into_response()
-    } else {
-        let (rabbit_connection, rabbit_channel) =
-            mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp")
-                .await
-                .unwrap();
-        // Collapse the publish result before the next await: the error type
-        // (Box<dyn std::error::Error>) is not Send and must not live across it.
-        let publish_ok = matches!(
-            mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
-                &rabbit_connection,
-                "mksharescanner",
-                json!({"Type": "Share Scan", "Data": "192.168.1"}).to_string(),
-            )
-            .await,
-            Ok(())
-        );
-        let _ = mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection)
-            .await;
-        if !publish_ok {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "Unable to queue the share scan.",
-            )
-                .into_response();
-        }
-        Redirect::to("/admin/library").into_response()
+        return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
+    let (rabbit_connection, rabbit_channel) =
+        match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
+            Ok(connection) => connection,
+            Err(_) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to connect to the message queue.",
+                )
+                    .into_response();
+            }
+        };
+    // Collapse the publish result before the next await: the error type
+    // (Box<dyn std::error::Error>) is not Send and must not live across it.
+    let publish_ok = matches!(
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
+            &rabbit_connection,
+            "mksharescanner",
+            json!({"Type": "Share Scan", "Data": "192.168.1"}).to_string(),
+        )
+        .await,
+        Ok(())
+    );
+    let _ =
+        mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection).await;
+    if !publish_ok {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Unable to queue the share scan.",
+        )
+            .into_response();
+    }
+    // The library page reloads on success.
+    StatusCode::NO_CONTENT.into_response()
 }
 
 pub async fn admin_library_share_directories(
@@ -521,7 +539,7 @@ pub async fn admin_library_share_directories(
 
     let mut smb_command = Command::new("smbclient");
     smb_command
-        .arg(share_uri)
+        .arg(share_uri.clone())
         .arg("-g")
         .arg("-c")
         .arg(smb_commands.join(";"));
@@ -535,7 +553,12 @@ pub async fn admin_library_share_directories(
             .mm_share_auth_password
             .as_deref()
             .unwrap_or_default();
-        smb_command.arg("-U").arg(format!("{}%{}", user, pass));
+        // The password goes through the PASSWD environment variable, not
+        // `-U user%pass`: argv is world-readable via /proc on the host and
+        // smbclient only scrubs the process title after startup (a race).
+        // The env is readable only by the same user, and smbclient checks
+        // PASSWD whenever no password is given on the command line.
+        smb_command.arg("-U").arg(user).env("PASSWD", pass);
     } else {
         smb_command.arg("-N");
     }
@@ -544,7 +567,15 @@ pub async fn admin_library_share_directories(
         "message": "Running smbclient directory listing command",
         "module": module_path!(),
         "function": "admin_library_share_directories",
-        "payload": {"command": format!("{:?}", smb_command)},
+        // Log a credential-free summary: never the Command's Debug (it can
+        // include env, which now carries PASSWD). The share URI and the
+        // `cd`/`ls` script contain no secrets (the path was validated
+        // above).
+        "payload": {
+            "command": "smbclient",
+            "share_uri": share_uri,
+            "script": smb_commands.join(";"),
+        },
     }))
     .await
     {

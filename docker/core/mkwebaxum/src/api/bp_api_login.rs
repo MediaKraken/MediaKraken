@@ -22,7 +22,9 @@
 
 use crate::AppState;
 use crate::mk_lib_database;
-use crate::public::bp_login::{LoginInput, try_ad_login, verify_authy_token};
+use crate::public::bp_login::{
+    LoginInput, equalize_login_timing, try_ad_login, verify_authy_token,
+};
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -59,6 +61,10 @@ pub async fn api_login(
 
     // Active Directory fallback, identical to /public/login.
     if user_id <= 0 {
+        // Equalize miss-path timing exactly like /public/login: the DB
+        // verification skips crypt() for unknown usernames, so spend an
+        // equivalent bcrypt comparison before answering.
+        equalize_login_timing(&state.sqlx_pool_rw, &input_data.password).await;
         user_id = try_ad_login(
             &state.sqlx_pool_rw,
             &input_data.username,

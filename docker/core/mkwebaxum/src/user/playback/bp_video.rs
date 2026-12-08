@@ -669,7 +669,7 @@ pub async fn user_playback_hls_start(
     // when MKWEBAPP_SIGNING_KEY is unset.
     if let Some(key) = state.hls_token_key.as_ref() {
         let selection = hls_selection_label(audio_track, subtitle_track);
-        let expiry = Utc::now().timestamp() + hls_token::TTL_SECS;
+        let expiry = Utc::now().timestamp() + state.hls_token_ttl_secs;
         let token = hls_token::sign(key, media_guid, &selection, expiry);
         body["playlist_url"] = json!(format!(
             "/user/playback/hls/{media_guid}/{selection}/master.m3u8?token={token}"

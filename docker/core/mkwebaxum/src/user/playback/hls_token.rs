@@ -12,18 +12,23 @@
 //! - `sig` = HMAC-SHA256(key, payload_bytes),
 //! - both parts are lowercase hex and joined by a single `.`.
 //!
-//! The key is the raw bytes of `MKWEBAPP_SIGNING_KEY` (>= 32 bytes); when
-//! that variable is unset or short the feature is disabled and no token is
-//! ever issued or accepted. Verification is constant-time (ring's
-//! `hmac::verify`) and re-binds the claims to the request — the media guid,
-//! the selection label, and the expiry — so a token minted for one title or
-//! track selection cannot be replayed against another.
+//! The key is derived from `MKWEBAPP_SIGNING_KEY` (>= 32 bytes) with domain
+//! separation — SHA-256 over `mkwebaxum:hls-token:` plus the secret, see
+//! `load_hls_token_key` in the crate root — so it is distinct from the
+//! session signing key and the linked-server password key derived from the
+//! same secret. When that variable is unset or short the feature is disabled
+//! and no token is ever issued or accepted. Verification is constant-time
+//! (ring's `hmac::verify`) and re-binds the claims to the request — the media
+//! guid, the selection label, and the expiry — so a token minted for one
+//! title or track selection cannot be replayed against another.
 
 use ring::hmac;
 
 /// How long an issued token stays valid: 12 hours. Long enough to cover a
 /// feature film plus rebuffering and seeks, short enough that a leaked URL
-/// expires quickly.
+/// expires quickly. `MKWEBAPP_HLS_TOKEN_TTL_SECS` overrides the default for
+/// operators who want shorter-lived bearer URLs (see
+/// `load_hls_token_ttl_secs` in the crate root).
 pub const TTL_SECS: i64 = 12 * 60 * 60;
 
 /// Signs a playback token for `(media_guid, selection)` that expires at

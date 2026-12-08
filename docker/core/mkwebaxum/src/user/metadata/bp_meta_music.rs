@@ -88,7 +88,7 @@ pub async fn user_metadata_music(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
-        let db_offset: i64 = (page * pagination_count) - pagination_count;
+        let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let starts_with_value = starts_with.clone().unwrap_or_default();
         let total_items =
             mk_lib_database::database_metadata::mk_lib_database_metadata_musicbrainz::mk_lib_database_metadata_musicbrainz_band_count(
@@ -230,7 +230,7 @@ pub async fn user_metadata_music_band(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
-        let db_offset: i64 = (page * pagination_count) - pagination_count;
+        let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let total_items =
             mk_lib_database::database_metadata::mk_lib_database_metadata_musicbrainz::mk_lib_database_metadata_musicbrainz_album_count(
                 &state.sqlx_pool_ro,

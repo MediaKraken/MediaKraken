@@ -129,7 +129,7 @@
     {% include "bss_public/bss_public_footer.html" %}
 </div>
 
-  <script id="torrent-data" type="application/json">{{ template_data_json|safe }}</script>
+  <script id="torrent-data" type="application/json">{{ template_data_json|json_script_safe|safe }}</script>
     <!-- Alpine.js data -->
     <script>
         function torrentPage() {

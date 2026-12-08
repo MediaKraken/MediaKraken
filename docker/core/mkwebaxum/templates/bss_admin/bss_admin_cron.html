@@ -82,7 +82,7 @@
                   title="Edit Cron">
                   {% include "icons/pencil.svg" %}
                 </button>
-                <script type="application/json" id="cron-json-{{ row_data.mm_cron_guid }}">{{ row_data.mm_cron_json|safe }}</script>
+                <script type="application/json" id="cron-json-{{ row_data.mm_cron_guid }}">{{ row_data.mm_cron_json|json_script_safe|safe }}</script>
                 <input type="hidden" id="cron-name-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_name }}">
                 <input type="hidden" id="cron-description-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_description }}">
                 <input type="hidden" id="cron-enabled-{{ row_data.mm_cron_guid }}" value="{{ row_data.mm_cron_enabled }}">
@@ -307,8 +307,21 @@ function cronPage() {
       this.showRunConfirm = true
     },
 
-    runCron() {
-      window.location.href = this.runHref
+    // Runs the job with a POST: the endpoint mutates state (queue publish +
+    // DB update), so it is a POST route behind the same-origin CSRF check.
+    async runCron() {
+      this.showRunConfirm = false
+      try {
+        const response = await fetch(this.runHref, { method: 'POST' })
+        if (response.ok) {
+          window.location.href = '/admin/cron'
+        } else {
+          window.alert(await response.text() || 'Unable to run the job.')
+          window.location.href = '/admin/cron'
+        }
+      } catch (_error) {
+        window.alert('Unable to run the job.')
+      }
     },
 
     openEdit(guid) {
@@ -318,7 +331,14 @@ function cronPage() {
       this.editEnabled = (document.getElementById(`cron-enabled-${guid}`)?.value ?? '') === 'true'
       this.editScheduleType = document.getElementById(`cron-schedule-type-${guid}`)?.value ?? 'Hour(s)'
       this.editScheduleTime = document.getElementById(`cron-schedule-time-${guid}`)?.value ?? '1'
-      this.editJson = document.getElementById(`cron-json-${guid}`)?.textContent?.trim() ?? ''
+      // The embedded JSON is escaped for script-block safety (json_script_safe);
+      // parse + re-stringify decodes those escapes so the editor shows plain JSON.
+      const raw = document.getElementById(`cron-json-${guid}`)?.textContent?.trim() ?? ''
+      try {
+        this.editJson = JSON.stringify(JSON.parse(raw), null, 2)
+      } catch (_error) {
+        this.editJson = raw
+      }
       this.editError = ''
       this.showEdit = true
     },

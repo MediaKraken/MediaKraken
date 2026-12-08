@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_hardware"
-version = "0.0.299"
+version = "0.0.300"
 edition = "2024"
 
 [profile.release]
@@ -17,8 +17,8 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_network = { version = "0.0.295", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.294", registry = "kellnr" }
+mk_lib_network = { version = "0.0.296", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.295", registry = "kellnr" }
 
 futures = "0.3.34"
 futures-util = "0.3.34"

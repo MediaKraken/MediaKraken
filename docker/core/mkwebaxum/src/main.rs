@@ -166,6 +166,9 @@ pub struct AppState {
     /// `MKWEBAPP_SIGNING_KEY` is unset or short, which disables token
     /// playback entirely (no token is issued or accepted).
     pub hls_token_key: Option<Arc<[u8]>>,
+    /// Lifetime (seconds) of issued HLS playback tokens; see
+    /// `load_hls_token_ttl_secs`.
+    pub hls_token_ttl_secs: i64,
 }
 
 // Our state type must implement this trait. That is how the config
@@ -200,16 +203,26 @@ fn load_signing_key() -> Key {
     }
 }
 
-/// The raw bytes of `MKWEBAPP_SIGNING_KEY` used as the HMAC key for the
-/// short-lived HLS playback tokens (see `user_playback::hls_token`), or
-/// `None` when the variable is unset or shorter than 32 bytes — in which
-/// case token playback (e.g. Roku) is disabled and no token is ever issued
-/// or accepted. Unlike the session signing key this is not hashed: HMAC
-/// takes the secret directly and the value only ever authenticates HLS
-/// playlist/segment fetches, never a session or cookie.
+/// The HMAC key for the short-lived HLS playback tokens (see
+/// `user_playback::hls_token`), or `None` when `MKWEBAPP_SIGNING_KEY` is
+/// unset or shorter than 32 bytes — in which case token playback (e.g.
+/// Roku) is disabled and no token is ever issued or accepted.
+///
+/// The key is domain-separated: SHA-256 over `mkwebaxum:hls-token:` plus
+/// the secret. The same environment secret also signs session cookies
+/// (SHA-512 over the raw secret, see `derive_signing_key`) and encrypts
+/// linked-server passwords (SHA-256 over `mkwebaxum:link-password:`, see
+/// `admin::bp_server_links`); separating the derivations so that a leak of
+/// one derived key does not allow forging the others.
 fn load_hls_token_key() -> Option<Arc<[u8]>> {
     match std::env::var("MKWEBAPP_SIGNING_KEY") {
-        Ok(secret) if secret.len() >= 32 => Some(Arc::from(secret.into_bytes())),
+        Ok(secret) if secret.len() >= 32 => {
+            let hash = digest::digest(
+                &digest::SHA256,
+                format!("mkwebaxum:hls-token:{secret}").as_bytes(),
+            );
+            Some(Arc::from(hash.as_ref()))
+        }
         _ => {
             tracing::warn!(
                 "MKWEBAPP_SIGNING_KEY not set or shorter than 32 bytes; \
@@ -220,33 +233,90 @@ fn load_hls_token_key() -> Option<Arc<[u8]>> {
     }
 }
 
+/// Lifetime of issued HLS playback tokens, in seconds. Defaults to
+/// `hls_token::TTL_SECS` (12 hours — long enough to cover a feature film
+/// plus rebuffering and seeks); `MKWEBAPP_HLS_TOKEN_TTL_SECS` overrides it
+/// for operators who want shorter-lived bearer URLs. Tokens are bound to
+/// one (media, selection) pair, but they still travel in playlist URLs, so
+/// a shorter TTL limits the damage of a leaked URL.
+fn load_hls_token_ttl_secs() -> i64 {
+    const DEFAULT_TTL_SECS: i64 = crate::user_playback::hls_token::TTL_SECS;
+    match std::env::var("MKWEBAPP_HLS_TOKEN_TTL_SECS") {
+        Ok(raw) => match raw.trim().parse::<i64>() {
+            Ok(value) if value > 0 => value,
+            _ => {
+                tracing::warn!(
+                    "MKWEBAPP_HLS_TOKEN_TTL_SECS is not a positive integer; using {DEFAULT_TTL_SECS}s"
+                );
+                DEFAULT_TTL_SECS
+            }
+        },
+        Err(_) => DEFAULT_TTL_SECS,
+    }
+}
+
 /// Simple in-memory rate limiter keyed by IP address.
+///
+/// Bounded against abuse of the key space: entries whose timestamps all
+/// fell out of the window are garbage-collected at most once per window,
+/// and once [`MAX_TRACKED_KEYS`] distinct keys are tracked, requests from
+/// brand-new keys are rejected rather than tracked. A client that sprays
+/// random `X-Forwarded-For` values (the peer key is attacker-influenced
+/// when a request bypasses the ingress proxy) can therefore neither grow
+/// the map without bound nor disable limiting for existing keys by filling
+/// it; the cost of saturation is that new clients see 429s until stale
+/// entries are collected.
 struct RateLimiter {
-    inner: RwLock<HashMap<String, Vec<Instant>>>,
+    inner: RwLock<RateLimiterState>,
     window: Duration,
     max_requests: usize,
 }
 
+struct RateLimiterState {
+    entries: HashMap<String, Vec<Instant>>,
+    last_gc: Instant,
+}
+
+/// Upper bound on tracked keys; see the [`RateLimiter`] docs.
+const MAX_TRACKED_KEYS: usize = 10_000;
+
 impl RateLimiter {
     fn new(window: Duration, max_requests: usize) -> Self {
         Self {
-            inner: RwLock::new(HashMap::new()),
+            inner: RwLock::new(RateLimiterState {
+                entries: HashMap::new(),
+                last_gc: Instant::now(),
+            }),
             window,
             max_requests,
         }
     }
 
     async fn is_allowed(&self, key: &str) -> bool {
-        let mut map = self.inner.write().await;
+        let mut state = self.inner.write().await;
         let now = Instant::now();
-        let entries = map.entry(key.to_string()).or_insert_with(Vec::new);
-        entries.retain(|t| now.duration_since(*t) < self.window);
-        if entries.len() >= self.max_requests {
-            false
-        } else {
-            entries.push(now);
-            true
+        // Drop keys whose timestamps all expired, at most once per window.
+        if now.duration_since(state.last_gc) >= self.window {
+            state.entries.retain(|_, timestamps| {
+                timestamps.retain(|t| now.duration_since(*t) < self.window);
+                !timestamps.is_empty()
+            });
+            state.last_gc = now;
         }
+        // A brand-new key beyond the cap is rejected without being tracked:
+        // bounded memory, and the request is not silently unlimited. The
+        // contains_key check must come before `entry` so a rejected key is
+        // not inserted into the map.
+        if !state.entries.contains_key(key) && state.entries.len() >= MAX_TRACKED_KEYS {
+            return false;
+        }
+        let timestamps = state.entries.entry(key.to_string()).or_default();
+        timestamps.retain(|t| now.duration_since(*t) < self.window);
+        if timestamps.len() >= self.max_requests {
+            return false;
+        }
+        timestamps.push(now);
+        true
     }
 }
 
@@ -270,11 +340,46 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::REFERRER_POLICY,
         header::HeaderValue::from_static("strict-origin-when-cross-origin"),
     );
-    // Prevent client-side caching of pages that require auth.
+    // Content-Security-Policy. The app is server-rendered with self-hosted
+    // Alpine.js/Tailwind, but pages legitimately load a few third-party
+    // resources, so the policy allowlists exactly those:
+    // - `script-src`/`style-src`: the image gallery's PhotoSwipe from
+    //   cdn.jsdelivr.net and the Twitch embed script from embed.twitch.tv.
+    //   `'unsafe-inline'` is required because the templates use inline
+    //   `<script>` blocks and `onclick` handlers; removing it is a larger
+    //   refactor. The JSON-in-script XSS fix (json_script_safe filter) is
+    //   what actually blocks injection, CSP is defense in depth (it still
+    //   blocks loading attacker-chosen external scripts).
+    // - `img-src`/`media-src`: metadata artwork is same-origin, but radio
+    //   streams and provider thumbnails/covers (Flickr, Vimeo, OpenLibrary,
+    //   Twitch CDNs) are dynamic external hosts, so https (and http for
+    //   legacy radio streams) is allowed for those resource types only.
+    // - `frame-src`: the Vimeo/YouTube/Twitch embed iframes on the internet
+    //   pages.
     headers.insert(
-        header::CACHE_CONTROL,
-        header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+        header::HeaderName::from_static("content-security-policy"),
+        header::HeaderValue::from_static(
+            "default-src 'self'; \
+             script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://embed.twitch.tv; \
+             style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; \
+             img-src 'self' data: blob: https:; \
+             media-src 'self' blob: http: https:; \
+             frame-src https://player.vimeo.com https://www.youtube.com https://embed.twitch.tv; \
+             connect-src 'self'; \
+             font-src 'self' data:; \
+             object-src 'none'; \
+             base-uri 'self'; \
+             form-action 'self'; \
+             frame-ancestors 'none'",
+        ),
     );
+    // Prevent client-side caching of pages that require auth. The static
+    // and metadata mounts set their own Cache-Control further down the
+    // stack, so only default to no-store when no layer has set one yet
+    // (a plain `insert` would clobber the static mounts' immutable header).
+    headers
+        .entry(header::CACHE_CONTROL)
+        .or_insert_with(|| header::HeaderValue::from_static("no-store, no-cache, must-revalidate"));
     headers.remove(header::SERVER);
     response
 }
@@ -474,6 +579,7 @@ async fn main() {
         login_limiter: login_limiter.clone(),
         register_limiter: register_limiter.clone(),
         hls_token_key: load_hls_token_key(),
+        hls_token_ttl_secs: load_hls_token_ttl_secs(),
     };
 
     // route_with_tsr creates two routes.....one with trailing slash
@@ -503,9 +609,12 @@ async fn main() {
         .route_with_tsr("/admin", get(admin::bp_home::admin_home))
         .route_with_tsr("/admin/backup/{page}", get(admin::bp_backup::admin_backup))
         .route_with_tsr("/admin/cron", get(admin::bp_cron::admin_cron))
+        // POST, not GET: running a cron job mutates state (queue publish +
+        // DB update), and the same-origin CSRF middleware only inspects
+        // state-changing methods. The admin cron page triggers it via fetch.
         .route_with_tsr(
             "/admin/cron_run/{guid}",
-            get(admin::bp_cron::admin_cron_run),
+            post(admin::bp_cron::admin_cron_run),
         )
         .route_with_tsr(
             "/admin/cron_update",
@@ -524,7 +633,7 @@ async fn main() {
         .route_with_tsr("/admin/home", get(admin::bp_home::admin_home))
         .route_with_tsr(
             "/admin/housekeeping_run/{script_name}",
-            get(admin::bp_cron::admin_housekeeping_run),
+            post(admin::bp_cron::admin_housekeeping_run),
         )
         .route_with_tsr("/admin/logging", get(admin::bp_logging::admin_logging))
         .route_with_tsr(
@@ -537,11 +646,11 @@ async fn main() {
         )
         .route_with_tsr(
             "/admin/library_media_scan",
-            get(admin::bp_library::admin_library_media_scan),
+            post(admin::bp_library::admin_library_media_scan),
         )
         .route_with_tsr(
             "/admin/library_share_scan",
-            get(admin::bp_library::admin_library_share_scan),
+            post(admin::bp_library::admin_library_share_scan),
         )
         .route_with_tsr(
             "/admin/library/share_directories",
@@ -906,15 +1015,18 @@ async fn main() {
         .route_with_tsr("/user/home", get(user::bp_home::user_home))
         .route_with_tsr("/user/profile", get(user::bp_profile::user_profile))
         .route(
+            // axum's default 2 MB body limit would reject larger profile
+            // pictures before the handler runs; allow the handler's size cap
+            // plus slack for the multipart framing overhead. The limit is
+            // applied to this route's MethodRouter only — a Router-level
+            // .layer() here would raise the body limit for every route
+            // registered before it (axum applies Router::layer to the
+            // existing routes), handing all endpoints an ~11 MB body.
             "/user/profile/photo",
-            post(user::bp_profile::user_profile_photo_post),
+            post(user::bp_profile::user_profile_photo_post).layer(DefaultBodyLimit::max(
+                user::bp_profile::MAX_PROFILE_IMAGE_BYTES + 1024 * 1024,
+            )),
         )
-        // axum's default 2 MB body limit would reject larger profile
-        // pictures before the handler runs; allow the handler's size cap
-        // plus slack for the multipart framing overhead.
-        .layer(DefaultBodyLimit::max(
-            user::bp_profile::MAX_PROFILE_IMAGE_BYTES + 1024 * 1024,
-        ))
         .route(
             "/user/profile/pagination",
             post(user::bp_profile::user_profile_pagination_post),
@@ -950,7 +1062,10 @@ async fn main() {
             "/user/user_metadata_tv_status/{uuid}/{key}",
             post(user_metadata::bp_meta_tv::user_metadata_tv_status),
         )
-        .route_with_tsr("/public/logout", get(public::bp_logout::public_logout))
+        // POST, not GET: logging out mutates server-side session state, so
+        // it belongs behind the same-origin CSRF check (which only inspects
+        // state-changing methods). The menus submit it as a small form.
+        .route_with_tsr("/public/logout", post(public::bp_logout::public_logout))
         .route_with_tsr(
             "/public/login",
             get(public::bp_login::public_login).post(public::bp_login::public_login_post),
@@ -1148,5 +1263,33 @@ mod tests {
         assert!(!limiter.is_allowed("temp").await);
         tokio::time::sleep(Duration::from_millis(150)).await;
         assert!(limiter.is_allowed("temp").await);
+    }
+
+    #[tokio::test]
+    async fn test_rate_limiter_gc_drops_stale_keys() {
+        // last_gc is stamped at construction; after waiting more than one
+        // window the next call collects the stale entry instead of keeping
+        // it (and the empty key) around forever.
+        let limiter = RateLimiter::new(Duration::from_millis(50), 5);
+        assert!(limiter.is_allowed("old-key").await);
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(limiter.is_allowed("new-key").await);
+        let state = limiter.inner.read().await;
+        assert!(!state.entries.contains_key("old-key"));
+        assert!(state.entries.contains_key("new-key"));
+    }
+
+    #[tokio::test]
+    async fn test_rate_limiter_caps_tracked_keys() {
+        // Saturate the cap with distinct keys, then verify a brand-new key
+        // is rejected without being inserted into the map (bounded memory
+        // under an X-Forwarded-For spray) and existing keys still work.
+        let limiter = RateLimiter::new(Duration::from_secs(60), 10);
+        for index in 0..MAX_TRACKED_KEYS {
+            assert!(limiter.is_allowed(&format!("ip-{index}")).await);
+        }
+        assert!(!limiter.is_allowed("overflow-key").await);
+        assert!(limiter.inner.read().await.entries.len() <= MAX_TRACKED_KEYS);
+        assert!(limiter.is_allowed("ip-0").await);
     }
 }

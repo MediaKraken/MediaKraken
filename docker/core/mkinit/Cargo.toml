@@ -18,7 +18,7 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.329", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.293", registry = "kellnr" }
+mk_lib_database = { version = "0.0.330", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.295", registry = "kellnr" }
 
 tokio = { version = "1.53.1", features = ["full"] }

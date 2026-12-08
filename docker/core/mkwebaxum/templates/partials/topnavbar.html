@@ -234,12 +234,14 @@
                         Signed in
                     </span>
 
-                    <a href="/public/logout" class="px-3 py-2 text-sm font-medium
-              text-gray-700 dark:text-zinc-300
-              hover:text-indigo-600 dark:hover:text-indigo-400"
-                        aria-label="Log out">
-                        Logout
-                    </a>
+                    <form method="post" action="/public/logout" class="inline">
+                        <button type="submit" class="px-3 py-2 text-sm font-medium
+                  text-gray-700 dark:text-zinc-300
+                  hover:text-indigo-600 dark:hover:text-indigo-400"
+                            aria-label="Log out">
+                            Logout
+                        </button>
+                    </form>
                 </div>
 
             </div>

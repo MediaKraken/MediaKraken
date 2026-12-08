@@ -129,7 +129,7 @@ pub async fn user_media_collection(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
-        let db_offset: i64 = (page * pagination_count) - pagination_count;
+        let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let total_pages: i64 = match metadata_collection_count(
             &state.sqlx_pool_ro,
             &starts_with.clone().unwrap_or_default(),

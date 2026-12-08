@@ -61,7 +61,7 @@ pub async fn admin_user(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
-        let db_offset: i64 = (page * pagination_count) - pagination_count;
+        let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let total_pages: i64 = mk_lib_database::mk_lib_database_user::mk_lib_database_user_count(
             &state.sqlx_pool_ro,
             String::new(),

@@ -162,7 +162,7 @@ pub async fn user_media_new(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
-        let db_offset: i64 = (page * pagination_count) - pagination_count;
+        let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         // same Added-key idiom as the dashboard "new media" badge
         let date_added = (Utc::now() - Duration::days(7))
             .format("%Y-%m-%d")

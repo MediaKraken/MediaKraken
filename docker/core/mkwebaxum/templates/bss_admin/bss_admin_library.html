@@ -18,12 +18,12 @@
 
       <div class="flex flex-wrap gap-3">
         <button type="button"
-                onclick="window.location.href='/admin/library_share_scan'"
+                onclick="runScan('/admin/library_share_scan')"
            class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">
           Submit Share Scan
         </button>
         <button type="button"
-                onclick="window.location.href='/admin/library_media_scan'"
+                onclick="runScan('/admin/library_media_scan')"
            class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">
           Submit Media Scan
         </button>
@@ -308,6 +308,20 @@ function libraryPage() {
     browserError: '',
     editPath: '',
     editClass: '',
+
+    // Scan endpoints mutate state (they publish to the message queue), so
+    // they are POST routes behind the same-origin CSRF check.
+    async runScan(url) {
+      try {
+        const response = await fetch(url, { method: 'POST' })
+        if (!response.ok) {
+          window.alert(await response.text() || 'Unable to queue the scan.')
+        }
+        window.location.reload()
+      } catch (_error) {
+        window.alert('Unable to queue the scan.')
+      }
+    },
 
     openEdit(guid, path, mediaClass) {
       this.selectedGuid = guid

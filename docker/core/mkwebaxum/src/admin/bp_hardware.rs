@@ -96,6 +96,16 @@ pub async fn admin_hardware_scan(
     if subnet.is_empty() {
         return (StatusCode::BAD_REQUEST, "subnet is required.").into_response();
     }
+    // The scanner parses this as an IPv4 CIDR and derives its bind
+    // interface from it, so reject anything that is not a valid CIDR here
+    // rather than queueing garbage (hostnames, bare IPs, etc.).
+    if subnet.parse::<ipnetwork::Ipv4Network>().is_err() {
+        return (
+            StatusCode::BAD_REQUEST,
+            "subnet must be a valid IPv4 CIDR block (e.g. 192.168.1.0/24).",
+        )
+            .into_response();
+    }
     let payload = serde_json::json!({ "Subnet": subnet }).to_string();
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {

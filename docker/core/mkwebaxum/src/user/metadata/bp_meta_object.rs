@@ -1,10 +1,14 @@
 use crate::AppState;
+use crate::mk_lib_database;
 use axum::{
     body::Body,
     extract::{Path, State},
-    http::{HeaderValue, Request, Response, StatusCode, Uri, header},
+    http::{HeaderValue, Method, Request, Response, StatusCode, Uri, header},
     response::IntoResponse,
 };
+use axum_session_auth::*;
+use axum_session_sqlx::SessionPgPool;
+use sqlx::postgres::PgPool;
 use std::time::Duration;
 
 const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(15);
@@ -39,8 +43,26 @@ fn is_valid_object_key(key: &str) -> bool {
 
 pub async fn metadata_object_proxy(
     State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Path(object_key): Path<String>,
 ) -> impl IntoResponse {
+    // This proxy forwards to the internal metadata store carrying the app's
+    // service token, so it is gated exactly like the other /user routes: an
+    // anonymous visitor must not be able to use it as an unauthenticated
+    // read relay into internal storage.
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::GET],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return text_response(StatusCode::UNAUTHORIZED, "authentication required");
+    }
+
     let trimmed_key = object_key.trim_start_matches('/');
     if !is_valid_object_key(trimmed_key) {
         return text_response(StatusCode::BAD_REQUEST, "invalid object key");

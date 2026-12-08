@@ -57,6 +57,41 @@ fn env_flag_enabled(var_name: &str) -> bool {
     }
 }
 
+/// Runs a bcrypt comparison against a freshly generated salt so that a
+/// login attempt for an unknown username costs roughly the same as one for
+/// a known username with a wrong password. The verification query only
+/// calls `crypt()` when the username matches a row, so without this the
+/// response time discloses which usernames exist. The cost factor matches
+/// `mk_lib_database_user_insert`'s `gen_salt('bf', 10)`. Best-effort: a
+/// failure here must never block a legitimate login.
+pub(crate) async fn equalize_login_timing(sqlx_pool: &PgPool, password: &str) {
+    let _ = sqlx::query(r#"select crypt($1, gen_salt('bf', 10))"#)
+        .bind(password)
+        .execute(sqlx_pool)
+        .await;
+}
+
+/// Fires once per process: AD logins over plain `ldap://` send the user's
+/// password across the network in cleartext.
+static AD_PLAINTEXT_LDAP_WARNED: std::sync::Once = std::sync::Once::new();
+
+/// Simple-binds over `ldaps://` (implicit TLS) so AD passwords never cross
+/// the network in cleartext. Enabled with `MKWEBAPP_AD_LDAP_USE_LDAPS`.
+/// ldap3's default features include native TLS, so the system trust store
+/// (the container CA bundle) validates the domain controller's certificate;
+/// an untrusted certificate makes the bind fail, which surfaces as a
+/// normal login failure (fail closed).
+fn ldap_bind_ldaps_blocking(
+    ldap_ip: String,
+    ldap_port: String,
+    bind_dn: &str,
+    password: &str,
+) -> ldap3::result::Result<ldap3::LdapResult> {
+    let mut ldap = ldap3::LdapConn::new(&format!("ldaps://{}:{}", ldap_ip, ldap_port))?;
+    let res = ldap.simple_bind(bind_dn, password)?.success()?;
+    Ok(res)
+}
+
 // `pub(crate)` so the JSON login endpoint (api::bp_api_login) reuses the
 // exact same Active Directory fallback as /public/login instead of
 // duplicating it; not part of any public interface.
@@ -74,7 +109,16 @@ pub(crate) async fn try_ad_login(
         Ok(value) if !value.trim().is_empty() => value,
         _ => return None,
     };
-    let ldap_port = std::env::var("MKWEBAPP_AD_LDAP_PORT").unwrap_or_else(|_| "389".to_string());
+    // LDAPS (MKWEBAPP_AD_LDAP_USE_LDAPS) defaults to port 636; plain LDAP
+    // keeps the historical 389 default. MKWEBAPP_AD_LDAP_PORT overrides
+    // either.
+    let use_ldaps = env_flag_enabled("MKWEBAPP_AD_LDAP_USE_LDAPS");
+    let ldap_port = match std::env::var("MKWEBAPP_AD_LDAP_PORT") {
+        Ok(value) if !value.trim().is_empty() => value,
+        // Unset or blank: fall back to the protocol default.
+        _ if use_ldaps => "636".to_string(),
+        _ => "389".to_string(),
+    };
     let ldap_domain = match std::env::var("MKWEBAPP_AD_DOMAIN") {
         Ok(value) if !value.trim().is_empty() => value,
         _ => return None,
@@ -86,13 +130,27 @@ pub(crate) async fn try_ad_login(
         format!("{}@{}", username, ldap_domain)
     };
 
+    if !use_ldaps {
+        AD_PLAINTEXT_LDAP_WARNED.call_once(|| {
+            tracing::warn!(
+                ldap_port = %ldap_port,
+                "AD login sends passwords over cleartext LDAP; set \
+                 MKWEBAPP_AD_LDAP_USE_LDAPS=1 to bind over ldaps:// instead"
+            );
+        });
+    }
+
     let bind_result = task::spawn_blocking(move || {
-        mk_lib_network::mk_lib_network_ldap::ldap_bind_blocking(
-            ldap_ip,
-            ldap_port,
-            &bind_username,
-            &password_owned,
-        )
+        if use_ldaps {
+            ldap_bind_ldaps_blocking(ldap_ip, ldap_port, &bind_username, &password_owned)
+        } else {
+            mk_lib_network::mk_lib_network_ldap::ldap_bind_blocking(
+                ldap_ip,
+                ldap_port,
+                &bind_username,
+                &password_owned,
+            )
+        }
     })
     .await;
 
@@ -176,6 +234,10 @@ pub async fn public_login_post(
         };
 
     if user_id <= 0 {
+        // The DB verification skips crypt() for unknown usernames; spend an
+        // equivalent bcrypt comparison so the miss path does not disclose
+        // which usernames exist (see equalize_login_timing).
+        equalize_login_timing(&state.sqlx_pool_rw, &input_data.password).await;
         user_id = try_ad_login(
             &state.sqlx_pool_rw,
             &input_data.username,

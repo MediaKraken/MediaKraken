@@ -13,7 +13,7 @@
 
     <!-- Backdrop (page background) when the movie has one -->
     {% if template_metadata_backdrop != "/static/image/Movie-icon.png" %}
-    <img src="/metadata{{template_metadata_backdrop|safe}}?v={{template_metadata_photo_updated.timestamp()}}"
+    <img src="/metadata{{template_metadata_backdrop}}?v={{template_metadata_photo_updated.timestamp()}}"
         alt="" aria-hidden="true"
         class="fixed inset-0 -z-10 h-full w-full object-cover" />
     <div class="fixed inset-0 -z-10 bg-zinc-100/80 dark:bg-zinc-950/80" aria-hidden="true"></div>
@@ -31,7 +31,7 @@
                 class="h-full w-full object-cover transition-opacity duration-500"
                 :class="loaded ? 'opacity-100' : 'opacity-0'" />
             {% else %}
-            <img src="/metadata{{template_metadata_poster|safe}}?v={{template_metadata_photo_updated.timestamp()}}"
+            <img src="/metadata{{template_metadata_poster}}?v={{template_metadata_photo_updated.timestamp()}}"
                 alt="Poster for {{ template_data_json["title"].as_str().unwrap_or_default() }}" loading="lazy" decoding="async"
                 @load="loaded = true" @error="loaded = true" x-init="$nextTick(() => { loaded = $el.complete })"
                 class="h-full w-full object-cover transition-opacity duration-500"

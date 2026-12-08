@@ -134,4 +134,72 @@ pub mod filters {
             Ok(String::new())
         }
     }
+
+    /// Escapes a JSON document so it can be embedded in a
+    /// `<script type="application/json">` block without any chance of
+    /// breaking out of it.
+    ///
+    /// serde_json does not escape `<`, `>` or `&`, so a JSON string value
+    /// containing `</script><script>...` would terminate the script element
+    /// and inject markup (stored XSS). Replacing those characters with their
+    /// `\uXXXX` JSON escapes is transparent to every JSON parser —
+    /// `JSON.parse` and serde both decode them back to the original
+    /// characters — while the emitted text can no longer contain `<`, so the
+    /// script block (and any `<!--` sequence) is inert.
+    ///
+    /// Chain it with `|safe` so askama does not additionally HTML-escape the
+    /// result (that would turn the JSON `"` quotes into `&quot;` and break
+    /// parsing): `{{ value|json_script_safe|safe }}`.
+    pub(crate) fn escape_json_for_script(json: &str) -> String {
+        let mut escaped = String::with_capacity(json.len());
+        for c in json.chars() {
+            match c {
+                '<' => escaped.push_str("\\u003c"),
+                '>' => escaped.push_str("\\u003e"),
+                '&' => escaped.push_str("\\u0026"),
+                _ => escaped.push(c),
+            }
+        }
+        escaped
+    }
+
+    #[askama::filter_fn]
+    pub fn json_script_safe<T: std::fmt::Display>(
+        s: T,
+        _env: &dyn askama::Values,
+    ) -> askama::Result<String> {
+        Ok(escape_json_for_script(&s.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::filters::escape_json_for_script;
+
+    #[test]
+    fn json_script_safe_blocks_script_breakout() {
+        let hostile = r#"{"route_key": "</script><script>alert(1)</script>"}"#;
+        let escaped = escape_json_for_script(hostile);
+        // No raw `<` can survive, so the script element cannot be terminated
+        // or opened by the payload.
+        assert!(!escaped.contains('<'));
+        assert!(!escaped.contains('>'));
+        assert!(!escaped.contains('&'));
+        // The escapes are standard JSON unicode escapes...
+        assert!(escaped.contains("\\u003c/script\\u003e"));
+        // ...and decode back to the original document.
+        let parsed: serde_json::Value = serde_json::from_str(&escaped).unwrap();
+        assert_eq!(
+            parsed["route_key"].as_str().unwrap(),
+            "</script><script>alert(1)</script>"
+        );
+        // Quotes are untouched (the template chains `|safe` for them).
+        assert!(escaped.contains('"'));
+    }
+
+    #[test]
+    fn json_script_safe_passes_plain_json_through() {
+        let plain = r#"{"a": 1, "b": "x y"}"#;
+        assert_eq!(escape_json_for_script(plain), plain);
+    }
 }

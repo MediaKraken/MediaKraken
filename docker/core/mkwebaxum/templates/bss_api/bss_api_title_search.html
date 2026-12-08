@@ -9,7 +9,7 @@
 <body>
     <div id="the-movie-node">
         {% for row_data in template_data_movie_match %}
-        <img src="/static{{row_data.mm_poster|safe}}" loading="lazy" decoding="async" height="300" width="200">
+        <img src="/static{{row_data.mm_poster}}" loading="lazy" decoding="async" height="300" width="200">
         <a href="/user/api/movie_add/{{row_data.mm_metadata_movie_guid}}">
                 {{row_data.mm_metadata_movie_name}} - {{row_data.mm_date}}
             </a><BR>
@@ -17,7 +17,7 @@
         <div id="the-tv-node">
             {% for row_data in template_data_tv_match %}
             {% if let Some(image) = row_data.image_json %}{% if !image.is_empty() %}
-            <img src="/static{{image|safe}}" loading="lazy" decoding="async" height="300" width="200">
+            <img src="/static{{image}}" loading="lazy" decoding="async" height="300" width="200">
             {% endif %}{% endif %}
             <a href="/user/api/tv_add/{{row_data.mm_metadata_tvshow_guid}}">
                     {{row_data.mm_metadata_tvshow_name}}{% if let Some(air_date) = row_data.air_date %}{% if !air_date.is_empty() %} - {{air_date}}{% endif %}{% endif %}
@@ -26,7 +26,7 @@
         </div>
         <div id="the-music-node">
             {% for row_data in template_data_music_match %}
-            <img src="/static{{row_data.mm_metadata_album_localimage|safe}}" loading="lazy" decoding="async" height="200" width="200">
+            <img src="/static{{row_data.mm_metadata_album_localimage}}" loading="lazy" decoding="async" height="200" width="200">
             <a href="/user/metadata/music_album_add/{{row_data.mm_metadata_album_guid}}">
                     {{row_data.mm_metadata_album_artist}} - {{row_data.mm_metadata_album_name}}
                 </a><BR>

@@ -31,11 +31,13 @@
                                         <td>{{ row_data.mm_sync_options_json }}</td>
                                         <td>{{ row_data.mm_sync_options_json }}</td>
                                         <td>
-                                            <a href="/admin/cron_run/{{row_data.mm_sync_guid}}"
-                                                id="play_button">
+                                            <button type="button"
+                                                id="play_button"
+                                                aria-label="Run sync job {{row_data.mm_sync_guid}}"
+                                                onclick="if (confirm('Run this sync job?')) fetch('/admin/cron_run/{{row_data.mm_sync_guid}}', {method: 'POST'}).then(function () { window.location.reload(); })">
                                                 <img class="b-lazy" src="/static/image/navigation/play.png" height="20"
                                                     width="20">
-                                            </a>
+                                            </button>
                                         </td>
                                         <div class="pull-right action-buttons">
                                             <td>

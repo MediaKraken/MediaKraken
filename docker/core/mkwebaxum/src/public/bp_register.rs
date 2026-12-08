@@ -13,6 +13,11 @@ const MAX_USERNAME_LEN: usize = 64;
 const MIN_PASSWORD_LEN: usize = 10;
 const MAX_PASSWORD_LEN: usize = 128;
 
+/// Key of the transaction-scoped Postgres advisory lock that serializes
+/// registration (and therefore the bootstrap admin promotion) across all
+/// replicas of this app. Arbitrary constant; only its uniqueness matters.
+const BOOTSTRAP_ADMIN_LOCK_KEY: i64 = 4815162342;
+
 #[derive(Template)]
 #[template(path = "bss_public/bss_public_register.html")]
 struct RegisterTemplate {
@@ -67,6 +72,36 @@ pub async fn public_register_post(
         return (flash.error(message), Redirect::to("/public/register"));
     }
 
+    // Serialize registration with a transaction-scoped advisory lock so the
+    // bootstrap admin promotion below cannot race: two concurrent signups
+    // would otherwise both observe themselves as the second user and both
+    // be promoted (the old count-then-promote check was not atomic). The
+    // lock is released on commit or rollback (dropping the transaction) and
+    // is shared by every replica through the database. The user insert runs
+    // in its own transaction on a second pooled connection and only touches
+    // mm_axum_users, so there is no deadlock against the lock.
+    let mut tx = match state.sqlx_pool_rw.begin().await {
+        Ok(transaction) => transaction,
+        Err(error) => {
+            tracing::error!(?error, "registration: transaction begin failed");
+            return (
+                flash.error("Unable to process registration right now."),
+                Redirect::to("/public/register"),
+            );
+        }
+    };
+    if let Err(error) = sqlx::query(r#"select pg_advisory_xact_lock($1)"#)
+        .bind(BOOTSTRAP_ADMIN_LOCK_KEY)
+        .execute(&mut *tx)
+        .await
+    {
+        tracing::error!(?error, "registration: advisory lock failed");
+        return (
+            flash.error("Unable to process registration right now."),
+            Redirect::to("/public/register"),
+        );
+    }
+
     // Rely on the unique constraint (or the insert itself) for the existence
     // check so we close the TOCTOU window between "does user exist" and "insert".
     let user_found = match mk_lib_database::mk_lib_database_user::mk_lib_database_user_exists(
@@ -85,6 +120,7 @@ pub async fn public_register_post(
         }
     };
     if user_found {
+        // Dropping `tx` rolls back and releases the advisory lock.
         return (
             flash.error("User already exists!"),
             Redirect::to("/public/register"),
@@ -108,29 +144,38 @@ pub async fn public_register_post(
         }
     };
 
-    // Use 2 because id=1 is the guest user. If multiple registrations race,
-    // whichever sees count==2 first wins admin; the others do not escalate.
-    match mk_lib_database::mk_lib_database_user::mk_lib_database_user_count(
-        &state.sqlx_pool_rw,
-        String::new(),
+    // Bootstrap admin: promote exactly one account — the second user ever
+    // created (guest id=1 plus this one; id=1 is the anonymous guest). The
+    // decision lives inside the INSERT ... SELECT, evaluated under the
+    // advisory lock taken above, so concurrent registrations cannot both
+    // promote: only the account whose id is second in the table satisfies
+    // the count. The NOT EXISTS guard keeps a repeated run from adding a
+    // duplicate Admin::View row. A promotion failure leaves the account
+    // registered (non-admin) and is logged for an operator to fix by hand.
+    let promoted = sqlx::query(
+        r#"insert into mm_axum_user_permissions (user_id, token)
+           select $1, 'Admin::View'
+           where (select count(*) from mm_axum_users u where u.id <= $1) = 2
+             and not exists (
+                 select 1 from mm_axum_user_permissions p
+                 where p.user_id = $1 and p.token = 'Admin::View'
+             )"#,
     )
-    .await
-    {
-        Ok(2) => {
-            if let Err(error) =
-                mk_lib_database::mk_lib_database_user::mk_lib_database_user_set_admin(
-                    &state.sqlx_pool_rw,
-                    user_id,
-                )
-                .await
-            {
-                tracing::error!(user_id, ?error, "failed to promote first user to admin");
-            }
+    .bind(user_id)
+    .execute(&mut *tx)
+    .await;
+    match promoted {
+        Ok(result) if result.rows_affected() > 0 => {
+            tracing::info!(user_id, "bootstrap admin promoted");
         }
         Ok(_) => {}
         Err(error) => {
-            tracing::error!(?error, "user count check failed after registration");
+            tracing::error!(user_id, ?error, "bootstrap admin promotion failed");
         }
+    }
+
+    if let Err(error) = tx.commit().await {
+        tracing::error!(?error, user_id, "registration commit failed");
     }
 
     (flash, Redirect::to("/public/login"))

@@ -18,15 +18,15 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.293", registry = "kellnr" }
-mk_lib_database = { version = "0.0.329", registry = "kellnr" }
-mk_lib_hardware = { version = "0.0.299", registry = "kellnr" }
-mk_lib_k8s = { version = "0.0.23", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.294", registry = "kellnr" }
-mk_lib_metadata = { version = "0.0.306", registry = "kellnr" }
-mk_lib_network = { version = "0.0.295", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.298", registry = "kellnr" }
-mk_lib_share = { version = "0.0.302", registry = "kellnr" }
+mk_lib_common = { version = "0.0.294", registry = "kellnr" }
+mk_lib_database = { version = "0.0.330", registry = "kellnr" }
+mk_lib_hardware = { version = "0.0.300", registry = "kellnr" }
+mk_lib_k8s = { version = "0.0.24", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.295", registry = "kellnr" }
+mk_lib_metadata = { version = "0.0.307", registry = "kellnr" }
+mk_lib_network = { version = "0.0.296", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.299", registry = "kellnr" }
+mk_lib_share = { version = "0.0.303", registry = "kellnr" }
 
 askama = "0.16.0"
 askama_axum = "0.4.0"
@@ -56,6 +56,11 @@ http-body-util = "0.1.5"
 hyper = { version = "1.11.0", features = ["full"] }
 hyper-util = { version = "0.1.20", features = ["client-legacy"] }
 ipnetwork = "0.21.1"
+# Direct use for the LDAPS (implicit TLS) AD bind in public/bp_login.rs;
+# the plain ldap:// bind stays in mk_lib_network. Default features
+# (sync + native TLS) match the ldap3 build mk_lib_network already links,
+# so this adds no new compiled code.
+ldap3 = "0.12.1"
 lazy_static = "1.5.0"
 libc = "0.2.189"
 num-format = { version = "0.4.4", features = ["with-system-locale"] }
