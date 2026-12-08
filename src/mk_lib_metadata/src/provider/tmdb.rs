@@ -3,9 +3,10 @@
 use crate::image_path;
 use mk_lib_common::mk_lib_common_enum_media_type;
 use mk_lib_database;
+use mk_lib_guessit::Guess;
 use mk_lib_image;
 use mk_lib_network::mk_lib_network;
-use parse_torrent_title::ParsedTitle;
+
 use serde_json::json;
 use sqlx::types::Uuid;
 use std::env;
@@ -383,11 +384,11 @@ pub async fn provider_tmdb_meta_info_build(
 /// year matches within ±3, or `None` when the search fails, yields no
 /// results, or nothing matches the year.
 pub async fn provider_tmdb_search(
-    guessit_data: ParsedTitle,
+    guessit_data: Guess,
     media_type: i16,
     tmdb_api_key: &str,
 ) -> Option<i32> {
-    let mut raw_query = guessit_data.title().to_string();
+    let mut raw_query = guessit_data.title.clone().unwrap_or_default();
     if let Some(year) = parsed_year(&guessit_data) {
         raw_query.push(' ');
         raw_query.push_str(&year.to_string());

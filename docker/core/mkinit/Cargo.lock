@@ -1897,9 +1897,9 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_common"
-version = "0.0.252"
+version = "0.0.292"
 source = "sparse+http://mkdevkellnrapi.mediakraken.media:8000/api/v1/crates/"
-checksum = "2bc258ceec5957727f2cafc654d12e92562db0634dd8f87180e3fe8a03c2e461"
+checksum = "5f846654d291c98fb1ecb8838ce864a6b9e20681e57cd55a0cc493bbd5dee618"
 dependencies = [
  "bytesize",
  "chrono",
@@ -1915,9 +1915,9 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_database"
-version = "0.0.285"
+version = "0.0.329"
 source = "sparse+http://mkdevkellnrapi.mediakraken.media:8000/api/v1/crates/"
-checksum = "41f1cb2c0e44d473aeee639be8132fb55b539d34ac2fd06590743cf5578dfc2e"
+checksum = "2e117748e4c397ceffc93ec4081cf4342e9329f3e0b7c4799ef88e58a0b22468"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1934,9 +1934,9 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_logging"
-version = "0.0.253"
+version = "0.0.293"
 source = "sparse+http://mkdevkellnrapi.mediakraken.media:8000/api/v1/crates/"
-checksum = "d276fbe2a3bf5ce50260a0bc076aea441273b5bb3bf7a19b18c3ef47b5d07be1"
+checksum = "0b0f8976294893d2bc0537536ba5c88d7a026da824f656ba41d57eccdba7efd0"
 dependencies = [
  "chrono",
  "elasticsearch",

@@ -49,9 +49,6 @@ DOCKER_IMAGES = {
     # download manufactuer stuff from global cache
     'mkglobalcache': ('mkglobalcache', 'core'),
 
-    # guessit via web rest
-    'mkguessitrest': ('mkguessitrest', 'core'),
-
     # runs control network/ir/if/etc
     'mkhardwarecontrol': ('mkhardwarecontrol', 'core'),
 

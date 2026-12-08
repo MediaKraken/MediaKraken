@@ -47,6 +47,16 @@ spec:
                 secretKeyRef:
                   name: run-env-type
                   key: debug
+            - name: POSTGRES_USER_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: db-password-admin
+                  key: username
+            - name: POSTGRES_PASSWORD_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: db-password-admin
+                  key: password
             - name: MK_GARAGE_S3_ENDPOINT
               valueFrom:
                 secretKeyRef:

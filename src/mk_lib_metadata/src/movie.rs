@@ -1,5 +1,5 @@
 use mk_lib_database::database_metadata::mk_lib_database_metadata_download_queue::DBDownloadQueueByProviderList;
-use parse_torrent_title::ParsedTitle;
+use mk_lib_guessit::Guess;
 use serde_json::json;
 use std::error::Error;
 use std::sync::Mutex;
@@ -51,7 +51,7 @@ fn movie_last_lookup() -> std::sync::MutexGuard<'static, MetadataMovieLastLookup
 pub async fn metadata_movie_lookup(
     sqlx_pool: &sqlx::PgPool,
     download_data: &DBDownloadQueueByProviderList,
-    file_name: ParsedTitle,
+    file_name: Guess,
 ) -> Result<uuid::Uuid, Box<dyn Error>> {
     // don't bother checking title/year as the main_server_metadata_api_worker does it already
     let mut metadata_uuid = uuid::Uuid::nil(); // so not found checks verify later
@@ -179,7 +179,7 @@ pub async fn metadata_movie_lookup(
         metadata_uuid =
             mk_lib_database::database_metadata::mk_lib_database_metadata::mk_lib_database_metadata_find_guid(
                 sqlx_pool,
-                file_name.title(),
+                file_name.title.as_deref().unwrap_or(""),
                 parsed_year(&file_name),
             )
             .await?
@@ -189,7 +189,7 @@ pub async fn metadata_movie_lookup(
                 "Type": "MovieLookupDbNameYear",
                 "Module": std::module_path!(),
                 "DL Guid": download_data.mm_download_guid,
-                "Title": file_name.title(),
+                "Title": file_name.title.as_deref().unwrap_or(""),
                 "Year": parsed_year(&file_name),
                 "MetadataUuid": metadata_uuid,
             }))
@@ -203,7 +203,7 @@ pub async fn metadata_movie_lookup(
             "Type": "MovieLookupNoLocalMatch",
             "Module": std::module_path!(),
             "DL Guid": download_data.mm_download_guid,
-            "Title": file_name.title(),
+            "Title": file_name.title.as_deref().unwrap_or(""),
             "Year": parsed_year(&file_name),
             "ImdbId": imdb_id,
             "TmdbId": tmdb_id,

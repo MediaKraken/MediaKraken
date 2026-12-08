@@ -1,7 +1,0 @@
-{
-  "name": "GuessIt",
-  "version": "3.8.0",
-  "description": "Extracts as much information as possible from a video filename",
-  "title": "GuessIt",
-  "url": "https://api.guessit.io/v2"
-}

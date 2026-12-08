@@ -1,7 +1,7 @@
 use crate::guessit;
 use mk_lib_common::mk_lib_common_enum_media_type;
 use mk_lib_database::database_metadata::mk_lib_database_metadata_download_queue::DBDownloadQueueByProviderList;
-use parse_torrent_title::ParsedTitle;
+use mk_lib_guessit::Guess;
 use serde_json::json;
 use std::env;
 use std::error::Error;
@@ -95,7 +95,7 @@ pub async fn metadata_search(
     let mut matched_local_db: bool = false;
     let mut matched_tmdb_id: Option<i32> = None;
     let _update_provider = String::new();
-    let guessit_data: ParsedTitle;
+    let guessit_data: Guess;
     metadata_debug_log(json!({
         "Type": "Search",
         "Module": std::module_path!(),

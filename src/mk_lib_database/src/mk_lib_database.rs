@@ -21,11 +21,26 @@ pub async fn mk_lib_database_open_pool(
     let db_user = env::var("POSTGRES_USER").map_err(|e| format!("POSTGRES_USER not set: {e}"))?;
     let db_pass =
         env::var("POSTGRES_PASSWORD").map_err(|e| format!("POSTGRES_PASSWORD not set: {e}"))?;
+    mk_lib_database_open_pool_as(pool_connections, connection_timeout, &db_user, &db_pass).await
+}
+
+/// Same as [`mk_lib_database_open_pool`], but takes the credentials
+/// explicitly instead of reading POSTGRES_USER/POSTGRES_PASSWORD from the
+/// environment. Use this for connections that need postgres-level rights
+/// (e.g. schema upgrades running CREATE EXTENSION or LANGUAGE c functions),
+/// mirroring the POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN pattern used
+/// by mkmusicbrainz.
+pub async fn mk_lib_database_open_pool_as(
+    pool_connections: u32,
+    connection_timeout: u64,
+    db_user: &str,
+    db_pass: &str,
+) -> Result<(sqlx::PgPool, sqlx::PgPool), Box<dyn std::error::Error + Send + Sync>> {
     let create_pool = |host: &str| {
         let connection_string = format!(
             "postgresql://{}:{}@{}:5432/mkdatabase?sslmode=prefer",
             db_user,
-            encode(&db_pass),
+            encode(db_pass),
             host
         );
         PgPoolOptions::new()
