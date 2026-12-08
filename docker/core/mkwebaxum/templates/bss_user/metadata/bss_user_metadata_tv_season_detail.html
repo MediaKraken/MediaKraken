@@ -1,37 +1,35 @@
 {% extends "layouts/base_user.html" %}
 
 {% block content %}
-<div>
-        <div>
-            {% if template_data_exists %}
-            {% if pagination_bar != "" %}
-            {{ pagination_bar|safe }}
-            {% endif %}
-            <div class="table-responsive">
-                <table class="table table-striped table-hover">
-                    <thead>
-                        <tr>
-                            <th>#</th>
-                            <th>TV Show Season Name</th>
-                            <th>Release Date</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for row_data in template_data %}
-                        <tr>
-                            <td>{{ loop.index + (page - 1) * 30 }}</td>
-                            <td>{{ row_data[1] }}</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-            {% if pagination_bar != "" %}
-            {{ pagination_bar|safe }}
-            {% endif %}
-            {% else %}
-            <p id="general_text">No tv season metadata found.</p>
-            {% endif %}
-        </div>
+<section class="w-full p-6 text-zinc-900 dark:text-zinc-100">
+    {% if template_data_exists %}
+    {% if pagination_bar != "" %}
+    {{ pagination_bar|safe }}
+    {% endif %}
+    <div class="overflow-x-auto">
+        <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+            <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                    <th class="px-3 py-2">#</th>
+                    <th class="px-3 py-2">TV Show Season Name</th>
+                    <th class="px-3 py-2">Release Date</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {% for row_data in template_data %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+                    <td class="px-3 py-2">{{ loop.index + (page - 1) * 30 }}</td>
+                    <td class="px-3 py-2">{{ row_data[1] }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
     </div>
+    {% if pagination_bar != "" %}
+    {{ pagination_bar|safe }}
+    {% endif %}
+    {% else %}
+    <p class="text-zinc-500 dark:text-zinc-400">No tv season metadata found.</p>
+    {% endif %}
+</section>
 {% endblock %}

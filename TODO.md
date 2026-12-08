@@ -8,8 +8,6 @@ mkiradio
         https://en.wikipedia.org/wiki/List_of_Internet_radio_stations
         https://www.getmeradio.com/stations/genre/
 
-mkwebaxum
-    remove all bootstrap if you find any and replace with tailwindcssv4
 
 
 ********** don't do below this line**********

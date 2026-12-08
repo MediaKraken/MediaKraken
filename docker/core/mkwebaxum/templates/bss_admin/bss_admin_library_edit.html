@@ -1,21 +1,32 @@
-{% import "form_input_macro.html" as m %}
 {% block content %}
-<div class="container-narrow text-zinc-900 dark:text-zinc-100">
-    <h1 class="text-zinc-900 dark:text-zinc-100">Library Path Addition</h1>
-    <br>
-    <form id="libraryaddeditForm" class="form form-libraryedit" method="POST" action="" role="form">
-        <div class="form-group">
-            {{ m::input(label="Library Path", type="text", name="account.name") }}
+<div class="container mx-auto p-4 text-zinc-900 dark:text-zinc-100">
+    <h1 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100">Library Path Addition</h1>
+    <form id="libraryaddeditForm" class="mt-4 space-y-4" method="POST" action="">
+        <div>
+            <label for="account.name"
+                class="block text-sm font-medium mb-1 text-zinc-700 dark:text-zinc-200">Library Path</label>
+            <input type="text" name="account.name" id="account.name"
+                class="w-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 rounded px-3 py-2">
         </div>
-        <select name="Lib_Class", id="lib_class" class="border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 rounded px-3 py-2">
-            {% for class_data in data_class %}
-            <option value={{class_data[1]}}>{{class_data[0]}}</option>
-            {% endfor %}
-        </select>
-        <p><input class="btn btn-default btn-submit" type="submit" name="action_type" value="Add"></p>
-        <p><input class="btn btn-default btn-submit" type="submit" name="action_type" value="Browse..."></p>
-        <p><input type="image" src="/static/images/Synology_logo_Standard.png" class="btn btn-default btn-submit" type="submit" name="action_type" value="Synology"></p>
-        <p class="text-zinc-600 dark:text-zinc-400">The &ldquo;Synology&rdquo; logo are trademarks of Synology, Inc., registered in the Republic of China (Taiwan) and other countries.</p>
+        <div>
+            <label for="lib_class"
+                class="block text-sm font-medium mb-1 text-zinc-700 dark:text-zinc-200">Media Class</label>
+            <select name="Lib_Class" id="lib_class"
+                class="w-full border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 rounded px-3 py-2">
+                {% for class_data in data_class %}
+                <option value="{{ class_data[1] }}">{{ class_data[0] }}</option>
+                {% endfor %}
+            </select>
+        </div>
+        <div class="flex flex-wrap gap-3">
+            <input class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700" type="submit"
+                name="action_type" value="Add">
+            <input class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700" type="submit"
+                name="action_type" value="Browse...">
+            <input type="image" src="/static/images/Synology_logo_Standard.png" alt="Synology"
+                class="rounded border border-zinc-300 dark:border-zinc-700" name="action_type" value="Synology">
+        </div>
+        <p class="text-zinc-600 dark:text-zinc-400 text-sm">The &ldquo;Synology&rdquo; logo are trademarks of Synology, Inc., registered in the Republic of China (Taiwan) and other countries.</p>
     </form>
 </div>
 {% endblock %}
