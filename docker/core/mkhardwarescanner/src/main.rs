@@ -3,6 +3,8 @@ use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use tokio::sync::Notify;
 
+mod onvif_scan;
+
 /// True if `subnet` looks like an IPv4 CIDR block ("192.168.1.0/24").
 fn is_valid_ipv4_cidr(subnet: &str) -> bool {
     let (ip, prefix) = match subnet.split_once('/') {
@@ -65,9 +67,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // hdhomerun, sonos, dlna) use ssdp-client/sonos_discovery/
                 // crab-dlna, which bind to INADDR_ANY and let the kernel
                 // pick the egress interface for 239.255.255.250:1900, so
-                // they remain best-effort; the phue scan is a cloud call
-                // (discovery.meethue.com) and is not subnet-targetable at
-                // all.
+                // they remain best-effort; the onvif scan sweeps the
+                // requested CIDR with unicast WS-Discovery probes (the
+                // multicast probe can't cross the pod network); the phue
+                // scan is a cloud call (discovery.meethue.com) and is not
+                // subnet-targetable at all.
                 let subnet = json_message
                     .get("Subnet")
                     .and_then(Value::as_str)
@@ -160,10 +164,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
                 media_devices.push(json!({ "HDHomeRun": hdhomerun }));
 
-                // onvif cameras discover
-                // mk_lib_hardware_onvif is disabled in mk_lib_hardware's
-                // lib.rs (the `onvif` git dependency is commented out there);
-                // re-enable it in the library first.
+                // onvif cameras discover (WS-Discovery). Multicast probes
+                // don't cross the pod overlay network, so this sweeps the
+                // requested CIDR with unicast probes instead; unlike the
+                // SSDP scanners there is no best-effort local fallback, so
+                // a missing/invalid CIDR just fails this scan.
+                match onvif_scan::discover_onvif_cameras(subnet).await {
+                    Ok(devices) => {
+                        if devices.is_empty() {
+                            eprintln!("Onvif: no devices discovered in {subnet}");
+                        }
+                        for device in &devices {
+                            println!("Onvif discovered: {:?} {:?}", device.name, device.urls);
+                        }
+                        let onvif_devices: Vec<Value> = devices
+                            .iter()
+                            .map(|d| {
+                                json!({
+                                    "name": d.name,
+                                    "hardware": d.hardware,
+                                    "address": d.address,
+                                    "urls": d.urls.iter().map(|u| u.to_string()).collect::<Vec<_>>(),
+                                    "types": d.types,
+                                })
+                            })
+                            .collect();
+                        media_devices.push(json!({ "Onvif": onvif_devices }));
+                    }
+                    Err(e) => eprintln!("Onvif discover failed: {e}"),
+                }
 
                 // phillips hue hub discover (cloud N-UPnP via
                 // discovery.meethue.com — not subnet-targetable)

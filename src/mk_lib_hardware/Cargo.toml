@@ -25,7 +25,9 @@ futures-util = "0.3.34"
 huelib = "0.13.2"
 lsdp = "0.3.0"
 mdns = "3.0.0"
-# onvif = { git = "https://github.com/lumeohq/onvif-rs" } # has request with default
+# cargo package/publish reject git deps (even optional), and onvif is not on any registry —
+# onvif discovery lives at app level instead: docker/core/mkhardwarescanner/src/onvif_scan.rs
+# onvif = { git = "https://github.com/lumeohq/onvif-rs", rev = "383c0926448f4338e43853cf537c980a697cc19d" } # rev adds DiscoveryBuilder::probe_types (onvif-rs#138)
 rascam = { version = "0.0.2", optional = true }                     # breaks on mmal-sys compile - mmal-sys is for raspberry pi only
 rppal = { version = "0.22.1", features = ["hal"], optional = true }
 #rppal-dht11 = { version = "0.4.0", optional = true }

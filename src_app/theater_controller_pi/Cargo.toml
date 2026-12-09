@@ -17,6 +17,6 @@ debug = true
 opt-level = 2
 
 [dependencies]
-crossbeam-channel = "0.5.16"
-fltk = { version = "1.5.23", features = ["fltk-bundled"] }
-fltk-theme = "0.7.9"
+crossbeam-channel = "0.5.17"
+fltk = { version = "1.5.24", features = ["fltk-bundled"] }
+fltk-theme = "0.7.10"

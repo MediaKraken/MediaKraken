@@ -20,7 +20,7 @@ opt-level = 2
 mk_lib_file = { version = "0.0.305", registry = "kellnr" }
 
 bytes = "1.12.1"
-cidr-utils = "0.7.1" # 0.6+ removed serde feature; 0.5.x Ipv4Cidr renamed
+cidr-utils = "0.7.1"
 crab-dlna = "0.2.1"
 easy-upnp = "0.3.2"
 futures-util = "0.3.34"
@@ -34,7 +34,7 @@ mini-telnet = "0.1.8"
 openweathermap_client = "0.7.0"
 phf = { version = "0.14.0", features = ["macros"] }
 quickxml_to_serde = { version = "0.7.1", features = ["json_types"] }
-reqwest = { version = "0.13.4", default-features = false, features = [
+reqwest = { version = "0.13.5", default-features = false, features = [
     "json",
     "stream",
     "native-tls",

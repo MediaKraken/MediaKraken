@@ -1,3 +1,6 @@
+all cargo files
+    those that contain uuid crate    add v7 to features
+
 mkiradio
     find/scrape iradio stations and add to db
         https://mytuner-radio.com/radio

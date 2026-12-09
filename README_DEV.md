@@ -22,20 +22,16 @@ Deployments that run in K8s
         (WIP) Consumes rabbitmq messages; intended to fetch game metadata (platforms, etc) from the gamesdb.net API
     mkglobalcache - optional
         Grab manufacturer, models, etc of electronic equipment (redo to hit Wikipedia?)
-    mkguessitrest - optional....replacing with Rust lib
-        Web API for determining proper Movie and TV Show name of a media file
     mkhardwarecontrol - optional
         Receive and send hardware controls via network, IR, etc
     mkhardwarescanner - optional
         Scan for and update hardware found on specified subnet
     mkinit
-        Initializes database and folder file system for saving image metadata
+        Initializes database and folder file system for saving image metadata, also upgrades DB if needed on launch
     mkinotify
         File add, update and delete of file(s) notifications
     mkiradio
         Scrape/api for finding internet radio stations and update their url/description if needed
-    mklibretrocorefetchupdate - optional
-        Grab latest libretro emulation cores
     mkmediascanner
         Scan directories for modified/added files and add/update database for found file(s)
     mkmetadata
@@ -77,6 +73,8 @@ Libraries used to build
         Postgres/SQLx data access layer: media catalog (movie, tv, music, game, book, ...), users, hardware, libraries, shares, search, backups, cron, schema versioning
     mk_lib_file
         File system and mtime helpers, plus Garage S3 object storage client (feature s3) and garage-admin (feature garage-admin)
+    mk_lib_guessit
+        Rewrite of guessit python lib to rust for better name/season/etc lookups from file names.
     mk_lib_hardware
         Driver/control integrations for AV and home hardware: chromecast, roku, firetv, appletv, lenbrook, marantz, onkyo, pioneer, hue, nut ups, hdhomerun, crestron, alexa, arduino, pi sensors
     mk_lib_hash
