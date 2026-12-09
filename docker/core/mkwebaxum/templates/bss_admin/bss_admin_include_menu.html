@@ -37,6 +37,10 @@
           {% include "icons/history.svg" %}
           <span class="ml-2 text-sm font-medium">Logging</span>
         </a>
+        <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath === '/admin/media_requests' }" :aria-current="activePath === '/admin/media_requests' ? 'page' : null" href="/admin/media_requests">
+          {% include "icons/ticket.svg" %}
+          <span class="ml-2 text-sm font-medium">Media Requests</span>
+        </a>
         <a class="relative flex items-center w-full h-12 px-3 mt-2 rounded hover:bg-gray-300 dark:hover:bg-zinc-800" :class="{ 'bg-gray-300 dark:bg-zinc-800': activePath === '/admin/monitoring' }" :aria-current="activePath === '/admin/monitoring' ? 'page' : null" href="/admin/monitoring">
           {% include "icons/satellite.svg" %}
           <span class="ml-2 text-sm font-medium">Monitoring</span>

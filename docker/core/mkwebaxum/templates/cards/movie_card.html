@@ -8,6 +8,7 @@
         good: {{ row_data.template_metadata_user_watched["good"] }},
         bad: {{ row_data.template_metadata_user_watched["bad"] }},
         trash: {{ row_data.template_metadata_user_watched["trash"] }},
+        requested: {{ row_data.template_metadata_user_request }},
     })">
     
     <div class="relative aspect-[2/3] rounded-t-xl overflow-hidden bg-zinc-200 dark:bg-zinc-800">
@@ -111,6 +112,21 @@
                     {% include "icons/trash.svg" %}
                 </button>
             </div>
+            {% if row_data.template_metadata_availability != "available" %}
+            <button type="button" @click="requestToggle"
+                class="px-2 py-1 text-[10px] font-semibold rounded transition-colors"
+                :class="requested
+                    ? 'bg-yellow-500/80 text-black hover:bg-yellow-400'
+                    : 'bg-indigo-600 text-white hover:bg-indigo-700'"
+                {% if row_data.template_metadata_availability == "requested" %}
+                aria-label="Remove your request for {{ row_data.template_metadata_name }}"
+                {% else %}
+                aria-label="Request {{ row_data.template_metadata_name }}"
+                {% endif %}>
+                <span x-show="!requested">Request</span>
+                <span x-show="requested">Requested</span>
+            </button>
+            {% endif %}
         </div>
     </div>
 </li>

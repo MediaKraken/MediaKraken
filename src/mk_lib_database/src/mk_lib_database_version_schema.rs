@@ -1479,6 +1479,56 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 91).await?;
     }
 
+    if version_no < 92 {
+        // User media requests: per-user rows marking media a user has
+        // requested, keyed by media type enum + metadata guid. The guid is
+        // a UUIDv7 with PG18's native `uuidv7()` column default, so even an
+        // insert that omits the guid gets a time-ordered key (app-side
+        // `uuid::Uuid::now_v7()` inserts keep working — an explicit value
+        // simply overrides the default). `mm_media_requests_user` matches
+        // `mm_axum_users.id` (bigint). The timestamp backs the admin
+        // "requested when" view. Indexes: the per-user lookup; the unique
+        // (user, type, metadata) index — which also makes
+        // `insert ... on conflict do nothing` the once-per-title
+        // guarantee; and the compound (type, metadata) index for the
+        // admin aggregation over one metadata row.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE TABLE IF NOT EXISTS public.mm_media_user_requests
+            (
+                mm_media_requests_guid uuid NOT NULL DEFAULT uuidv7(),
+                mm_media_requests_user bigint NOT NULL,
+                mm_media_type_enum int NOT NULL,
+                mm_media_type_metadata uuid NOT NULL,
+                mm_media_requests_timestamp timestamptz NOT NULL DEFAULT now(),
+                CONSTRAINT mm_media_requests_guid_pkey PRIMARY KEY (mm_media_requests_guid)
+            );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_media_requests_user_ndx
+               ON public.mm_media_user_requests (mm_media_requests_user);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_media_user_requests_unique
+               ON public.mm_media_user_requests
+               (mm_media_requests_user, mm_media_type_enum, mm_media_type_metadata);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_media_type_enum_metadata_ndx
+               ON public.mm_media_user_requests (mm_media_type_enum, mm_media_type_metadata);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 92).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

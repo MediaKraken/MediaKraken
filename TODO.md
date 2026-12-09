@@ -8,7 +8,10 @@ mkiradio
         https://en.wikipedia.org/wiki/List_of_Internet_radio_stations
         https://www.getmeradio.com/stations/genre/
 
-
+mkwebaxum
+    metadata movie list.....if it's flagged as unavailalbe..add icon/button with "Request" that flags that movie as requested by a user.  Verify a user can only request the same movie once.  Allow them to remove the request.
+    admin menu, add page to list all media requests and who requested it and when, highest requests are at the top
+    use the table you just added - mm_media_user_requests
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

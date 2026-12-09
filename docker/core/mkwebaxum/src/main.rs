@@ -58,6 +58,7 @@ pub mod admin {
     pub mod bp_home;
     pub mod bp_library;
     pub mod bp_logging;
+    pub mod bp_media_requests;
     pub mod bp_monitoring;
     pub mod bp_reports;
     pub mod bp_s3;
@@ -637,6 +638,10 @@ async fn main() {
         )
         .route_with_tsr("/admin/logging", get(admin::bp_logging::admin_logging))
         .route_with_tsr(
+            "/admin/media_requests",
+            get(admin::bp_media_requests::admin_media_requests),
+        )
+        .route_with_tsr(
             "/admin/monitoring",
             get(admin::bp_monitoring::admin_monitoring),
         )
@@ -906,6 +911,16 @@ async fn main() {
         .route_with_tsr(
             "/user/metadata/movie_detail/{guid}",
             get(user_metadata::bp_meta_movie::user_metadata_movie_detail),
+        )
+        // State-changing (request add/remove), so POST behind the
+        // same-origin CSRF check like the other mutating routes.
+        .route_with_tsr(
+            "/user/metadata/movie_request/{guid}",
+            post(user_metadata::bp_meta_movie::user_metadata_movie_request),
+        )
+        .route_with_tsr(
+            "/user/metadata/movie_request_delete/{guid}",
+            post(user_metadata::bp_meta_movie::user_metadata_movie_request_delete),
         )
         .route_with_tsr(
             "/user/metadata/music/{page}",

@@ -378,6 +378,25 @@ pub async fn user_metadata_movie(
         )
         .await
         .unwrap();
+        // Per-user request state (mm_media_user_requests): one lookup for
+        // the whole page, so requested titles can show a "requested" badge
+        // and offer removal instead of a fresh Request button. A failed
+        // lookup degrades to "nothing requested" — the buttons stay
+        // idempotent, so the worst case is a redundant click.
+        let requested_movie_guids: std::collections::HashSet<uuid::Uuid> =
+            match mk_lib_database::mk_lib_database_media_user_request::mk_lib_database_media_user_request_guids_for_user(
+                &state.sqlx_pool_ro,
+                current_user.id,
+                mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::MOVIE as i32,
+            )
+            .await
+            {
+                Ok(guids) => guids.into_iter().collect(),
+                Err(error) => {
+                    tracing::error!(?error, "media request lookup failed; rendering all titles as unrequested");
+                    std::collections::HashSet::new()
+                }
+            };
         let mut template_data_vec: Vec<TemplateMetaMovieList> = Vec::new();
         for row_data in movie_list.iter() {
             let watched_status = row_data.mm_status_user_json.clone().unwrap_or_else(|| {
@@ -389,7 +408,8 @@ pub async fn user_metadata_movie(
                     "favorite": false
                 })
             });
-            let request_status: serde_json::Value = json!(false);
+            let is_requested = requested_movie_guids.contains(&row_data.mm_metadata_movie_guid);
+            let request_status: serde_json::Value = json!(is_requested);
             let rating_status: serde_json::Value = json!(null);
             let queue_status: serde_json::Value = json!(false);
 
@@ -441,7 +461,11 @@ pub async fn user_metadata_movie(
                 template_metadata_rating: "pg13".to_string(),
                 template_metadata_star_rating: row_data.mm_metadata_vote_average.unwrap_or(0.0)
                     as f32,
-                template_metadata_availability: row_data.mm_availibility.clone(),
+                template_metadata_availability: if is_requested {
+                    "requested".to_string()
+                } else {
+                    row_data.mm_availibility.clone()
+                },
                 template_metadata_tagline: row_data.mm_metadata_tagline.clone(),
                 template_metadata_photo_updated: row_data.photo_updated,
                 template_metadata_genre: genres,
@@ -733,6 +757,112 @@ pub async fn user_metadata_movie_status(
         .await
         .unwrap();
         StatusCode::OK.into_response()
+    }
+}
+
+/// Flag a movie as requested by the current user
+/// (mm_media_user_requests). Idempotent by construction: the unique
+/// (user, type, metadata) index plus `on conflict do nothing` make a
+/// second request for the same title a no-op, so a user can only ever
+/// request a movie once.
+pub async fn user_metadata_movie_request(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Path(guid): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    // Never trust the client guid: only titles that exist in the metadata
+    // catalog can be requested.
+    let movie_exists: (bool,) = match sqlx::query_as(
+        r#"select exists(select 1 from mm_metadata_movie where mm_metadata_movie_guid = $1)"#,
+    )
+    .bind(guid)
+    .fetch_one(&state.sqlx_pool_ro)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(?error, %guid, "movie existence check failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to verify the movie right now.",
+            )
+                .into_response();
+        }
+    };
+    if !movie_exists.0 {
+        return (StatusCode::NOT_FOUND, "Movie not found.").into_response();
+    }
+
+    match mk_lib_database::mk_lib_database_media_user_request::mk_lib_database_media_user_request_insert(
+        &state.sqlx_pool_rw,
+        current_user.id,
+        mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::MOVIE as i32,
+        guid,
+    )
+    .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            tracing::error!(?error, %guid, "media request insert failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to save the request right now.",
+            )
+                .into_response()
+        }
+    }
+}
+
+/// Remove the current user's request for a movie. Deleting a request that
+/// does not exist counts as success — the end state is identical.
+pub async fn user_metadata_movie_request_delete(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Path(guid): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    match mk_lib_database::mk_lib_database_media_user_request::mk_lib_database_media_user_request_delete(
+        &state.sqlx_pool_rw,
+        current_user.id,
+        mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::MOVIE as i32,
+        guid,
+    )
+    .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            tracing::error!(?error, %guid, "media request delete failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to remove the request right now.",
+            )
+                .into_response()
+        }
     }
 }
 

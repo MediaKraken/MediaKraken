@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+{% include "bss_include_header.html" %}
+
+<body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">
+
+<div class="flex min-h-screen flex-col">
+  {% include "bss_user/bss_user_include_menu.html" %}
+
+  <div class="flex flex-1">
+    {% include "bss_admin/bss_admin_include_menu.html" %}
+
+  <main class="flex-1 p-6 space-y-6">
+
+    <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow p-6">
+      <h2 class="text-xl font-semibold mb-6 text-zinc-900 dark:text-zinc-100">
+        Media Requests
+      </h2>
+
+      {% if template_data_exists %}
+      <div class="overflow-x-auto">
+        <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+          <thead class="bg-zinc-50 dark:bg-zinc-800">
+            <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+              <th class="px-3 py-2">#</th>
+              <th class="px-3 py-2">Title</th>
+              <th class="px-3 py-2">Type</th>
+              <th class="px-3 py-2 text-center">Requests</th>
+              <th class="px-3 py-2">Requested By</th>
+              <th class="px-3 py-2">First Requested</th>
+              <th class="px-3 py-2">Last Requested</th>
+            </tr>
+          </thead>
+
+          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+            {% for row_data in template_data %}
+            <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
+              <td class="px-3 py-2">{{ loop.index }}</td>
+              <td class="px-3 py-2 font-medium">
+                {% if let Some(name) = row_data.movie_name %}
+                  {{ name }}
+                {% else %}
+                  <span class="font-mono text-xs">{{ row_data.type_metadata_guid }}</span>
+                {% endif %}
+              </td>
+              <td class="px-3 py-2">{{ row_data.type_label }}</td>
+              <td class="px-3 py-2 text-center font-semibold">{{ row_data.request_count }}</td>
+              <td class="px-3 py-2">{{ row_data.requested_by }}</td>
+              <td class="px-3 py-2">{{ row_data.first_requested }}</td>
+              <td class="px-3 py-2">{{ row_data.last_requested }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+        <p class="text-zinc-500 dark:text-zinc-400">No media requests found.</p>
+      {% endif %}
+    </section>
+
+  </main>
+  </div>
+</div>
+
+{% include "bss_public/bss_public_footer.html" %}
+
+</body>
+</html>

@@ -6,6 +6,7 @@ pub mod mk_lib_database_hardware_device;
 pub mod mk_lib_database_language;
 pub mod mk_lib_database_library;
 pub mod mk_lib_database_link_server;
+pub mod mk_lib_database_media_user_request;
 pub mod mk_lib_database_network_share;
 pub mod mk_lib_database_notification;
 pub mod mk_lib_database_option_status;

@@ -85,10 +85,31 @@
     function movieCard(initial) {
         return {
             loaded: false,
+            // Whether the current user has requested this title
+            // (mm_media_user_requests). Cards without a request UI simply
+            // never call requestToggle(); the default keeps them valid.
+            requested: false,
             ...initial,
             toggle(key) {
                 this[key] = !this[key];
                 this.save();
+            },
+            // Toggle the per-user request for this title, then reload so
+            // the server-rendered badge and button state stay the single
+            // source of truth. Both endpoints are idempotent.
+            async requestToggle() {
+                const url = this.requested
+                    ? `/user/metadata/movie_request_delete/${this.guid}`
+                    : `/user/metadata/movie_request/${this.guid}`;
+                try {
+                    const response = await fetch(url, { method: 'POST' });
+                    if (!response.ok) {
+                        window.alert(await response.text() || 'Unable to update the request.');
+                    }
+                    window.location.reload();
+                } catch (_error) {
+                    window.alert('Unable to update the request.');
+                }
             },
             save: Alpine.debounce(function () {
                 fetch('/user/user_metadata_movie_status', {
