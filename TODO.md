@@ -1,5 +1,4 @@
-all cargo files
-    those that contain uuid crate    add v7 to features
+
 
 mkiradio
     find/scrape iradio stations and add to db
@@ -11,6 +10,8 @@ mkiradio
         https://en.wikipedia.org/wiki/List_of_Internet_radio_stations
         https://www.getmeradio.com/stations/genre/
 
+mkwebaxum
+    cctv page, show up to 9 onvif camera streams in a grid pattern
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

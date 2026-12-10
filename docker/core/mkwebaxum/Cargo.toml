@@ -18,15 +18,15 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.295", registry = "kellnr" }
-mk_lib_database = { version = "0.0.331", registry = "kellnr" }
-mk_lib_hardware = { version = "0.0.301", registry = "kellnr" }
-mk_lib_k8s = { version = "0.0.25", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.296", registry = "kellnr" }
-mk_lib_metadata = { version = "0.0.308", registry = "kellnr" }
-mk_lib_network = { version = "0.0.297", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.300", registry = "kellnr" }
-mk_lib_share = { version = "0.0.304", registry = "kellnr" }
+mk_lib_common = { version = "0.0.296", registry = "kellnr" }
+mk_lib_database = { version = "0.0.332", registry = "kellnr" }
+mk_lib_hardware = { version = "0.0.302", registry = "kellnr" }
+mk_lib_k8s = { version = "0.0.26", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.297", registry = "kellnr" }
+mk_lib_metadata = { version = "0.0.309", registry = "kellnr" }
+mk_lib_network = { version = "0.0.298", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.301", registry = "kellnr" }
+mk_lib_share = { version = "0.0.305", registry = "kellnr" }
 
 askama = "0.16.0"
 askama_axum = "0.4.0"

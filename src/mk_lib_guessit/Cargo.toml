@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_guessit"
-version = "0.0.6"
+version = "0.0.7"
 edition = "2024"
 description = "Rust port of the guessit media-filename parser core (canonical values verified against guessit 4.5.5)"
 

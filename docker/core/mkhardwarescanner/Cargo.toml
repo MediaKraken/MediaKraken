@@ -19,9 +19,9 @@ opt-level = 2
 
 [dependencies]
 futures-util = "0.3.34"
-mk_lib_hardware = { version = "0.0.301", registry = "kellnr" }
-mk_lib_network = { version = "0.0.297", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.300", registry = "kellnr" }
+mk_lib_hardware = { version = "0.0.302", registry = "kellnr" }
+mk_lib_network = { version = "0.0.298", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.301", registry = "kellnr" }
 # rev = adds DiscoveryBuilder::probe_types (onvif-rs#138); app-level git dep because
 # cargo publish rejects git deps and onvif is not on any registry (docker builds have internet)
 onvif = { git = "https://github.com/lumeohq/onvif-rs", rev = "383c0926448f4338e43853cf537c980a697cc19d" }

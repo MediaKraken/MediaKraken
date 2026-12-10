@@ -351,6 +351,14 @@ async fn security_headers(req: Request, next: Next) -> Response {
     //   refactor. The JSON-in-script XSS fix (json_script_safe filter) is
     //   what actually blocks injection, CSP is defense in depth (it still
     //   blocks loading attacker-chosen external scripts).
+    // - `'unsafe-eval'`: Alpine.js 3 (standard build) compiles every
+    //   attribute expression (`x-data`, `x-show`, `@click`, ...) with
+    //   `new Function()` at runtime. Without it, CSP throws
+    //   "EvalError: call to Function() blocked by CSP", Alpine's init
+    //   aborts, and all Alpine directives break (dropdowns stuck open,
+    //   theme store never initialised). The stricter alternative is
+    //   Alpine's CSP build (@alpinejs/csp), which requires rewriting
+    //   unsupported expressions into Alpine.data() components.
     // - `img-src`/`media-src`: metadata artwork is same-origin, but radio
     //   streams and provider thumbnails/covers (Flickr, Vimeo, OpenLibrary,
     //   Twitch CDNs) are dynamic external hosts, so https (and http for
@@ -361,7 +369,7 @@ async fn security_headers(req: Request, next: Next) -> Response {
         header::HeaderName::from_static("content-security-policy"),
         header::HeaderValue::from_static(
             "default-src 'self'; \
-             script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net https://embed.twitch.tv; \
+             script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net https://embed.twitch.tv; \
              style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; \
              img-src 'self' data: blob: https:; \
              media-src 'self' blob: http: https:; \

@@ -19,7 +19,7 @@ test.describe('/static', () => {
   });
 
   test('serves Alpine.js', async ({ request }) => {
-    const response = await request.get('/static/js/alpinejs_3.15.3.min.js');
+    const response = await request.get('/static/js/alpinejs_3.17.6.min.js');
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain('javascript');
   });

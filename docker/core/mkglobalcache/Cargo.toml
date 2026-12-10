@@ -18,9 +18,9 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.331", registry = "kellnr" }
-mk_lib_network = { version = "0.0.297", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.300", registry = "kellnr" }
+mk_lib_database = { version = "0.0.332", registry = "kellnr" }
+mk_lib_network = { version = "0.0.298", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.301", registry = "kellnr" }
 
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.150"
