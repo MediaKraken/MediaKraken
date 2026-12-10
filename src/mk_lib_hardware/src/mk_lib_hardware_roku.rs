@@ -1,6 +1,8 @@
 // https://github.com/RoseSecurity/Abusing-Roku-APIs
 // http://sdkdocs.roku.com/display/sdkdoc/External+Control+Guide
 
+use std::time::Duration;
+
 use crate::mk_lib_hardware_ssdp;
 use mk_lib_network::mk_lib_network;
 use serde_json::json;
@@ -22,16 +24,18 @@ pub async fn mk_lib_hardware_roku_command(
     roku_command_seconds: i8,
 ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
     let roku_url = format!("http://{}:{}/", roku_addr, roku_port);
-    let _request_url: String = String::new();
     let mut request_json: serde_json::Value = json!({});
     if roku_command_seconds > 0 {
-        /*
-                        urllib.request.urlopen(
-                    roku_addr + ':' + roku_port + '/keydown/' + roku_command)
-                time.sleep(roku_command_seconds)
-                response = urllib.request.urlopen(
-                    roku_addr + ':' + roku_port + '/keyup/' + roku_command)
-        */
+        // Long press via Roku ECP: key down, hold, key up (the converted
+        // Python urllib.request / time.sleep sequence). keydown/keyup answer
+        // 200 with an empty body, so read them as text, not JSON.
+        mk_lib_network::mk_data_from_url(format!("{}keydown/{}", roku_url, roku_command)).await?;
+        // The branch guarantees a positive hold time; try_from keeps the
+        // i8 -> u64 conversion explicit.
+        let hold_secs = u64::try_from(roku_command_seconds)
+            .map_err(|_| "roku_command_seconds must be positive")?;
+        tokio::time::sleep(Duration::from_secs(hold_secs)).await;
+        mk_lib_network::mk_data_from_url(format!("{}keyup/{}", roku_url, roku_command)).await?;
     } else {
         request_json = mk_lib_network::mk_data_from_url_to_json(format!(
             "{}keypress/{}",
