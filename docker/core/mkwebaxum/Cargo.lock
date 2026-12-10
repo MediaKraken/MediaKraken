@@ -567,7 +567,7 @@ dependencies = [
  "percent-encoding 2.3.2",
  "pin-project-lite 0.2.17",
  "tracing",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -1215,7 +1215,7 @@ dependencies = [
  "tower-layer",
  "tower-service",
  "tracing",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -4923,7 +4923,7 @@ dependencies = [
  "sqlx",
  "tokio 1.54.1",
  "urlencoding",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -5005,7 +5005,7 @@ dependencies = [
  "tokio-util 0.7.20",
  "torrent-name-parser",
  "url 2.5.8",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -5062,7 +5062,7 @@ dependencies = [
  "mk_lib_database",
  "pavao",
  "tokio 1.54.1",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -5119,7 +5119,7 @@ dependencies = [
  "tracing-subscriber",
  "transmission-rpc",
  "urlencoding",
- "uuid 1.29.2",
+ "uuid 1.29.3",
  "validator",
 ]
 
@@ -7890,7 +7890,7 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "url 2.5.8",
- "uuid 1.29.2",
+ "uuid 1.29.3",
  "webpki-roots",
 ]
 
@@ -7958,7 +7958,7 @@ dependencies = [
  "sqlx-core",
  "thiserror 2.0.21",
  "tracing",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -7995,7 +7995,7 @@ dependencies = [
  "stringprep",
  "thiserror 2.0.21",
  "tracing",
- "uuid 1.29.2",
+ "uuid 1.29.3",
  "whoami",
 ]
 
@@ -8022,7 +8022,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "url 2.5.8",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]
@@ -9144,9 +9144,9 @@ dependencies = [
 
 [[package]]
 name = "uuid"
-version = "1.29.2"
+version = "1.29.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
+checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
 dependencies = [
  "getrandom 0.4.3",
  "js-sys",
@@ -9902,7 +9902,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1420e27f25ecf3a90db1e9ef0f28ddba1bbe4d60c5c7f65c22957514e70b1c7"
 dependencies = [
  "log 0.4.35",
- "uuid 1.29.2",
+ "uuid 1.29.3",
 ]
 
 [[package]]

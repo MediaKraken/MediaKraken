@@ -89,7 +89,7 @@ mod tests {
     #[test]
     fn test_media_status_update_payload_all_false() {
         let payload = MediaStatusUpdatePayload {
-            guid: Uuid::new_v4(),
+            guid: Uuid::now_v7(),
             favorite: false,
             watched: false,
             good: false,
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn test_media_status_update_payload_all_true() {
         let payload = MediaStatusUpdatePayload {
-            guid: Uuid::new_v4(),
+            guid: Uuid::now_v7(),
             favorite: true,
             watched: true,
             good: true,
@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn test_media_status_update_payload_clone() {
         let payload = MediaStatusUpdatePayload {
-            guid: Uuid::new_v4(),
+            guid: Uuid::now_v7(),
             favorite: true,
             watched: false,
             good: false,

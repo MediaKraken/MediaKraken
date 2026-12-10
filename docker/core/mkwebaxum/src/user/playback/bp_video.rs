@@ -1338,7 +1338,7 @@ mod tests {
 
     #[test]
     fn media_source_by_mode() {
-        let guid = uuid::Uuid::new_v4();
+        let guid = uuid::Uuid::now_v7();
         let mp4 = probe_with_format("mov,mp4,m4a,3gp,3g2,mj2", probe_video_audio("h264", "aac"));
         let mkv = probe_with_format("matroska,webm", probe_video_audio("h264", "ac3"));
         // A .mkv that probes as MP4 plays direct; a .mkv that probes as

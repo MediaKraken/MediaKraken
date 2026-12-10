@@ -45,4 +45,4 @@ sys-info = "0.9.1"
 tar = "0.4.45"
 tokio = { version = "1.53.1", features = ["full"] }
 tokio-util = { version = "0.7.18", features = ["io"] }
-uuid = { version = "1.23.2", features = ["serde", "v4", "v7"] }
+uuid = { version = "1.29.3", features = ["serde", "v4", "v7"] }
