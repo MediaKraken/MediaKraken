@@ -1,8 +1,10 @@
+mod chapter_images;
 mod hls;
+mod roku_bif;
 
 use hls::HlsManager;
 use mk_lib_common::mk_lib_common_ffmpeg;
-use serde_json::{Value, json};
+use serde_json::Value;
 use std::error::Error;
 use std::path::Path;
 use std::time::Duration;
@@ -264,7 +266,34 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 if json_message["Type"] == "Roku" {
                     if json_message["Subtype"] == "Thumbnail" {
-                        //common_hardware_roku_bif.com_roku_create_bif(&json_message["Media Path"].to_string());
+                        // Replaces the legacy
+                        // common_hardware_roku_bif.com_roku_create_bif call.
+                        // Roku expects an SD/HD pair per title, so both
+                        // qualities are generated. Archives are held in
+                        // memory only for now — the storage location is not
+                        // decided yet (see TODO.md).
+                        let media_path = json_message["Media Path"].as_str().unwrap_or_default();
+                        if media_path.is_empty() {
+                            eprintln!("mktranscode: roku bif skipped, missing 'Media Path'");
+                        } else {
+                            for mode in [roku_bif::BifMode::Sd, roku_bif::BifMode::Hd] {
+                                match roku_bif::generate(media_path, mode).await {
+                                    Ok(bif) => eprintln!(
+                                        "mktranscode: roku {} bif generated in memory for '{}': \
+                                         {} frames from {:.0}s source, {} bytes (not saved)",
+                                        mode.label(),
+                                        media_path,
+                                        bif.image_count,
+                                        bif.source_duration_secs,
+                                        bif.bytes.len()
+                                    ),
+                                    Err(reason) => eprintln!(
+                                        "mktranscode: roku {} bif generation failed for '{media_path}' ({reason})",
+                                        mode.label()
+                                    ),
+                                }
+                            }
+                        }
                     }
                 } else if json_message["Type"] == "HDHomeRun" {
                 } else if json_message["Type"] == "FFMPEG" {
@@ -339,77 +368,52 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             run_cast_command(device_name, "-volup", None).await;
                         }
                     } else if json_message["Subtype"] == "ChapterImage" {
-                        // begin image generation
-                        let chapter_image_list = json!({});
-                        let chapter_count: i16 = 0;
-                        let first_image: bool = true;
-                        let image_file_path: String = String::new();
-                        // do this check as not all media has chapters....like LD rips
-                        if json_message["Data"].get("chapters").is_some() {
-                            // for chapter_data in json_message["Data"]["chapters"].iter() {
-                            //     chapter_count += 1;
-                            // file path, time, output name
-                            // check image save option whether to
-                            // save this in media folder or metadata folder
-                            //     if option_json["MetadataImageLocal"] == false {
-                            //         image_file_path = os.path.join(
-                            //             common_metadata.com_meta_image_file_path(
-                            //                 json_message["Media Path"],
-                            //                 "chapter",
-                            //             ),
-                            //             json_message["Media UUID"]
-                            //                 + "_"
-                            //                 + str(chapter_count)
-                            //                 + ".png",
-                            //         );
-                            //     } else {
-                            //         image_file_path = os.path.join(
-                            //             os.path.dirname(json_message["Media Path"]),
-                            //             "chapters",
-                            //         );
-                            //         // have this bool so I don't hit the os looking for path each time
-                            //         if first_image == true
-                            //             && !Path::new("/mediakraken/certs/image_file_path")
-                            //                 .exists()
-                            //         {
-                            //             os.makedirs(image_file_path);
-                            //         }
-                            //         image_file_path = os
-                            //             .path
-                            //             .join(image_file_path, chapter_count.as_str() + ".png");
-                            //     }
-                            // format the seconds to what ffmpeg is looking for
-                            //     (minutes, seconds) =
-                            //         divmod(float(chapter_data["start_time"]), 60);
-                            //     (hours, minutes) = divmod(minutes, 60);
-                            //     // if ss is before the input it seeks
-                            //     // and doesn't convert every frame like after input
-                            //     let output = Command::new("ffmpeg")
-                            //         .args([
-                            //             "-ss",
-                            //             command_list.append(
-                            //                 "%02d:%02d:%02f" % (hours, minutes, seconds),
-                            //             ),
-                            //             "-i",
-                            //             "\"" + json_message["Media Path"] + "\"",
-                            //             "-vframes",
-                            //             "1",
-                            //             "\"" + image_file_path + "\"",
-                            //         ])
-                            //         .stdout(Stdio::piped())
-                            //         .output()
-                            //         ?;
-                            //     let stdout = String::from_utf8(output.stdout)?;
-                            // as the worker might see it as finished if allowed to continue
-                            //     chapter_image_list[chapter_data["tags"]["title"]] =
-                            //         image_file_path;
-                            //     first_image = false;
-                            // }
+                        // Generate one still per chapter. Storage is
+                        // deliberately not implemented yet: images are held
+                        // in memory only until a placement is chosen (TODO.md).
+                        // The legacy plan (in git history) was to save a PNG
+                        // per chapter — either at the metadata image path or
+                        // in a "chapters" directory beside the media — and
+                        // record the title-to-file map in the media JSON's
+                        // "ChapterImages" field. Not all media has chapters
+                        // (e.g. LD rips), so an empty/missing list is a normal
+                        // skip, not an error.
+                        let media_path = json_message["Media Path"].as_str().unwrap_or_default();
+                        if media_path.is_empty() {
+                            eprintln!("mktranscode: chapter images skipped, missing 'Media Path'");
+                        } else {
+                            let chapters = chapter_images::parse_chapters(&json_message["Data"]);
+                            if chapters.is_empty() {
+                                eprintln!(
+                                    "mktranscode: chapter images skipped for '{media_path}', no chapters in 'Data'"
+                                );
+                            } else {
+                                match chapter_images::generate(media_path, &chapters).await {
+                                    Ok(images) => {
+                                        let total_bytes: usize =
+                                            images.iter().map(|image| image.png.len()).sum();
+                                        for image in &images {
+                                            eprintln!(
+                                                "mktranscode: chapter '{}' @ {:.3}s -> {} PNG bytes (in memory, not saved)",
+                                                image.title,
+                                                image.start_time_secs,
+                                                image.png.len()
+                                            );
+                                        }
+                                        eprintln!(
+                                            "mktranscode: generated {} of {} chapter images in memory for '{}' ({} bytes total, not saved)",
+                                            images.len(),
+                                            chapters.len(),
+                                            media_path,
+                                            total_bytes
+                                        );
+                                    }
+                                    Err(reason) => eprintln!(
+                                        "mktranscode: chapter image generation failed for '{media_path}' ({reason})"
+                                    ),
+                                }
+                            }
                         }
-                        let _ = (&chapter_image_list, &chapter_count, &first_image, &image_file_path);
-                        // db_connection.db_update_media_json(json_message["Media UUID"], {
-                        //     "ChapterImages": chapter_image_list
-                        //});
                     } else if json_message["Subtype"] == "EbookConvert" {
                         convert_ebook(&json_message).await;
                     } else if json_message["Subtype"] == "HlsStart" {

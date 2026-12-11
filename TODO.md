@@ -10,19 +10,9 @@ mkiradio
 
 mkwebaxum
     cctv page, show up to 9 onvif camera streams in a grid pattern
+    search results have the pre/suff of ", remove like movie metadata list does
+    user profile page - add good, bad and trash totals
 
-mktransaction
-    generate chapter images from specified file
-        i'll worry about where to place them later
-    generate roku bifs from specified file
-        i'll worry about where to place the later
-
-mk_lib_hardware_roku_command
-    convert the python code to be rust reqwest code
-
-mk_lib_hardware_samsung.rs
-    code discovery for samsung tv's
-    pull details from udp 20012 for discovered devices
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views
