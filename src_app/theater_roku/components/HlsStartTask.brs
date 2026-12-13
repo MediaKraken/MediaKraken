@@ -62,6 +62,29 @@ sub execute()
 
     code = msg.getResponseCode()
     body = msg.getString()
+    ' Temporary diagnostics for the missing-playlist-URL hunt: the exact
+    ' response this task sees. body[:100] stops before the signed token
+    ' (the JSON prefix + 36-char guid run to ~char 110), so nothing secret
+    ' lands in the debug console (telnet <roku> 8085).
+    print("MK-DBG: hls/start code=" + code.toStr() + " bodylen=" + body.Len().toStr())
+    if code = 200
+        diag = ParseJson(body)
+        diagType = type(diag)
+        hasPlaylist = false
+        if diagType = "roAssociativeArray"
+            hasPlaylist = diag.DoesExist("playlist_url")
+        end if
+        print("MK-DBG: hls/start parsed=" + diagType + " hasPlaylist=" + hasPlaylist.toStr())
+        if hasPlaylist
+            pv = diag.playlist_url
+            pvType = type(pv)
+            print("MK-DBG: playlist_url type=" + pvType)
+            if pvType = "roString" or pvType = "String"
+                print("MK-DBG: playlist_url len=" + pv.Len().toStr())
+            end if
+        end if
+        print("MK-DBG: hls/start body[:100]=" + Left(body, 100))
+    end if
     if code <> 200
         detail = "HTTP " + code.toStr() + " from server"
         errorMessage = MK_JsonErrorText(body)
@@ -74,7 +97,10 @@ sub execute()
     playlistUrl = ""
     if type(parsed) = "roAssociativeArray" and parsed.DoesExist("playlist_url")
         value = parsed.playlist_url
-        if type(value) = "roString" then playlistUrl = value
+        ' Roku firmware types ParseJson strings as roString; the "String"
+        ' spelling also covers non-Roku test harnesses. Numbers/bools are
+        ' not URLs and stay out.
+        if type(value) = "roString" or type(value) = "String" then playlistUrl = value
     end if
     if playlistUrl = ""
         ' The server only signs playlist URLs when MKWEBAPP_SIGNING_KEY is

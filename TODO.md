@@ -18,6 +18,8 @@ mkwebaxum
     cctv page, show up to 9 onvif camera streams in a grid pattern
     search results have the pre/suff of ", remove like movie metadata list does
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
+    search results
+        movie - add year after title, add favorite, watched, etc functionality like movie list
 
 theater_roku
     needs to have a 'remember me' for login, typing username/pass on a roku is hell
