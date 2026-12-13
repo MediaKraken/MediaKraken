@@ -185,11 +185,30 @@ pub async fn mk_lib_database_user_count(
     }
 }
 
+/// Delete a user together with the rows that reference it: the
+/// `mm_axum_user_permissions` tokens and the user's `mm_session` rows
+/// (the axum-session store). The authenticated user id lives under
+/// `data.user_auth_session_id` in the session JSON — the default
+/// AuthConfig session_id key, the same match as the admin user list's
+/// `is_active` flag — so deleting those rows signs the user out
+/// everywhere at once instead of leaving live sessions pointing at a
+/// deleted account. All three deletes run in one transaction.
 pub async fn mk_lib_database_user_delete(
     sqlx_pool: &sqlx::PgPool,
     user_id: i64,
 ) -> Result<(), sqlx::Error> {
     let mut transaction = sqlx_pool.begin().await?;
+    sqlx::query(
+        r#"delete from mm_session
+           where session::jsonb -> 'data' ->> 'user_auth_session_id' = $1::text"#,
+    )
+    .bind(user_id)
+    .execute(&mut *transaction)
+    .await?;
+    sqlx::query(r#"delete from mm_axum_user_permissions where user_id = $1"#)
+        .bind(user_id)
+        .execute(&mut *transaction)
+        .await?;
     sqlx::query(r#"delete from mm_axum_users where id = $1"#)
         .bind(user_id)
         .execute(&mut *transaction)

@@ -164,8 +164,11 @@ function firstVariantUrl(masterBody as string, masterUrl as string) as string
             ' The variable must not be named "pos": Pos is a BrightScript
             ' reserved word and the compiler rejects it as an identifier.
             lastSlash = 0
+            ' Global Mid() is 1-based (the roString.Mid() method is
+            ' zero-based and would make lastSlash one short, dropping the
+            ' directory's trailing "/" from the resolved URL).
             for j = 1 to masterUrl.Len()
-                if masterUrl.Mid(j, 1) = "/" then lastSlash = j
+                if Mid(masterUrl, j, 1) = "/" then lastSlash = j
             end for
             if lastSlash = 0 then return ""
             return masterUrl.Left(lastSlash) + candidate

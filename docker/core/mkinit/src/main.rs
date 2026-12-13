@@ -4,16 +4,20 @@ use std::process::{Command, Stdio};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
-    // connect to db and do a version check and upgrade if needed
-    // (the rw pool is unused: the version check runs on the admin pool below)
-    let (_sqlx_pool_rw, sqlx_pool_ro) =
+    // connect to db and do a version check and upgrade if needed. The
+    // migrations run on the application role's rw pool, so every object they
+    // create ends up owned by the application role; the ro pool is only used
+    // for the db-exists check below.
+    let (sqlx_pool_rw, sqlx_pool_ro) =
         mk_lib_database::mk_lib_database::mk_lib_database_open_pool(4, 120)
             .await
             .map_err(|e| format!("failed to open database pool: {e}"))?;
-    // schema upgrades may need postgres-level rights (CREATE EXTENSION and
-    // LANGUAGE c functions), so run them with the admin credentials, mirroring
-    // the POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN pattern used by
-    // mkmusicbrainz.
+    // A few schema statements need postgres-level rights the application
+    // role does not have (CREATE EXTENSION and LANGUAGE c functions), so run
+    // just those on the admin pool with the admin credentials, mirroring the
+    // POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN pattern used by
+    // mkmusicbrainz. Everything else in the version schema runs as the
+    // application role below.
     let admin_user =
         env::var("POSTGRES_USER_ADMIN").map_err(|e| format!("POSTGRES_USER_ADMIN not set: {e}"))?;
     let admin_pass = env::var("POSTGRES_PASSWORD_ADMIN")
@@ -73,7 +77,14 @@ async fn main() -> Result<(), Box<dyn Error>> {
             println!("create_schema.sql stderr:\n{stderr}");
         }
     }
-    mk_lib_database::mk_lib_database_version::mk_lib_database_version_check(&admin_pool_rw, true)
+    // postgres-level schema prerequisites (CREATE EXTENSION, LANGUAGE c
+    // functions) on the admin pool first, then the version schema itself as
+    // the application role.
+    mk_lib_database::mk_lib_database_version_schema::mk_lib_database_version_schema_admin_setup(
+        &admin_pool_rw,
+    )
+    .await?;
+    mk_lib_database::mk_lib_database_version::mk_lib_database_version_check(&sqlx_pool_rw, true)
         .await?;
     Ok(())
 }

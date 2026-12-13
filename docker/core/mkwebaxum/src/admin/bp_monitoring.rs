@@ -136,6 +136,10 @@ struct AdminMonitoringTemplate<'a> {
     template_usage_available: &'a bool,
     template_usage_error: &'a Option<String>,
     template_cnpg: &'a Vec<TemplateCnpgCluster>,
+    /// The CloudNativePG operator version (image tag of the operator
+    /// pod), shown next to the section heading; `None` when it could
+    /// not be read.
+    template_cnpg_operator_version: &'a Option<String>,
     template_cnpg_error: &'a String,
     template_pgbouncer: &'a Vec<TemplatePgbouncerPooler>,
     template_rabbit_overview: &'a Option<TemplateRabbitOverview>,
@@ -197,7 +201,8 @@ pub async fn admin_monitoring(
             with_monitor_timeout(fetch_rabbit_stats()),
             with_monitor_timeout(fetch_dragonfly_info()),
         );
-        let (template_cnpg, template_cnpg_error) = resolve_section(cnpg_result, "cnpg");
+        let (cnpg_section, template_cnpg_error) = resolve_section(cnpg_result, "cnpg");
+        let (template_cnpg, template_cnpg_operator_version) = cnpg_section;
         let template_pgbouncer = match pgbouncer_result {
             Ok(poolers) => poolers,
             Err(error) => {
@@ -222,6 +227,7 @@ pub async fn admin_monitoring(
             template_usage_available: &usage_available,
             template_usage_error: &usage_error,
             template_cnpg: &template_cnpg,
+            template_cnpg_operator_version: &template_cnpg_operator_version,
             template_cnpg_error: &template_cnpg_error,
             template_pgbouncer: &template_pgbouncer,
             template_rabbit_overview: &rabbit_overview,
@@ -324,6 +330,63 @@ struct CnpgPodStatusRaw {
     lag: Option<f64>,
 }
 
+/// A `GET /api/v1/namespaces/<ns>/pods` response, trimmed to the
+/// container images (the operator version lives in the operator pod's
+/// image tag).
+#[derive(Deserialize, Default)]
+struct CnpgPodList {
+    #[serde(default)]
+    items: Vec<CnpgPodItem>,
+}
+
+#[derive(Deserialize, Default)]
+struct CnpgPodItem {
+    #[serde(default)]
+    spec: CnpgPodSpec,
+}
+
+#[derive(Deserialize, Default)]
+struct CnpgPodSpec {
+    #[serde(default)]
+    containers: Vec<CnpgPodContainer>,
+}
+
+#[derive(Deserialize, Default)]
+struct CnpgPodContainer {
+    #[serde(default)]
+    image: Option<String>,
+}
+
+/// The CloudNativePG operator version out of a pod list: the tag of the
+/// first container image whose repository is named `cloudnative-pg`
+/// (the operator image; the database pods use `postgresql`/`postgis`),
+/// ignoring any `@sha256:` digest and any registry port. `None` when no
+/// container matches or the matching image carries no tag.
+fn cnpg_operator_version(pods: &[CnpgPodItem]) -> Option<String> {
+    for pod in pods {
+        for container in &pod.spec.containers {
+            let Some(image) = container.image.as_deref() else {
+                continue;
+            };
+            // registry[:port]/repo[:tag][@digest] — the tag is after the
+            // last ':' of the last '/'-separated segment.
+            let reference = image.split('@').next().unwrap_or(image);
+            let last_segment = reference.rsplit('/').next().unwrap_or(reference);
+            let (repository, tag) = match last_segment.split_once(':') {
+                Some((repository, tag)) => (repository, Some(tag)),
+                None => (last_segment, None),
+            };
+            if repository != "cloudnative-pg" {
+                continue;
+            }
+            if let Some(tag) = tag.filter(|tag| !tag.is_empty()) {
+                return Some(tag.to_string());
+            }
+        }
+    }
+    None
+}
+
 fn map_cnpg_cluster(raw: CnpgClusterRaw) -> TemplateCnpgCluster {
     TemplateCnpgCluster {
         template_name: raw.metadata.name,
@@ -348,7 +411,7 @@ fn map_cnpg_cluster(raw: CnpgClusterRaw) -> TemplateCnpgCluster {
     }
 }
 
-async fn fetch_cnpg_clusters() -> Result<Vec<TemplateCnpgCluster>, String> {
+async fn fetch_cnpg_clusters() -> Result<(Vec<TemplateCnpgCluster>, Option<String>), String> {
     let namespace = env_or("CNPG_NAMESPACE", DEFAULT_CNPG_NAMESPACE);
     let token = fs::read_to_string(K8S_SERVICE_ACCOUNT_TOKEN_PATH)
         .map_err(|e| format!("k8s service account token unavailable: {e}"))?;
@@ -360,11 +423,12 @@ async fn fetch_cnpg_clusters() -> Result<Vec<TemplateCnpgCluster>, String> {
         .add_root_certificate(ca_cert)
         .build()
         .map_err(|e| e.to_string())?;
+    let token = token.trim().to_string();
     let response = client
         .get(format!(
             "{K8S_API_SERVER}/apis/postgresql.cnpg.io/v1/namespaces/{namespace}/clusters"
         ))
-        .bearer_auth(token.trim())
+        .bearer_auth(&token)
         .send()
         .await
         .map_err(|e| e.to_string())?;
@@ -375,7 +439,62 @@ async fn fetch_cnpg_clusters() -> Result<Vec<TemplateCnpgCluster>, String> {
         ));
     }
     let list: CnpgClusterList = response.json().await.map_err(|e| e.to_string())?;
-    Ok(list.items.into_iter().map(map_cnpg_cluster).collect())
+    let clusters = list.items.into_iter().map(map_cnpg_cluster).collect();
+    // Best effort: a missing operator version must not sink the section.
+    let operator_version = fetch_cnpg_operator_version(&client, &token, &namespace).await;
+    Ok((clusters, operator_version))
+}
+
+/// The CloudNativePG operator version, read from the operator pod's
+/// container image in the CNPG namespace (the image tag is the release
+/// version). Uses the same SA-token k8s client as the cluster list; the
+/// existing webapp RBAC already allows listing pods cluster-wide, so no
+/// new permissions are needed. Every failure mode (unreachable, rejected,
+/// undecodable, no operator pod with a tagged image) degrades to `None`
+/// with a warn log instead of the section's error path.
+async fn fetch_cnpg_operator_version(
+    client: &Client,
+    token: &str,
+    namespace: &str,
+) -> Option<String> {
+    let response = match client
+        .get(format!(
+            "{K8S_API_SERVER}/api/v1/namespaces/{namespace}/pods"
+        ))
+        .bearer_auth(token)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(error) => {
+            tracing::warn!(%error, "CNPG operator pod list unreachable");
+            return None;
+        }
+    };
+    if !response.status().is_success() {
+        tracing::warn!(
+            status = %response.status(),
+            "CNPG operator pod list rejected (check the webapp RBAC for pods in {namespace})"
+        );
+        return None;
+    }
+    let pods: CnpgPodList = match response.json().await {
+        Ok(pods) => pods,
+        Err(error) => {
+            tracing::warn!(%error, "CNPG operator pod list decode failed");
+            return None;
+        }
+    };
+    match cnpg_operator_version(&pods.items) {
+        Some(version) => Some(version),
+        None => {
+            tracing::warn!(
+                namespace,
+                "no cloudnative-pg operator pod image with a tag found"
+            );
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -502,16 +621,14 @@ async fn fetch_pgbouncer_pooler(
 
 #[derive(Deserialize, Default)]
 struct RabbitOverviewRaw {
+    /// The overview's `node` is the node name itself (a JSON string,
+    /// e.g. "rabbit@e22e2a2dc1b4"), not a node object — the {name}
+    /// shape belongs to /api/nodes/<node>. Modelling it as a struct
+    /// made every overview response fail to decode.
     #[serde(default)]
-    node: Option<RabbitNodeRaw>,
+    node: Option<String>,
     #[serde(default, rename = "object_totals")]
     object_totals: Option<RabbitObjectTotalsRaw>,
-}
-
-#[derive(Deserialize, Default)]
-struct RabbitNodeRaw {
-    #[serde(default)]
-    name: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -586,7 +703,7 @@ async fn fetch_rabbit_stats()
         .json()
         .await
         .map_err(|e| e.to_string())?;
-    let node_name = overview.node.and_then(|node| node.name).unwrap_or_default();
+    let node_name = overview.node.unwrap_or_default();
     let overview = overview.object_totals.map(|totals| TemplateRabbitOverview {
         template_node: node_name,
         template_queues: totals.queues.unwrap_or(0),
@@ -803,6 +920,55 @@ db0:keys=42,expires=0
     }
 
     #[test]
+    fn rabbit_overview_json_parses() {
+        // The real /api/overview shape: `node` is a plain string (the
+        // node name), object_totals holds integer counts. Decoding this
+        // used to fail ("error decoding response body") because `node`
+        // was modelled as an object.
+        let raw: RabbitOverviewRaw = serde_json::from_str(
+            r#"{
+                "management_version": "3.13.7",
+                "rabbitmq_version": "3.13.7",
+                "rates_mode": "basic",
+                "node": "rabbit@e22e2a2dc1b4",
+                "object_totals": {
+                    "queue_totals": {
+                        "messages": 0,
+                        "messages_ready": 0,
+                        "messages_unacknowledged": 0
+                    },
+                    "queues": 8,
+                    "exchanges": 10,
+                    "connections": 1,
+                    "channels": 2,
+                    "consumers": 1
+                },
+                "queue_totals": {
+                    "messages": 0,
+                    "messages_ready": 0,
+                    "messages_unacknowledged": 0
+                },
+                "listeners": []
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(raw.node.as_deref(), Some("rabbit@e22e2a2dc1b4"));
+        let totals = raw.object_totals.expect("object_totals is present");
+        assert_eq!(totals.queues, Some(8));
+        assert_eq!(totals.exchanges, Some(10));
+        assert_eq!(totals.connections, Some(1));
+        assert_eq!(totals.channels, Some(2));
+        assert_eq!(totals.consumers, Some(1));
+    }
+
+    #[test]
+    fn rabbit_overview_json_missing_fields_default() {
+        let raw: RabbitOverviewRaw = serde_json::from_str(r#"{}"#).unwrap();
+        assert!(raw.node.is_none());
+        assert!(raw.object_totals.is_none());
+    }
+
+    #[test]
     fn rabbit_queue_json_parses() {
         let raw: RabbitQueueRaw = serde_json::from_str(
             r#"{
@@ -880,6 +1046,59 @@ db0:keys=42,expires=0
             cluster.template_pods[1].template_lag,
             Some("0 s".to_string())
         );
+    }
+
+    #[test]
+    fn cnpg_operator_version_reads_the_operator_image_tag() {
+        // A pod list like `GET /api/v1/namespaces/cnpg-system/pods`
+        // returns: a database pod (`postgresql` — must be skipped), an
+        // operator pod whose image carries no tag or only a digest
+        // (neither may match), and the tagged operator image (must win).
+        let pods: CnpgPodList = serde_json::from_str(
+            r#"{
+                "items": [
+                    {
+                        "spec": {
+                            "containers": [
+                                { "name": "postgresql", "image": "ghcr.io/cloudnative-pg/postgresql:16.9" }
+                            ]
+                        }
+                    },
+                    {
+                        "spec": {
+                            "containers": [
+                                { "name": "controller", "image": "docker.io/cloudnative-pg/cloudnative-pg" },
+                                { "name": "kube-rbac-proxy", "image": "gcr.io/kubebuilder/kube-rbac-proxy:v0.16.0" }
+                            ]
+                        }
+                    },
+                    {
+                        "spec": {
+                            "containers": [
+                                { "name": "controller", "image": "registry.cloudnative-pg.io/cloudnative-pg/cloudnative-pg@sha256:abc123" },
+                                { "name": "controller", "image": "registry.cloudnative-pg.io/cloudnative-pg/cloudnative-pg:1.25.2" }
+                            ]
+                        }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            cnpg_operator_version(&pods.items),
+            Some("1.25.2".to_string())
+        );
+    }
+
+    #[test]
+    fn cnpg_operator_version_none_when_nothing_matches() {
+        let pods: CnpgPodList = serde_json::from_str(
+            r#"{"items": [{"spec": {"containers": [{"image": "nginx:1.27"}]}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(cnpg_operator_version(&pods.items), None);
+        // Empty list.
+        assert_eq!(cnpg_operator_version(&[]), None);
     }
 
     #[test]

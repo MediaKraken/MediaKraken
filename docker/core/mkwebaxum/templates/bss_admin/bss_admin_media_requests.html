@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" x-data="{ showDeleteModal: false, deleteTarget: { typeEnum: 0, guid: '' } }">
 {% include "bss_include_header.html" %}
 
 <body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">
@@ -29,6 +29,7 @@
               <th class="px-3 py-2">Requested By</th>
               <th class="px-3 py-2">First Requested</th>
               <th class="px-3 py-2">Last Requested</th>
+              <th class="px-3 py-2">Delete</th>
             </tr>
           </thead>
 
@@ -37,10 +38,21 @@
             <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
               <td class="px-3 py-2">{{ loop.index }}</td>
               <td class="px-3 py-2 font-medium">
-                {% if let Some(name) = row_data.movie_name %}
-                  {{ name }}
+                {% if let Some(url) = row_data.metadata_url %}
+                  <a href="{{ url }}"
+                     class="text-blue-600 hover:underline dark:text-indigo-400 dark:hover:text-indigo-300">
+                    {% if let Some(name) = row_data.movie_name %}
+                      {{ name }}
+                    {% else %}
+                      <span class="font-mono text-xs">{{ row_data.type_metadata_guid }}</span>
+                    {% endif %}
+                  </a>
                 {% else %}
-                  <span class="font-mono text-xs">{{ row_data.type_metadata_guid }}</span>
+                  {% if let Some(name) = row_data.movie_name %}
+                    {{ name }}
+                  {% else %}
+                    <span class="font-mono text-xs">{{ row_data.type_metadata_guid }}</span>
+                  {% endif %}
                 {% endif %}
               </td>
               <td class="px-3 py-2">{{ row_data.type_label }}</td>
@@ -48,6 +60,13 @@
               <td class="px-3 py-2">{{ row_data.requested_by }}</td>
               <td class="px-3 py-2">{{ row_data.first_requested }}</td>
               <td class="px-3 py-2">{{ row_data.last_requested }}</td>
+              <td class="px-3 py-2">
+                <button class="px-2 py-1 bg-red-600 text-white rounded hover:bg-red-700"
+                        aria-label="Delete the media requests for this title"
+                        @click="deleteTarget = { typeEnum: {{ row_data.media_type_enum }}, guid: '{{ row_data.type_metadata_guid }}' }; showDeleteModal = true">
+                  {% include "icons/trash.svg" %}
+                </button>
+              </td>
             </tr>
             {% endfor %}
           </tbody>
@@ -61,6 +80,23 @@
   </main>
   </div>
 </div>
+
+    <!-- Delete media requests modal -->
+    <div x-show="showDeleteModal" class="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+        <div class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-lg shadow-lg max-w-sm w-full p-6" @click.away="showDeleteModal = false">
+            <h2 class="text-lg font-semibold mb-4 text-zinc-900 dark:text-zinc-100">Delete media requests</h2>
+            <p class="mb-4 text-red-600 dark:text-red-400"><span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span> Are you sure you want to delete the requests for this title?</p>
+            <div class="flex justify-end space-x-2">
+                <button class="px-4 py-2 bg-zinc-300 text-zinc-900 rounded hover:bg-zinc-400 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-600"
+                        @click="showDeleteModal = false">No</button>
+                <form method="post" x-bind:action="'/admin/media_request_delete/' + deleteTarget.typeEnum + '/' + deleteTarget.guid">
+                    <button type="submit" class="px-4 py-2 bg-red-600 text-white rounded hover:bg-red-700">
+                        Yes
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
 
 {% include "bss_public/bss_public_footer.html" %}
 

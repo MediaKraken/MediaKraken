@@ -6,7 +6,33 @@
   <h1 id="movie-grid-heading" class="sr-only">Movie list</h1>
   {% include "filters/pagination_letters.html" %}
 
-  <div class="mt-4 grid gap-4 rounded-xl border border-zinc-200 bg-white/70 p-4 shadow-sm md:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-900/70">
+  <div class="mt-4 grid gap-4 rounded-xl border border-zinc-200 bg-white/70 p-4 shadow-sm md:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900/70">
+    <div class="space-y-2">
+      <h2 class="text-sm font-semibold tracking-wide text-zinc-700 dark:text-zinc-200">Genre</h2>
+      <form method="get" action="{{ base_path }}/1" class="max-w-xs">
+        {% if let Some(current_filter) = current %}
+        <input type="hidden" name="starts_with" value="{{ current_filter }}">
+        {% endif %}
+        {% if let Some(language_value) = primary_language_filter %}
+        <input type="hidden" name="primary_language" value="{{ language_value }}">
+        {% endif %}
+        {% if let Some(status_value) = status_filter %}
+        <input type="hidden" name="status" value="{{ status_value }}">
+        {% endif %}
+        <select name="genre"
+                class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
+                aria-label="Filter movies by genre"
+                onchange="this.form.submit()">
+          <option value="">All genres</option>
+          {% for option in genre_options %}
+          <option value="{{ option.query_value }}"{% if let Some(active_genre) = genre_filter %}{% if active_genre.as_str() == option.query_value.as_str() %} selected{% endif %}{% endif %}>
+            {{ option.label }}
+          </option>
+          {% endfor %}
+        </select>
+      </form>
+    </div>
+
     <div class="space-y-2">
       <h2 class="text-sm font-semibold tracking-wide text-zinc-700 dark:text-zinc-200">Primary language</h2>
       <form method="get" action="{{ base_path }}/1" class="max-w-xs">

@@ -27,9 +27,10 @@ pub async fn mk_lib_database_open_pool(
 /// Same as [`mk_lib_database_open_pool`], but takes the credentials
 /// explicitly instead of reading POSTGRES_USER/POSTGRES_PASSWORD from the
 /// environment. Use this for connections that need postgres-level rights
-/// (e.g. schema upgrades running CREATE EXTENSION or LANGUAGE c functions),
-/// mirroring the POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN pattern used
-/// by mkmusicbrainz.
+/// the application role does not have (e.g. the schema prerequisites in
+/// [`crate::mk_lib_database_version_schema::mk_lib_database_version_schema_admin_setup`:
+/// CREATE EXTENSION and LANGUAGE c functions]), mirroring the
+/// POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN pattern used by mkmusicbrainz.
 pub async fn mk_lib_database_open_pool_as(
     pool_connections: u32,
     connection_timeout: u64,

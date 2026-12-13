@@ -56,3 +56,34 @@ function MK_ClearSessionCookie() as boolean
     section.Flush()
     return true
 end function
+
+' Remembered sign-in for one-tap startup and silent session-expiry
+' reconnects. The credentials live in the channel's private registry —
+' the same trust model as the session cookie (per-channel sandbox, not
+' readable by other channels or apps) — and the server URL is stored with
+' them so they are only ever offered to the server they were entered for
+' (a server change simply stops matching until the user re-remembers).
+function MK_GetRememberedLogin() as object
+    url = MK_RegistryRead("RememberUrl", "")
+    user = MK_RegistryRead("RememberUser", "")
+    pass = MK_RegistryRead("RememberPass", "")
+    if url = "" or user = "" or pass = "" then return invalid
+    return { url: url, user: user, pass: pass }
+end function
+
+function MK_SaveRememberedLogin(url as string, user as string, pass as string) as boolean
+    ok = MK_RegistryWrite("RememberUrl", url)
+    ok = MK_RegistryWrite("RememberUser", user) and ok
+    ok = MK_RegistryWrite("RememberPass", pass) and ok
+    return ok
+end function
+
+function MK_ClearRememberedLogin() as boolean
+    section = CreateObject("roRegistrySection", "MediaKraken")
+    if section = invalid then return false
+    for each key in ["RememberUrl", "RememberUser", "RememberPass"]
+        if section.Exists(key) then section.Delete(key)
+    end for
+    section.Flush()
+    return true
+end function

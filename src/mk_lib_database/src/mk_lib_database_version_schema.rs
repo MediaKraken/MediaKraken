@@ -1450,22 +1450,17 @@ pub async fn mk_lib_database_update_schema(
         // lowercased title with a deterministic `key` tiebreaker. The
         // composite btree index keeps deep offset pagination fast; the
         // per-request count(*) is dropped by the caller (fetch limit+1
-        // instead). `immutable_unaccent` is the standard IMMUTABLE wrapper
-        // around the unaccent extension's C entry point (it already exists
-        // in the live schema; CREATE OR REPLACE keeps fresh databases
-        // working). Index build is one-time and read-only w.r.t. rows.
+        // instead). `immutable_unaccent` — the standard IMMUTABLE wrapper
+        // around the unaccent extension's C entry point — is a LANGUAGE c
+        // function, which only postgres-level rights can create or replace;
+        // mk_lib_database_version_schema_admin_setup creates it on the admin
+        // pool before this block runs, so the block itself stays runnable as
+        // the application role. Index build is one-time and read-only
+        // w.r.t. rows.
         let mut transaction = sqlx_pool.begin().await?;
         sqlx::query(r#"CREATE EXTENSION IF NOT EXISTS unaccent;"#)
             .execute(&mut *transaction)
             .await?;
-        sqlx::query(
-            r#"CREATE OR REPLACE FUNCTION public.immutable_unaccent(regdictionary, text)
-               RETURNS text
-               LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
-               AS '$libdir/unaccent', 'unaccent_dict';"#,
-        )
-        .execute(&mut *transaction)
-        .await?;
         sqlx::query(
             r#"CREATE INDEX IF NOT EXISTS mm_openlib_work_title_sort_idx
                ON public.mm_openlib_work (
@@ -1529,6 +1524,67 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 92).await?;
     }
 
+    if version_no < 93 {
+        // Metadata movie genre filter: the filter used to expand
+        // mm_metadata_movie_json->'genres' with jsonb_array_elements per
+        // row (no index can serve that shape), so every list read and
+        // count seq-scanned the table and expanded every genre array.
+        // The stored generated column materializes the genre names with
+        // their `name` member lower-cased, and the GIN jsonb_path_ops
+        // index serves the `@>` containment the rewritten filter uses
+        // (path ops is the @>-only opclass: smaller and faster than the
+        // default jsonb_ops for containment). The lower() is COLLATE "C"
+        // because generated columns cannot call the collation-dependent
+        // lower(); the query side lower-cases the same way (ascii_lower
+        // in mk_lib_database_metadata_movie), and TMDB genre names are
+        // ASCII, so the case-insensitive semantics are unchanged.
+        // immutable_jsonb_lower_names is LANGUAGE sql (unlike the
+        // LANGUAGE c immutable_unaccent the application role can create
+        // it itself). ADD COLUMN ... GENERATED ... STORED rewrites the
+        // table once; the index build locks writes briefly, matching
+        // the other version blocks.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE OR REPLACE FUNCTION public.immutable_jsonb_lower_names(j jsonb)
+               RETURNS jsonb
+               LANGUAGE sql
+               IMMUTABLE
+               PARALLEL SAFE
+               RETURNS NULL ON NULL INPUT
+               AS $mkfn$
+                   select case
+                              when jsonb_typeof(j) <> 'array' then '[]'::jsonb
+                              else (
+                                  select coalesce(
+                                         jsonb_agg(jsonb_set(g, '{name}',
+                                                             to_jsonb(lower(g ->> 'name' collate "C")))),
+                                         '[]'::jsonb)
+                                  from jsonb_array_elements(j) g
+                              )
+                          end;
+               $mkfn$;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"ALTER TABLE mm_metadata_movie
+                   ADD COLUMN IF NOT EXISTS mm_metadata_movie_genres_lower_gen jsonb
+                   GENERATED ALWAYS AS (
+                       public.immutable_jsonb_lower_names(mm_metadata_movie_json -> 'genres')
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_genres_lower_gen_ndx
+                   ON mm_metadata_movie USING gin (mm_metadata_movie_genres_lower_gen jsonb_path_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 93).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)
@@ -1544,5 +1600,32 @@ pub async fn mk_lib_database_version_update(
         .execute(&mut *transaction)
         .await?;
     transaction.commit().await?;
+    Ok(())
+}
+
+/// Postgres-level prerequisites of the version schema: the statements in
+/// [`mk_lib_database_update_schema`] that the application role (the
+/// POSTGRES_USER, e.g. metaman) cannot execute itself — installing the
+/// unaccent extension and the LANGUAGE c `immutable_unaccent` wrapper
+/// around its C entry point (creating or replacing a C function requires
+/// postgres-level rights).
+///
+/// mkinit runs this on its admin pool (POSTGRES_USER_ADMIN) before the
+/// version schema itself, so every version block can then run as the
+/// application role and the objects it creates end up owned by it.
+pub async fn mk_lib_database_version_schema_admin_setup(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(r#"CREATE EXTENSION IF NOT EXISTS unaccent;"#)
+        .execute(sqlx_pool)
+        .await?;
+    sqlx::query(
+        r#"CREATE OR REPLACE FUNCTION public.immutable_unaccent(regdictionary, text)
+           RETURNS text
+           LANGUAGE c IMMUTABLE STRICT PARALLEL SAFE
+           AS '$libdir/unaccent', 'unaccent_dict';"#,
+    )
+    .execute(sqlx_pool)
+    .await?;
     Ok(())
 }

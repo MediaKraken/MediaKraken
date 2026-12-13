@@ -35,10 +35,13 @@ struct UserProfileTemplate {
     profile_image_url: String,
     pagination_count: i64,
     /// Locale-formatted profile stats (owned media via UPC, watched,
-    /// favorite totals); see `load_profile_stats`.
+    /// favorite, good, bad, and trash totals); see `load_profile_stats`.
     stats_owned_media: String,
     stats_watched: String,
     stats_favorite: String,
+    stats_good: String,
+    stats_bad: String,
+    stats_trash: String,
     default_number_format_language: String,
     language_options: Vec<LanguageOption>,
     success_message: Option<String>,
@@ -108,7 +111,7 @@ pub async fn user_profile(
         .unwrap_or_else(|_| user_preferences::DEFAULT_NUMBER_FORMAT_LANGUAGE.to_string());
         let number_format_locale =
             user_preferences::number_format_locale_for_language(&default_number_format_language);
-        let (stats_owned_media, stats_watched, stats_favorite) =
+        let (stats_owned_media, usage_stats) =
             load_profile_stats(&state.sqlx_pool_ro, current_user.id).await;
         let template = UserProfileTemplate {
             is_admin: current_user.is_authenticated()
@@ -125,8 +128,21 @@ pub async fn user_profile(
             .await
             .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT),
             stats_owned_media: stats_owned_media.to_formatted_string(&number_format_locale),
-            stats_watched: stats_watched.to_formatted_string(&number_format_locale),
-            stats_favorite: stats_favorite.to_formatted_string(&number_format_locale),
+            stats_watched: usage_stats
+                .watched_total
+                .to_formatted_string(&number_format_locale),
+            stats_favorite: usage_stats
+                .favorite_total
+                .to_formatted_string(&number_format_locale),
+            stats_good: usage_stats
+                .good_total
+                .to_formatted_string(&number_format_locale),
+            stats_bad: usage_stats
+                .bad_total
+                .to_formatted_string(&number_format_locale),
+            stats_trash: usage_stats
+                .trash_total
+                .to_formatted_string(&number_format_locale),
             default_number_format_language,
             language_options,
             success_message: match query.status.as_deref() {
@@ -342,10 +358,16 @@ pub async fn user_profile_number_format_language_post(
 }
 
 /// Profile stats: owned media count (UPC bar codes owned by the user,
-/// `mm_bar_code_own`) plus watched / favorite totals across all metadata
-/// types (`mm_metadata_user_status`). Query errors degrade to zeros so the
-/// rest of the profile page still renders.
-async fn load_profile_stats(sqlx_pool: &PgPool, user_id: i64) -> (i64, i64, i64) {
+/// `mm_bar_code_own`) plus the watched / favorite / good / bad / trash
+/// totals across all metadata types (`mm_metadata_user_status`). Query
+/// errors degrade to zeros so the rest of the profile page still renders.
+async fn load_profile_stats(
+    sqlx_pool: &PgPool,
+    user_id: i64,
+) -> (
+    i64,
+    mk_lib_database::mk_lib_database_usage::DBUsageUserStats,
+) {
     let owned_media = mk_lib_database::database_media::mk_lib_database_media_ups::
         mk_lib_database_media_upc_owned_count(sqlx_pool, user_id)
         .await
@@ -355,11 +377,7 @@ async fn load_profile_stats(sqlx_pool: &PgPool, user_id: i64) -> (i64, i64, i64)
     )
     .await
     .unwrap_or_default();
-    (
-        owned_media,
-        usage_stats.watched_total,
-        usage_stats.favorite_total,
-    )
+    (owned_media, usage_stats)
 }
 
 async fn load_profile_image_url(sqlx_pool: &PgPool, user_id: i64) -> Result<String, sqlx::Error> {

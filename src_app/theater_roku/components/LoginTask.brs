@@ -71,9 +71,16 @@ sub execute()
         return
     end if
 
-    ' The session cookie is the only Set-Cookie on this response. Echo its
-    ' name=value pair back verbatim on later requests (attributes stripped).
-    cookie = extractSetCookieValue(msg.GetResponseHeaders())
+    ' The server's session layer appends TWO Set-Cookie headers to every
+    ' response: the session cookie (session=<id>) plus a removal cookie for
+    ' the unused "store" boolean (store=, empty value). GetResponseHeaders()
+    ' returns an roAssociativeArray, which keeps only the LAST value per
+    ' header name — the removal cookie — and storing that made every later
+    ' request carry an empty session (anonymous user -> 401 -> sign-in
+    ' loop). GetResponseHeadersArray() returns every header; pick the
+    ' Set-Cookie with a non-empty value. Echo it back verbatim (attributes
+    ' stripped) as the Cookie header on later requests.
+    cookie = extractSetCookieValue(msg.GetResponseHeadersArray())
     if cookie = ""
         m.top.result = failure(code, "server returned no session cookie")
         return
@@ -104,24 +111,52 @@ function failure(code as integer, detail as string) as object
     }
 end function
 
-' Pull the "name=value" session cookie out of the response headers. The http
-' crate normalizes wire header names to lowercase, and BrightScript
-' associative-array keys are case-insensitive, but probe both spellings in
-' case an intermediary rewrites the header. Only the part before the first
-' ';' is kept: Path/HttpOnly/SameSite attributes are not sent back by the
-' client and the cookie crate decodes the value on receipt either way.
-function extractSetCookieValue(headers as object) as string
-    if headers = invalid then return ""
-    raw = invalid
-    for each name in ["set-cookie", "Set-Cookie"]
-        raw = headers.lookup(name)
-        if raw <> invalid and raw <> "" then exit for
+' Pull the session cookie out of the response headers array (the
+' GetResponseHeadersArray() form: one {name: value} AA per header,
+' duplicate header names included). Returns the first Set-Cookie
+' "name=value" whose value is non-empty: the session cookie always
+' carries the session id, while the store-cookie removal carries an
+' empty one. Header-name lookup is case-insensitive (AA default), so
+' lowercase wire names and title-case intermediaries both match.
+function extractSetCookieValue(headersArray as object) as string
+    if headersArray = invalid then return ""
+    if type(headersArray) <> "roArray" then return ""
+    for each header in headersArray
+        if type(header) = "roAssociativeArray"
+            cookie = sessionCookieFromHeader(header)
+            if cookie <> "" then return cookie
+        end if
     end for
+    return ""
+end function
+
+' One header AA (a single name/value pair): the "name=value" of a Set-Cookie
+' with a non-empty value, else "".
+function sessionCookieFromHeader(header as object) as string
+    for each name in header
+        if LCase(name) = "set-cookie"
+            return parseSetCookiePair(header.lookup(name))
+        end if
+    end for
+    return ""
+end function
+
+' "name=value; attributes" -> "name=value"; "" when absent, not a string,
+' malformed, or empty-valued (the store-cookie removal looks like "store=").
+' Only the part before the first ';' is kept: Path/HttpOnly/SameSite
+' attributes are not sent back by the client and the server's cookie crate
+' decodes the value on receipt either way. type() is "roString" on Roku
+' firmware; the "String" spelling only occurs in non-Roku test harnesses
+' (dead code on device, keeps the logic testable off-device).
+function parseSetCookiePair(raw as dynamic) as string
     if raw = invalid then return ""
+    rawType = type(raw)
+    if rawType <> "roString" and rawType <> "String" then return ""
     raw = raw.Trim()
     semi = Instr(1, raw, ";")
     if semi > 0 then raw = raw.Left(semi - 1)
     raw = raw.Trim()
     if raw = "" or Instr(1, raw, "=") = 0 then return ""
+    if Instr(1, raw, "=") = raw.Len() then return ""
     return raw
 end function

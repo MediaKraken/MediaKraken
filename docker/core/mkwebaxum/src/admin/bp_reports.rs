@@ -117,10 +117,10 @@ pub async fn admin_report_known_media(
 struct UnmatchedMediaParsedRow {
     mm_media_path: String,
     parse_title: String,
+    parse_year: String,
     parse_season: String,
     parse_episode: String,
     parse_resolution: String,
-    parse_group: String,
 }
 
 #[derive(Template)]
@@ -199,6 +199,13 @@ pub async fn admin_report_unmatched_media(
                 UnmatchedMediaParsedRow {
                     mm_media_path: entry.mm_media_path,
                     parse_title: parsed.title().to_string(),
+                    // `year` is either a single year (Int) or a range such as
+                    // "2010-2012" (Str), so render both forms as text.
+                    parse_year: parsed.year().map_or(String::new(), |value| match value {
+                        parse_torrent_title::Value::Int(year) => year.to_string(),
+                        parse_torrent_title::Value::Str(text) => text.clone(),
+                        _ => String::new(),
+                    }),
                     parse_season: parsed
                         .season()
                         .map_or(String::new(), |value| value.to_string()),
@@ -206,7 +213,6 @@ pub async fn admin_report_unmatched_media(
                         .episode()
                         .map_or(String::new(), |value| value.to_string()),
                     parse_resolution: parsed.resolution().unwrap_or_default().to_string(),
-                    parse_group: parsed.group().unwrap_or_default().to_string(),
                 }
             })
             .collect();

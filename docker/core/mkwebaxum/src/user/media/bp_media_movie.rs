@@ -71,6 +71,7 @@ struct TemplateMediaMovieContext<'a> {
     pub status_filter: Option<String>,
     pub status_options: &'a Vec<FilterOption>,
     pub primary_language_options: &'a Vec<FilterOption>,
+    pub genre_options: &'a Vec<FilterOption>,
     #[allow(dead_code)]
     pub filter_query_suffix: String,
     pub base_path: String,
@@ -211,6 +212,17 @@ pub async fn user_media_movie(
                 query_value: row.code.to_lowercase(),
             })
             .collect();
+        let genre_options: Vec<FilterOption> =
+            mk_lib_database::database_media::mk_lib_database_media_movie::
+                mk_lib_database_media_movie_genres(&state.sqlx_pool_ro, DLMediaType::MOVIE)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|value| FilterOption {
+                    label: value.clone(),
+                    query_value: value,
+                })
+                .collect();
         let status_options = vec![
             FilterOption {
                 label: "Favorite".to_string(),
@@ -330,6 +342,7 @@ pub async fn user_media_movie(
             status_filter: status_filter.clone(),
             status_options: &status_options,
             primary_language_options: &primary_language_options,
+            genre_options: &genre_options,
             filter_query_suffix,
             base_path: "/user/media/movie".to_string(),
         };

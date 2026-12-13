@@ -34,10 +34,10 @@
               <th class="px-3 py-2 w-12">#</th>
               <th class="px-3 py-2">File Path</th>
               <th class="px-3 py-2">Parsed Title</th>
+              <th class="px-3 py-2">Year</th>
               <th class="px-3 py-2">Season</th>
               <th class="px-3 py-2">Episode</th>
               <th class="px-3 py-2">Resolution</th>
-              <th class="px-3 py-2">Group</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -46,10 +46,10 @@
               <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ loop.index + (page - 1) * 30 }}</td>
               <td class="px-3 py-2 break-all font-mono">{{ row_data.mm_media_path }}</td>
               <td class="px-3 py-2">{{ row_data.parse_title }}</td>
+              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_year }}</td>
               <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_season }}</td>
               <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_episode }}</td>
               <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_resolution }}</td>
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_group }}</td>
             </tr>
             {% endfor %}
           </tbody>

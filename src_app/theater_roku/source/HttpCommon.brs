@@ -29,8 +29,12 @@ end function
 ' control characters are escaped; everything else passes through.
 function MK_JsonEscape(value as string) as string
     out = ""
+    ' Global Mid() is 1-based like the other global string functions. The
+    ' roString.Mid() METHOD is zero-based: it would silently skip the first
+    ' character (corrupting every username/password so /api/login always
+    ' answered 401) and read past the end on the last iteration.
     for i = 1 to value.Len()
-        ch = value.Mid(i, 1)
+        ch = Mid(value, i, 1)
         if ch = "\"
             out = out + "\\"
         else if ch = """"

@@ -649,6 +649,13 @@ async fn main() {
             "/admin/media_requests",
             get(admin::bp_media_requests::admin_media_requests),
         )
+        // POST, not GET: removing requests mutates state, and the same-origin
+        // CSRF middleware only inspects state-changing methods. The summary
+        // page triggers it from the per-row delete modal.
+        .route_with_tsr(
+            "/admin/media_request_delete/{media_type_enum}/{media_type_metadata}",
+            post(admin::bp_media_requests::admin_media_request_delete),
+        )
         .route_with_tsr(
             "/admin/monitoring",
             get(admin::bp_monitoring::admin_monitoring),

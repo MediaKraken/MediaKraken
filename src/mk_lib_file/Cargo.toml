@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_file"
-version = "0.0.306"
+version = "0.0.312"
 edition = "2024"
 [profile.release]
 panic = 'abort'

@@ -110,6 +110,11 @@
         <div class="p-6">
           <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
             CloudNativePG Cluster
+            {% if let Some(version) = template_cnpg_operator_version %}
+            <span class="ml-2 inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300 align-middle">
+              operator {{ version }}
+            </span>
+            {% endif %}
           </h2>
 
           {% if !template_cnpg_error.is_empty() %}

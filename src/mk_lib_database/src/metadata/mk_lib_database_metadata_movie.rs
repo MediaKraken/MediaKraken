@@ -34,6 +34,24 @@ pub struct DBMetaMovieList {
     pub photo_updated: DateTime<Utc>, // Maps to TIMESTAMPTZ
 }
 
+/// ASCII-only lowercase for the genre filter value, matching the
+/// `COLLATE "C"` lower() baked into the `mm_metadata_movie_genres_lower_gen`
+/// generated column (version 93): both sides lowercase identically, so
+/// the `@>` containment filter keeps the old case-insensitive semantics
+/// for the ASCII genre names TMDB uses — without the collation-dependent
+/// `lower()`, which cannot be immutable in a generated column.
+fn ascii_lower(value: &str) -> String {
+    value.chars().map(|c| c.to_ascii_lowercase()).collect()
+}
+
+/// The jsonb right-hand side of the genre containment filter:
+/// `[{"name": <ascii_lower(genre)>}]`. Bound as a single jsonb parameter
+/// so the GIN index condition is a constant per query instead of being
+/// built per row.
+fn genre_containment(genre_name: &str) -> sqlx::types::Json<serde_json::Value> {
+    sqlx::types::Json(serde_json::json!([{ "name": ascii_lower(genre_name) }]))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn mk_lib_database_metadata_movie_read(
     sqlx_pool: &sqlx::PgPool,
@@ -70,33 +88,30 @@ pub async fn mk_lib_database_metadata_movie_read(
              )
              AND (
                 $4 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($4)
-                )
-             )
-             AND (
-                $5 = ''
-                OR mm_metadata_movie_primary_lang_gen = lower($5)
+                OR mm_metadata_movie_genres_lower_gen @> $5
              )
              AND (
                 $6 = ''
+                OR mm_metadata_movie_primary_lang_gen = lower($6)
+             )
+             AND (
+                $7 = ''
                 OR (
-                    $6 = 'unwatched'
+                    $7 = 'unwatched'
                     AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
                 )
                 OR (
-                    $6 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
+                    $7 <> 'unwatched'
+                    AND COALESCE((mm_status_user_json->>$7)::boolean, false)
                 )
              )
-             offset $7 limit $8"#,
+             offset $8 limit $9"#,
         )
         .bind(user_id)
          .bind(&search_value)
         .bind(&search_value)
         .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(&primary_language)
         .bind(&status_filter)
         .bind(offset)
@@ -126,33 +141,30 @@ pub async fn mk_lib_database_metadata_movie_read(
             )
             AND (
                 $3 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($3)
-                )
-            )
-            AND (
-                $4 = ''
-                OR mm_metadata_movie_primary_lang_gen = lower($4)
+                OR mm_metadata_movie_genres_lower_gen @> $4
             )
             AND (
                 $5 = ''
+                OR mm_metadata_movie_primary_lang_gen = lower($5)
+            )
+            AND (
+                $6 = ''
                 OR (
-                    $5 = 'unwatched'
+                    $6 = 'unwatched'
                     AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
                 )
                 OR (
-                    $5 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$5)::boolean, false)
+                    $6 <> 'unwatched'
+                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
                 )
             )
             order by LOWER(mm_metadata_movie_name), mm_date
-            offset $6 limit $7"#,
+            offset $7 limit $8"#,
         )
         .bind(user_id)
         .bind(&starts_with)
         .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(&primary_language)
         .bind(&status_filter)
         .bind(offset)
@@ -202,31 +214,28 @@ pub async fn mk_lib_database_metadata_movie_count(
             where mm_metadata_movie_name % $2
             AND (
                 $3 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($3)
-                )
-            )
-            AND (
-                $4 = ''
-                OR mm_metadata_movie_primary_lang_gen = lower($4)
+                OR mm_metadata_movie_genres_lower_gen @> $4
             )
             AND (
                 $5 = ''
+                OR mm_metadata_movie_primary_lang_gen = lower($5)
+            )
+            AND (
+                $6 = ''
                 OR (
-                    $5 = 'unwatched'
+                    $6 = 'unwatched'
                     AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
                 )
                 OR (
-                    $5 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$5)::boolean, false)
+                    $6 <> 'unwatched'
+                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
                 )
             )"#,
         )
         .bind(user_id)
         .bind(search_value)
-        .bind(genre_name)
+        .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(primary_language)
         .bind(status_filter)
         .fetch_one(sqlx_pool)
@@ -244,37 +253,55 @@ pub async fn mk_lib_database_metadata_movie_count(
             )
             AND (
                 $3 = ''
-                OR EXISTS (
-                    SELECT 1
-                    FROM jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
-                    WHERE lower(genre->>'name') = lower($3)
-                )
-            )
-            AND (
-                $4 = ''
-                OR mm_metadata_movie_primary_lang_gen = lower($4)
+                OR mm_metadata_movie_genres_lower_gen @> $4
             )
             AND (
                 $5 = ''
+                OR mm_metadata_movie_primary_lang_gen = lower($5)
+            )
+            AND (
+                $6 = ''
                 OR (
-                    $5 = 'unwatched'
+                    $6 = 'unwatched'
                     AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
                 )
                 OR (
-                    $5 <> 'unwatched'
-                    AND COALESCE((mm_status_user_json->>$5)::boolean, false)
+                    $6 <> 'unwatched'
+                    AND COALESCE((mm_status_user_json->>$6)::boolean, false)
                 )
             )"#,
         )
         .bind(user_id)
         .bind(starts_with)
-        .bind(genre_name)
+        .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(primary_language)
         .bind(status_filter)
         .fetch_one(sqlx_pool)
         .await?;
         Ok(row.0)
     }
+}
+
+/// Distinct movie genre names for the metadata movie filter dropdown.
+///
+/// Genres live in the movie json in TMDB shape (`[{"id": …, "name": "…"}]`),
+/// so pull the `name` out of each array element; the read/count genre
+/// filters compare these same names case-insensitively. Movies without a
+/// genres array simply contribute nothing.
+pub async fn mk_lib_database_metadata_movie_genres(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        r#"select distinct genre->>'name' as genre
+         from mm_metadata_movie,
+              jsonb_array_elements(mm_metadata_movie_json->'genres') as genre
+         where coalesce(genre->>'name', '') <> ''
+         order by genre"#,
+    )
+    .fetch_all(sqlx_pool)
+    .await?;
+    Ok(rows.into_iter().map(|(genre,)| genre).collect())
 }
 
 pub async fn mk_lib_database_metadata_movie_insert(
@@ -402,7 +429,6 @@ pub async fn mk_lib_database_metadata_movie_status(
     payload: MediaStatusUpdatePayload,
     user_id: i64,
 ) -> Result<(), sqlx::Error> {
-    println!("here is the payload2: {:?}", payload);
     let guid = uuid::Uuid::now_v7();
     sqlx::query(
         r#"
@@ -555,4 +581,31 @@ fn is_valid_image_type(image_type: &str) -> bool {
         && image_type
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ascii_lower, genre_containment};
+
+    #[test]
+    fn ascii_lower_folds_only_ascii() {
+        assert_eq!(ascii_lower("Action"), "action");
+        assert_eq!(ascii_lower("SCIENCE FICTION"), "science fiction");
+        assert_eq!(ascii_lower("already lower"), "already lower");
+        // Non-ASCII passes through: the generated column's COLLATE "C"
+        // lower() folds A-Z only, so both sides of the containment
+        // comparison agree on every character.
+        assert_eq!(ascii_lower("CAFÉ"), "cafÉ");
+    }
+
+    #[test]
+    fn genre_containment_builds_the_jsonb_rhs() {
+        // One jsonb array with a single lower-cased name object — the
+        // shape the GIN jsonb_path_ops index serves with `@>`.
+        let json = genre_containment("Action");
+        assert_eq!(
+            serde_json::to_string(&json.0).expect("serializable"),
+            r#"[{"name":"action"}]"#
+        );
+    }
 }

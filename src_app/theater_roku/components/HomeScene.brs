@@ -65,6 +65,14 @@ sub init()
     m.loginHandoff = false
     m.loginPassChoice = -1
     m.loginPassText = ""
+    ' Login-task context consumed by onLoginResult: whether this attempt is
+    ' the automatic saved-login sign-in, whether the user asked to remember
+    ' the credentials, and the pending credentials (kept until the result so
+    ' they are stored only after a successful sign-in).
+    m.loginIsAuto = false
+    m.loginRemember = false
+    m.loginPendingUser = ""
+    m.loginPendingPass = ""
     m.serverChoice = -1
     m.serverText = ""
     m.errorChoice = -1
@@ -82,11 +90,18 @@ sub init()
     ' Video node take focus over it as the views change.
     m.top.setFocus(true)
 
-    if m.cookie = ""
-        showLogin()
-        showLoginUserDialog()
-    else
+    if m.cookie <> ""
         showCategories()
+    else
+        showLogin()
+        remembered = MK_GetRememberedLogin()
+        if remembered <> invalid and remembered.url = MK_GetServerUrl()
+            ' Saved login for this server: sign in without the dialogs.
+            runLoginTask(remembered.user, remembered.pass, true, false)
+            m.loginStatus.text = "Signing in with saved login..."
+        else
+            showLoginUserDialog()
+        end if
     end if
 
     ' Temporary diagnostics (remove once the login flow is verified): these
@@ -382,7 +397,9 @@ sub showLoginPassDialog()
     dlg = CreateObject("roSGNode", "KeyboardDialog")
     dlg.title = "Sign in"
     dlg.message = "Enter the password for " + m.loginUserText
-    dlg.buttons = ["Sign in", "Cancel"]
+    ' The middle button stores the credentials for one-tap startup and
+    ' session-expiry reconnects (see MK_SaveRememberedLogin in Registry.brs).
+    dlg.buttons = ["Sign in", "Sign in + remember", "Cancel"]
     dlg.observeField("buttonSelected", "onLoginPassButton")
     dlg.observeField("wasClosed", "onLoginPassClosed")
     m.loginPassDialog = dlg
@@ -406,7 +423,8 @@ sub onLoginPassButton()
     dlg = m.loginPassDialog
     if dlg = invalid then return
     m.loginPassChoice = dlg.buttonSelected
-    if m.loginPassChoice = 0 then m.loginPassText = dlg.text
+    ' 0 = Sign in, 1 = Sign in + remember, 2 = Cancel.
+    if m.loginPassChoice = 0 or m.loginPassChoice = 1 then m.loginPassText = dlg.text
     print("MK-DBG: pass button choice=" + m.loginPassChoice.toStr())
     dlg.close = true
 end sub
@@ -418,16 +436,27 @@ sub onLoginPassClosed()
     m.loginPassText = ""
     m.loginPassDialog = invalid
     print("MK-DBG: pass dialog closed choice=" + choice.toStr() + " pwlen=" + password.Len().toStr())
-    if choice = 0 and password <> ""
-        runLoginTask(m.loginUserText, password)
-    else if choice = 0
-        m.loginStatus.text = "The password is empty. Press OK to try again."
+    if password = ""
+        if choice = 0 or choice = 1
+            m.loginStatus.text = "The password is empty. Press OK to try again."
+        end if
+        return
     end if
+    if choice = 0
+        runLoginTask(m.loginUserText, password, false, false)
+    else if choice = 1
+        runLoginTask(m.loginUserText, password, false, true)
+    end if
+    ' Cancel or Back: stay on the login view (OK restarts).
 end sub
 
-sub runLoginTask(username as string, password as string)
+sub runLoginTask(username as string, password as string, isAuto as boolean, remember as boolean)
     if m.loginTask <> invalid and m.loginTask.state = "run" then return
-    print("MK-DBG: login task starting")
+    print("MK-DBG: login task starting auto=" + isAuto.toStr() + " remember=" + remember.toStr())
+    m.loginIsAuto = isAuto
+    m.loginRemember = remember
+    m.loginPendingUser = username
+    m.loginPendingPass = password
     m.loginStatus.text = "Signing in..."
     task = CreateObject("roSGNode", "LoginTask")
     task.serverUrl = MK_GetServerUrl()
@@ -446,10 +475,24 @@ sub onLoginResult()
     m.loginTask = invalid
     print("MK-DBG: login result ok=" + result.ok.toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
 
+    isAuto = m.loginIsAuto
+    remember = m.loginRemember
+    pendingUser = m.loginPendingUser
+    pendingPass = m.loginPendingPass
+    m.loginPendingUser = ""
+    m.loginPendingPass = ""
+
     if result.ok and result.cookie <> ""
         MK_SaveSessionCookie(result.cookie)
         m.cookie = result.cookie
         m.loginStatus.text = ""
+        if remember
+            ' Store the credentials only after a successful sign-in.
+            MK_SaveRememberedLogin(MK_GetServerUrl(), pendingUser, pendingPass)
+        else if not isAuto
+            ' A plain sign-in replaces any previously remembered credentials.
+            MK_ClearRememberedLogin()
+        end if
         if m.pendingDeepLink <> ""
             guid = m.pendingDeepLink
             m.pendingDeepLink = ""
@@ -458,6 +501,16 @@ sub onLoginResult()
             showCategories()
         end if
         return
+    end if
+
+    if isAuto and (result.code = 401 or result.code = 403)
+        ' The saved credentials were definitively rejected (password changed,
+        ' or 2FA enabled on the account): stop offering them automatically.
+        MK_ClearRememberedLogin()
+    else if isAuto and pendingUser <> ""
+        ' Network/server hiccup: keep the credentials for the next start, but
+        ' prefill the username so the manual fallback is one dialog shorter.
+        m.loginUserText = pendingUser
     end if
 
     detail = result.detail
@@ -498,7 +551,16 @@ sub onErrorButton()
             m.cookie = ""
         end if
         showLogin()
-        showLoginUserDialog()
+        remembered = MK_GetRememberedLogin()
+        if action = "relogin" and remembered <> invalid and remembered.url = MK_GetServerUrl()
+            ' Session expired but the saved login is available: sign back in
+            ' without retyping. onLoginResult falls back to the manual
+            ' dialogs (and forgets the credentials) if that fails.
+            runLoginTask(remembered.user, remembered.pass, true, false)
+            m.loginStatus.text = "Session expired - signing in with saved login..."
+        else
+            showLoginUserDialog()
+        end if
     else
         dlg.close = true
     end if

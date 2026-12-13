@@ -60,11 +60,21 @@ next screen is sign-in.
 | `*`    | —                 | server settings  | server settings   | system overlay       |
 | Back   | exit channel      | exit channel     | back to categories| stop and go back     |
 
-Sign-in is two keyboard dialogs (username, then a masked password), then a
-`LoginTask`. The session cookie from `POST /api/login` is stored in the
-registry (`SessionCookie`) and echoed as the `Cookie` header on every
-authenticated request. A 401/403 from any endpoint clears the cookie and
-returns to the sign-in view.
+Sign-in is two keyboard dialogs (username, then a masked password with
+"Sign in" / "Sign in + remember" / "Cancel" buttons), then a `LoginTask`.
+The session cookie from `POST /api/login` is stored in the registry
+(`SessionCookie`) and echoed as the `Cookie` header on every authenticated
+request. A 401/403 from any endpoint clears the cookie and returns to the
+sign-in view.
+
+"Sign in + remember" stores the credentials in the channel registry
+(`RememberUrl`/`RememberUser`/`RememberPass` — the same per-channel
+sandboxed storage as the session cookie, in plaintext, so treat the device
+as trusted). A remembered login signs in automatically at startup and
+re-authenticates silently after a session expiry — both only against the
+server URL the credentials were saved for. A saved login rejected with
+401/403 is forgotten and the manual dialogs appear; a plain "Sign in"
+replaces any remembered credentials.
 
 ## API contract
 
@@ -91,8 +101,14 @@ Origin: <server base>
 403 { "error": "2FA code is required for this account." }   (no 2FA UI in v1)
 ```
 
-The channel stores the full `name=value` pair from `Set-Cookie` (stripped at
-the first `;`) and replays it verbatim as `Cookie` on later requests.
+The response carries two `Set-Cookie` headers: the session cookie plus a
+removal cookie for the session layer's unused "store" boolean (`store=`,
+empty value). The channel scans every `Set-Cookie` via
+`GetResponseHeadersArray()` and stores the first with a non-empty value —
+`GetResponseHeaders()` keeps only the last value per header name and would
+hand back the removal cookie, producing an empty-session sign-in loop. The
+stored `name=value` pair (attributes stripped at the first `;`) is replayed
+verbatim as `Cookie` on later requests.
 
 ### `GET /api/catalog/<category>`
 

@@ -514,6 +514,30 @@ pub async fn mk_lib_database_media_movie_filter_read(
         .await
 }
 
+/// Distinct genre names of the movies that have local media of
+/// `class_enum`, for the media movie filter dropdown. Scoped to the same
+/// `mm_media`/`mm_metadata_movie` join as the media movie filter count and
+/// read, so every offered genre can actually match a row on the page.
+pub async fn mk_lib_database_media_movie_genres(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+) -> Result<Vec<String>, sqlx::Error> {
+    let rows: Vec<(String,)> = sqlx::query_as(
+        r#"select distinct genre->>'name' as genre
+         from mm_media,
+              mm_metadata_movie,
+              jsonb_array_elements(mm_metadata_movie.mm_metadata_movie_json->'genres') as genre
+         where mm_media.mm_media_class_enum = $1
+         and mm_media.mm_media_metadata_guid = mm_metadata_movie.mm_metadata_movie_guid
+         and coalesce(genre->>'name', '') <> ''
+         order by genre"#,
+    )
+    .bind(class_enum)
+    .fetch_all(sqlx_pool)
+    .await?;
+    Ok(rows.into_iter().map(|(genre,)| genre).collect())
+}
+
 /// The metadata guid a media guid belongs to (the movie detail route takes
 /// a media guid and resolves the metadata from it).
 pub async fn mk_lib_database_media_metadata_guid_by_media_guid(

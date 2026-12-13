@@ -69,6 +69,26 @@ pub async fn mk_lib_database_media_user_request_delete(
     Ok(result.rows_affected())
 }
 
+/// Remove every request for one (type, metadata) title — the admin
+/// summary page deletes per grouped row, so one click clears the whole
+/// title. Returns the number of rows deleted.
+pub async fn mk_lib_database_media_user_request_delete_title(
+    sqlx_pool: &sqlx::PgPool,
+    media_type_enum: i32,
+    media_type_metadata: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        r#"delete from mm_media_user_requests
+           where mm_media_type_enum = $1
+             and mm_media_type_metadata = $2"#,
+    )
+    .bind(media_type_enum)
+    .bind(media_type_metadata)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(result.rows_affected())
+}
+
 /// The metadata guids the user has requested of one media type — used to
 /// mark requested titles on list pages with a single query instead of one
 /// lookup per row.
