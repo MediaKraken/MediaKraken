@@ -108,7 +108,7 @@ pub async fn mk_lib_database_metadata_movie_read(
              offset $8 limit $9"#,
         )
         .bind(user_id)
-         .bind(&search_value)
+        .bind(&search_value)
         .bind(&search_value)
         .bind(&genre_name)
         .bind(genre_containment(&genre_name))

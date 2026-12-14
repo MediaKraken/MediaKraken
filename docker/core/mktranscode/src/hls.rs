@@ -93,8 +93,16 @@ fn subtitle_is_unconvertible(codec: &str) -> bool {
     UNCONVERTIBLE_SUBTITLE_CODECS.contains(&codec)
 }
 
-const HLS_SEGMENT_SECONDS: i32 = 6;
-const KEYFRAME_INTERVAL_FRAMES: i32 = 120;
+const HLS_SEGMENT_SECONDS: i32 = 4;
+/// Keyframe interval in frames. 60 frames is 2s at 30 fps / 2.5s at
+/// 24 fps, so with `-sc_threshold 0` every segment boundary (the first
+/// keyframe at or after `HLS_SEGMENT_SECONDS`) lands on a GOP boundary
+/// for any common movie frame rate: segments stay independently
+/// decodable and never run far past the target length. The old
+/// 120-frame interval made 24 fps sources produce 10s segments for a
+/// 6s target — long enough to starve the Roku player's buffer between
+/// segments ("no valid bitrates") when the transcode lagged.
+const KEYFRAME_INTERVAL_FRAMES: i32 = 60;
 const KEYFRAME_MIN_INTERVAL_FRAMES: i32 = 60;
 /// Session directories not written to for this long are deleted.
 const HLS_SWEEP_AGE: Duration = Duration::from_hours(24);
@@ -264,17 +272,32 @@ fn ffmpeg_args(
         "veryfast".to_string(),
         "-pix_fmt".to_string(),
         "yuv420p".to_string(),
-        // Keyframes at least every ~5s so the 6s segments can stay
-        // independently decodable.
+        // Uniform closed-GOP cadence: keyframes every 60 frames and no
+        // scene-cut keyframes, so the muxer's segment boundaries land
+        // exactly on GOP boundaries and every segment is independently
+        // decodable (see KEYFRAME_INTERVAL_FRAMES).
         "-g".to_string(),
         KEYFRAME_INTERVAL_FRAMES.to_string(),
         "-keyint_min".to_string(),
         KEYFRAME_MIN_INTERVAL_FRAMES.to_string(),
+        "-sc_threshold".to_string(),
+        "0".to_string(),
     ]);
     let label = rendition.label();
+    // The video target leaves the 128k audio track room inside the
+    // rendition's declared BANDWIDTH.
+    let video_kbps = (rendition.bandwidth - 128_000) / 1000;
     args.extend([
         "-b:v".to_string(),
-        format!("{}k", (rendition.bandwidth - 128_000) as u32 / 1000),
+        format!("{video_kbps}k"),
+        // VBV caps the peak at the target, so real segment sizes never
+        // overshoot the BANDWIDTH the master playlist declares — Roku's
+        // ABR engine measures actual throughput and drops levels whose
+        // segments wildly exceed the declared rate.
+        "-maxrate".to_string(),
+        format!("{video_kbps}k"),
+        "-bufsize".to_string(),
+        format!("{}k", video_kbps * 2),
         "-c:a".to_string(),
         "aac".to_string(),
         "-b:a".to_string(),
@@ -372,6 +395,13 @@ async fn directory_age(dir: &Path) -> Option<Duration> {
 
 impl HlsManager {
     pub fn new() -> Self {
+        // Startup line so `kubectl logs` shows which build a pod runs: the
+        // image tag is a mutable :dev and the segment/GOP values changed
+        // for Roku compatibility, so the values double as a version stamp.
+        eprintln!(
+            "mktranscode: hls config: segment_seconds={HLS_SEGMENT_SECONDS} \
+             gop_frames={KEYFRAME_INTERVAL_FRAMES} keyint_min_frames={KEYFRAME_MIN_INTERVAL_FRAMES}"
+        );
         Self {
             sessions: HashMap::new(),
             last_sweep: Instant::now(),
@@ -479,7 +509,12 @@ impl HlsManager {
                 .args(&args)
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
+                // ffmpeg runs with -loglevel error, so the pod log stays
+                // quiet until something actually goes wrong; a child that
+                // dies mid-playback then leaves its real cause (SMB read
+                // error, decoder failure) in the pod log instead of a bare
+                // exit status.
+                .stderr(Stdio::inherit())
                 .spawn()
                 .map_err(|error| {
                     for spawned in session.children.iter_mut() {
@@ -728,6 +763,15 @@ mod tests {
         // The audio is always downmixed to stereo for browser playback.
         assert!(joined.contains("-ac 2"));
         assert!(joined.contains("independent_segments"));
+        // Closed-GOP cadence aligned to the 4s segment target, and VBV
+        // capping the peak at the declared video bitrate (5000k = the
+        // 1080p rendition's BANDWIDTH minus the 128k audio track).
+        assert!(joined.contains("-g 60"));
+        assert!(joined.contains("-keyint_min 60"));
+        assert!(joined.contains("-sc_threshold 0"));
+        assert!(joined.contains("-hls_time 4"));
+        assert!(joined.contains("-maxrate 5000k"));
+        assert!(joined.contains("-bufsize 10000k"));
 
         let native = ffmpeg_args(
             "/mediakraken/metadata/mov/a.mkv",
@@ -738,6 +782,10 @@ mod tests {
         );
         assert!(!native.iter().any(|arg| arg == "-vf"));
         assert!(native.join(" ").ends_with("/mediakraken/hls/guid/src.m3u8"));
+        // The native rendition declares 2628k: 2500k video + 128k audio,
+        // with the same VBV cap shape.
+        assert!(native.join(" ").contains("-maxrate 2500k"));
+        assert!(native.join(" ").contains("-bufsize 5000k"));
     }
 
     #[test]

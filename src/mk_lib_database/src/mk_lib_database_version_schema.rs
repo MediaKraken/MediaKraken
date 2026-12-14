@@ -1585,6 +1585,27 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 93).await?;
     }
 
+    if version_no < 94 {
+        // TV show names were stored with the JSON quotes of their value:
+        // mk_lib_database_metadata_tv_insert bound
+        // serde_json::Value::to_string() of the TMDB `name`, which
+        // serializes a string to `"Name"` (literal double quotes included)
+        // into the text column. The insert now binds the plain string (as
+        // the movie insert always did); strip the quotes from the rows
+        // saved before that fix. title_search is a stored generated column
+        // and regenerates automatically on update.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"update mm_metadata_tvshow
+               set mm_metadata_tvshow_name = btrim(mm_metadata_tvshow_name, '"')
+               where mm_metadata_tvshow_name like '"%'"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 94).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

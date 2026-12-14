@@ -109,7 +109,7 @@ pub async fn mk_lib_database_metadata_tv_insert(
     )
     .bind(uuid_id)
     .bind(series_id)
-    .bind(data_json["name"].to_string())
+    .bind(data_json["name"].as_str().unwrap_or("").to_string())
     .bind(original_name)
     .bind(data_json)
     .bind(data_image_json)

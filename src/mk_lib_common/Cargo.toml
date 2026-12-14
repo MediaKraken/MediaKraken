@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_common"
-version = "0.0.302"
+version = "0.0.304"
 edition = "2024"
 
 [profile.release]

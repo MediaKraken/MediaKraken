@@ -106,6 +106,9 @@ sub init()
 
     ' Temporary diagnostics (remove once the login flow is verified): these
     ' prints land in the debug console (telnet 8085), never on screen.
+    ' The build stamp shows at launch which channel zip is installed, so a
+    ' sideload that did not take cannot be mistaken for a fixed build.
+    print("MK-DBG: channel build=player-diagnostics")
     print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
@@ -274,6 +277,9 @@ sub onHlsStartResult()
     result = task.result
     if result = invalid then return
     m.hlsStartTask = invalid
+    ' Last thing the tasks see before the Video node takes over: ok/code/
+    ' detail pin down whether a failure is start-up or mid-playback.
+    print("MK-DBG: hls start result ok=" + result.ok.toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
 
     if m.playingGuid = ""
         ' The user left the playback view while the transcode was starting;
@@ -306,12 +312,17 @@ end sub
 
 sub onPlayerState()
     state = m.player.state
+    print("MK-DBG: player state=" + state)
     if state = "finished"
         finishPlayback()
     else if state = "error"
         code = m.player.errorCode
         msg = m.player.errorMsg
         if msg = invalid or msg = "" then msg = "The video could not be played (error " + code.toStr() + ")."
+        ' The exact player failure the on-screen dialog shows: without
+        ' this the debug console cannot tell a manifest rejection from a
+        ' starvation timeout (the no-bitrates hunt).
+        print("MK-DBG: player error code=" + code.toStr() + " msg=" + msg)
         finishPlayback()
         showErrorDialog("Playback error", msg, "back-to-movies")
     end if
@@ -558,6 +569,13 @@ sub onErrorButton()
             ' dialogs (and forgets the credentials) if that fails.
             runLoginTask(remembered.user, remembered.pass, true, false)
             m.loginStatus.text = "Session expired - signing in with saved login..."
+            ' Close the error dialog. This is the only branch that shows no
+            ' replacement dialog (the other swaps in the username dialog,
+            ' which auto-closes this one), so an open dialog would linger
+            ' over the sign-in: every further OK press re-triggered
+            ' "relogin", clearing the cookie the silent sign-in had just
+            ' saved and starting it over — the sign-in loop.
+            dlg.close = true
         else
             showLoginUserDialog()
         end if
@@ -648,6 +666,10 @@ function onKeyEvent(key as string, press as boolean) as boolean
     end if
     if key = "OK"
         if m.view = "login"
+            ' A sign-in is already in flight (the silent re-login after
+            ' "session expired"): a second OK must not pile a username
+            ' dialog over the running task.
+            if m.loginTask <> invalid and m.loginTask.state = "run" then return true
             showLoginUserDialog()
             return true
         end if

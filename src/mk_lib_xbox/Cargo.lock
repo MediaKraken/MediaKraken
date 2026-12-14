@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_xbox"
-version = "0.0.66"
+version = "0.0.68"
 dependencies = [
  "reqwest",
  "serde",

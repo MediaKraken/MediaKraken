@@ -233,6 +233,57 @@ pub async fn user_metadata_tv_status(
     }
 }
 
+/// Persist the current user's per-show status flags (favorite, watched,
+/// good, bad, trash) — the TV-show twin of `user_metadata_movie_status`,
+/// used by the status toggles on the search result cards. The row is keyed
+/// by the unique (mm_status_user_id, mm_status_type_tvshow) index and the
+/// stored document has the same shape as `MediaStatusUpdatePayload`, which
+/// is what the list filters and detail pages read.
+pub async fn user_metadata_tv_status_update(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(payload): axum::Json<mk_lib_database::mk_lib_database::MediaStatusUpdatePayload>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match sqlx::query(
+            r#"INSERT INTO mm_metadata_user_status (
+                   mm_status_guid,
+                   mm_status_user_id,
+                   mm_status_user_json,
+                   mm_status_type_tvshow
+               )
+               VALUES ($1, $2, $3, $4)
+               ON CONFLICT (mm_status_user_id, mm_status_type_tvshow)
+               DO UPDATE
+               SET mm_status_user_json = EXCLUDED.mm_status_user_json"#,
+        )
+        .bind(uuid::Uuid::now_v7())
+        .bind(current_user.id)
+        .bind(sqlx::types::Json(&payload))
+        .bind(payload.guid)
+        .execute(&state.sqlx_pool_rw)
+        .await
+        {
+            Ok(_) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(?error, "tv show status update failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
+    }
+}
+
 /*
 import natsort
 

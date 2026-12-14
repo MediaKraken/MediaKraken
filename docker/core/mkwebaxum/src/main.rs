@@ -1,5 +1,5 @@
-use axum::http::Method;
 use axum::http::header;
+use axum::http::{Extensions, HeaderMap, Method, Version};
 use axum::{
     Router,
     body::Body,
@@ -38,6 +38,8 @@ use tokio::sync::RwLock;
 use tokio::net::TcpListener;
 use tokio::signal;
 use tower::ServiceBuilder;
+use tower_http::compression::CompressionLayer;
+use tower_http::compression::predicate::{NotForContentType, Predicate, SizeAbove};
 use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tracing_subscriber::layer::SubscriberExt;
@@ -321,6 +323,45 @@ impl RateLimiter {
     }
 }
 
+/// Minimum response size (in bytes) worth gzip-compressing. Smaller
+/// responses save less on the wire than the compression costs in CPU and
+/// framing; this also keeps tiny payloads (e.g. /health_check) untouched.
+const MIN_COMPRESSION_SIZE_BYTES: u64 = 1024;
+
+/// Content-type prefixes whose responses are worth compressing: server-side
+/// HTML, stylesheets, scripts, JSON/XML, SVG, and HLS playlists (text).
+/// Media segments, binary downloads, fonts and raster images are already
+/// compressed or incompressible, so they are deliberately excluded.
+const COMPRESSIBLE_CONTENT_TYPE_PREFIXES: &[&str] = &[
+    "text/",
+    "application/javascript",
+    "application/json",
+    "application/xml",
+    "application/vnd.apple.mpegurl",
+    "image/svg+xml",
+];
+
+/// Compression predicate: compress only text-like responses. Responses
+/// without a content-type (e.g. WebSocket upgrades, binary downloads) pass
+/// through untouched.
+fn compressible_content_type(
+    _status: StatusCode,
+    _version: Version,
+    headers: &HeaderMap,
+    _extensions: &Extensions,
+) -> bool {
+    let Some(content_type) = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return false;
+    };
+    let content_type = content_type.to_ascii_lowercase();
+    COMPRESSIBLE_CONTENT_TYPE_PREFIXES
+        .iter()
+        .any(|prefix| content_type.starts_with(prefix))
+}
+
 /// Security headers middleware. Adds standard HTTP security headers to every response.
 async fn security_headers(req: Request, next: Next) -> Response {
     let mut response = next.run(req).await;
@@ -590,6 +631,16 @@ async fn main() {
         hls_token_key: load_hls_token_key(),
         hls_token_ttl_secs: load_hls_token_ttl_secs(),
     };
+
+    // Gzip compressible text responses (HTML/CSS/JS/JSON/SVG/playlists)
+    // above MIN_COMPRESSION_SIZE_BYTES. Media segments, binary downloads
+    // and Range requests pass through untouched; see
+    // `compressible_content_type` for the content-type allowlist.
+    let compression_layer = CompressionLayer::new().compress_when(
+        SizeAbove::new(MIN_COMPRESSION_SIZE_BYTES)
+            .and(NotForContentType::SSE)
+            .and(compressible_content_type),
+    );
 
     // route_with_tsr creates two routes.....one with trailing slash
     let app = Router::new()
@@ -1092,6 +1143,13 @@ async fn main() {
             "/user/user_metadata_tv_status/{uuid}/{key}",
             post(user_metadata::bp_meta_tv::user_metadata_tv_status),
         )
+        // JSON status upsert for the search result card toggles — the
+        // TV-show twin of /user/user_metadata_movie_status. Distinct path
+        // shape from the seeded-row route above, so both coexist.
+        .route_with_tsr(
+            "/user/user_metadata_tv_status",
+            post(user_metadata::bp_meta_tv::user_metadata_tv_status_update),
+        )
         // POST, not GET: logging out mutates server-side session state, so
         // it belongs behind the same-origin CSRF check (which only inspects
         // state-changing methods). The menus submit it as a small form.
@@ -1156,6 +1214,9 @@ async fn main() {
         // Push every 5xx response to Loki with request context; the
         // LokiErrorLayer captures the underlying cause where handlers log it.
         .layer(middleware::from_fn(loki_errors::capture_server_errors))
+        // Gzip compressible text responses; sits inside security_headers so
+        // those headers still wrap every response.
+        .layer(compression_layer.clone())
         // Outermost so its headers are added to every response, including
         // CSRF 403s and rate-limit 429s.
         .layer(middleware::from_fn(security_headers))
@@ -1166,6 +1227,7 @@ async fn main() {
     let app = app.merge(
         Router::new()
             .fallback(bp_error::general_not_found)
+            .layer(compression_layer)
             .layer(middleware::from_fn(security_headers)),
     );
 
@@ -1214,6 +1276,58 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
     use std::env;
+
+    #[test]
+    fn test_compressible_content_type() {
+        let allows = |content_type: Option<&'static str>| {
+            let mut headers = HeaderMap::new();
+            if let Some(ct) = content_type {
+                headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(ct));
+            }
+            compressible_content_type(
+                StatusCode::OK,
+                Version::HTTP_11,
+                &headers,
+                &Extensions::new(),
+            )
+        };
+        // Text-like payloads are compressed, including with parameters
+        // (charset) and mixed case.
+        assert!(allows(Some("text/html; charset=utf-8")));
+        assert!(allows(Some("TEXT/CSS")));
+        assert!(allows(Some("application/javascript")));
+        assert!(allows(Some("application/json")));
+        assert!(allows(Some("image/svg+xml")));
+        assert!(allows(Some("application/vnd.apple.mpegurl")));
+        // Already-compressed or binary payloads are never compressed.
+        assert!(!allows(Some("video/mp2t")));
+        assert!(!allows(Some("application/octet-stream")));
+        assert!(!allows(Some("image/png")));
+        assert!(!allows(Some("font/woff2")));
+        // No content-type (e.g. WebSocket upgrades) is never compressed.
+        assert!(!allows(None));
+    }
+
+    #[test]
+    fn test_compression_predicate_chain() {
+        let predicate = SizeAbove::new(MIN_COMPRESSION_SIZE_BYTES)
+            .and(NotForContentType::SSE)
+            .and(compressible_content_type);
+        // Fixed-size bodies report an exact size hint, which SizeAbove
+        // prefers over a Content-Length header.
+        let response = |content_type: &'static str, size: usize| {
+            Response::builder()
+                .header(header::CONTENT_TYPE, content_type)
+                .body(Body::from(vec![0u8; size]))
+                .unwrap()
+        };
+        // Large text responses are compressed...
+        assert!(predicate.should_compress(&response("text/html", 4096)));
+        // ...but SSE, binary, and small responses are not.
+        assert!(!predicate.should_compress(&response("text/event-stream", 4096)));
+        assert!(!predicate.should_compress(&response("video/mp2t", 4096)));
+        assert!(!predicate.should_compress(&response("text/html", 16)));
+    }
 
     #[test]
     fn test_derive_signing_key_length() {

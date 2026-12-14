@@ -184,12 +184,15 @@ pub async fn provider_tmdb_tv_fetch(
     Ok(true)
 }
 
-/// Fetches a collection by TMDB id.
+/// Fetches a collection by TMDB id and inserts the metadata record.
+/// See [`provider_tmdb_movie_fetch`] for the `bool` contract.
 ///
-/// The metadata insert is not ported yet, so this always reports
-/// `Ok(false)` and the caller must not link a media row to it.
+/// The insert generates its own collection guid, so `metadata_uuid` (the
+/// queue row's placeholder guid) is never stored on the record: reporting
+/// `Ok(true)` consumes the queue row but does not link a media row to the
+/// collection.
 pub async fn provider_tmdb_collection_fetch(
-    _sqlx_pool: &sqlx::PgPool,
+    sqlx_pool: &sqlx::PgPool,
     tmdb_id: i32,
     _metadata_uuid: Uuid,
     tmdb_api_key: &str,
@@ -202,16 +205,31 @@ pub async fn provider_tmdb_collection_fetch(
         println!("Skip Collection: {}", tmdb_id);
         return Ok(false);
     }
-    // let image_json: serde_json::Value = provider_tmdb_meta_info_build(&result_json).await.unwrap();
-    // let _result = mk_lib_database::database_metadata::mk_lib_database_metadata_collection::mk_lib_database_meta_collection_insert(
-    //     sqlx_pool,
-    //     metadata_uuid,
-    //     tmdb_id,
-    //     &result_json,
-    //     image_json,
-    // )
-    // .await;
-    Ok(false)
+    // A record for this TMDB id may already exist (re-queued row, or a
+    // fetch queued from another media item): the insert is a plain insert
+    // with no conflict target, so skip it instead of duplicating the
+    // record on every retry.
+    if mk_lib_database::database_metadata::mk_lib_database_metadata_collection::mk_lib_database_metadata_exists_collection(
+        sqlx_pool,
+        tmdb_id,
+    )
+    .await?
+    {
+        return Ok(true);
+    }
+    let image_json: serde_json::Value = provider_tmdb_meta_info_build(&result_json).await?;
+    mk_lib_database::database_metadata::mk_lib_database_metadata_collection::mk_lib_database_meta_collection_insert(
+        sqlx_pool,
+        result_json["name"].as_str().unwrap_or("").to_string(),
+        // provider id map for mm_metadata_collection_media_ids; nothing
+        // reads the column yet, stored in the same shape as the review
+        // provider id docs
+        json!({ "themoviedb": tmdb_id }),
+        result_json,
+        image_json,
+    )
+    .await?;
+    Ok(true)
 }
 
 pub async fn provider_tmdb_movie_id_max(

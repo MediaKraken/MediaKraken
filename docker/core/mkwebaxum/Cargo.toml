@@ -18,15 +18,15 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.302", registry = "kellnr" }
-mk_lib_database = { version = "0.0.342", registry = "kellnr" }
-mk_lib_hardware = { version = "0.0.308", registry = "kellnr" }
-mk_lib_k8s = { version = "0.0.32", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.303", registry = "kellnr" }
-mk_lib_metadata = { version = "0.0.315", registry = "kellnr" }
-mk_lib_network = { version = "0.0.304", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.307", registry = "kellnr" }
-mk_lib_share = { version = "0.0.311", registry = "kellnr" }
+mk_lib_common = { version = "0.0.304", registry = "kellnr" }
+mk_lib_database = { version = "0.0.344", registry = "kellnr" }
+mk_lib_hardware = { version = "0.0.310", registry = "kellnr" }
+mk_lib_k8s = { version = "0.0.34", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.305", registry = "kellnr" }
+mk_lib_metadata = { version = "0.0.317", registry = "kellnr" }
+mk_lib_network = { version = "0.0.306", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.309", registry = "kellnr" }
+mk_lib_share = { version = "0.0.313", registry = "kellnr" }
 
 askama = "0.16.0"
 askama_axum = "0.4.0"
@@ -93,7 +93,7 @@ tokio-postgres = "0.7"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 tower = { version = "0.5.3", features = ["retry", "timeout", "util"] }
-tower-http = { version = "0.7.0", features = ["fs", "set-header"] }
+tower-http = { version = "0.7.0", features = ["fs", "set-header", "compression-gzip"] }
 tower-sessions = "0.15.0"
 transmission-rpc = "0.5.0"
 uuid = { version = "1.29.3", features = ["serde", "v4", "v7"] }

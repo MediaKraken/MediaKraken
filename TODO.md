@@ -8,22 +8,18 @@ mkiradio
         https://en.wikipedia.org/wiki/List_of_Internet_radio_stations
         https://www.getmeradio.com/stations/genre/
 
-mkmetadata
-    tv shows is saving " as pre/suffix of name.  movies are not
-        will also need a cleanup script to fix current names in db
-
 mkwebaxum
     metadata movie list - very slow after genre filter add?  any suggestions for index or material index that regens after every run of mkmetadata fetch
     metadata tv list - allow filter by genres
     cctv page, show up to 9 onvif camera streams in a grid pattern
-    search results have the pre/suff of ", remove like movie metadata list does
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
-    search results
-        movie - add year after title, add favorite, watched, etc functionality like movie list
+    add submenu for monitoring called performance
+        this will show the top 50 slowest queries via pg_stat_statements
+            have button to reset the stats
+        will also show currently running statments section
 
 theater_roku
-    needs to have a 'remember me' for login, typing username/pass on a roku is hell
-    when trying to sign in....it gives a session timeout error and says to login again - loop
+    instead of immediately playng movie...show a detail page like the webapp does
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

@@ -15,8 +15,10 @@ use futures::Stream;
 use serde::Deserialize;
 use serde_json::json;
 use sqlx::postgres::PgPool;
+use std::collections::HashMap;
 use std::io::SeekFrom;
 use std::pin::Pin;
+use std::sync::{Mutex, OnceLock};
 use std::task::{Context, Poll};
 use tokio::io::{AsyncRead, AsyncSeekExt, ReadBuf};
 
@@ -327,6 +329,102 @@ fn rewrite_uri_attribute(line: &str, token: &str) -> Option<String> {
         append_token_to_uri(uri, token),
         &remainder[end..]
     ))
+}
+
+/// True when `text` looks like a fully written HLS playlist: the `#EXTM3U`
+/// header plus a trailing newline after the last line. A read that caught
+/// ffmpeg mid-rewrite (it truncates and rewrites the whole file on every
+/// segment close — see `read_complete_playlist`) fails one of the two.
+fn playlist_looks_complete(text: &str) -> bool {
+    text.starts_with("#EXTM3U") && text.ends_with('\n')
+}
+
+/// Last known-good content of every playlist path this pod has read
+/// completely, so a read that caught ffmpeg mid-rewrite can serve a valid
+/// (slightly stale) playlist instead of an empty or truncated one. A Roku
+/// player handed a broken playlist fails the level with "no valid
+/// bitrates" instead of retrying the way hls.js does — and a single-variant
+/// stream (sources at or below 720p) has no other level to fall back to.
+/// The cache is per pod (the webapp runs several replicas; each builds its
+/// own) and keyed by file path, never by request.
+static LAST_GOOD_PLAYLISTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+/// Playlist paths are one per live session (master + variants), so the cap
+/// is far beyond any real concurrency; exceeding it drops the whole cache
+/// rather than tracking access order.
+const LAST_GOOD_PLAYLISTS_MAX: usize = 256;
+
+fn last_good_playlists() -> &'static Mutex<HashMap<String, String>> {
+    LAST_GOOD_PLAYLISTS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Insertion rule for the cache, split out so it is testable without the
+/// shared static: evict everything once the cap is reached.
+fn playlist_cache_insert(cache: &mut HashMap<String, String>, path: &str, text: &str) {
+    if cache.len() >= LAST_GOOD_PLAYLISTS_MAX {
+        cache.clear();
+    }
+    cache.insert(path.to_string(), text.to_string());
+}
+
+fn playlist_cache_store(path: &str, text: &str) {
+    // A poisoned guard still holds usable data: recover rather than fail.
+    let mut cache = last_good_playlists()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    playlist_cache_insert(&mut cache, path, text);
+}
+
+fn playlist_cache_lookup(path: &str) -> Option<String> {
+    let cache = last_good_playlists()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    cache.get(path).cloned()
+}
+
+/// Reads an HLS playlist the transcode pod may still be writing. ffmpeg
+/// rewrites the whole playlist on every segment close — truncate, then
+/// write — so a reader can land inside that window and see an empty or
+/// half-written file; with a fast transcode the rewrites come every second
+/// or two, and the player's reloads are correlated with segment closes
+/// (it reloads right when it needs the next segment). A Roku player handed
+/// such a playlist fails its only level with "no valid bitrates" instead
+/// of retrying the way hls.js does.
+///
+/// Order of defense: retry the live read for up to ~200 ms (most rewrite
+/// windows are shorter); on exhaustion serve the last complete playlist
+/// this pod saw — stale by at most a segment or two, which the player
+/// recovers from on its next reload — instead of a broken file; only with
+/// no cache entry yet (the very first read of a session) serve the last
+/// raw read. A read error (the variant playlist not written yet)
+/// propagates as before.
+async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
+    let mut latest = String::new();
+    for attempt in 0..5 {
+        let bytes = tokio::fs::read(path).await?;
+        let text = String::from_utf8_lossy(&bytes).into_owned();
+        if playlist_looks_complete(&text) {
+            playlist_cache_store(path, &text);
+            return Ok(text);
+        }
+        tracing::debug!(
+            path,
+            attempt,
+            "HLS playlist read caught mid-rewrite; retrying"
+        );
+        latest = text;
+        if attempt < 4 {
+            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        }
+    }
+    if let Some(cached) = playlist_cache_lookup(path) {
+        tracing::warn!(
+            path,
+            "serving cached HLS playlist; the live file was still incomplete after retries"
+        );
+        return Ok(cached);
+    }
+    Ok(latest)
 }
 
 /// Rewrites every URI in an HLS playlist so a token-authed client can fetch
@@ -823,9 +921,8 @@ pub async fn user_playback_hls_segment(
     // cookie. Everything else — segments, and playlists for the
     // cookie-authed browser — streams unchanged.
     let (body, content_length) = if file_name.ends_with(".m3u8") && token_authed {
-        match tokio::fs::read(&file_path).await {
-            Ok(bytes) => {
-                let playlist = String::from_utf8_lossy(&bytes);
+        match read_complete_playlist(&file_path).await {
+            Ok(playlist) => {
                 let token = query.token.as_deref().unwrap_or_default();
                 let rewritten = rewrite_playlist_uris(&playlist, token);
                 let length = rewritten.len();
@@ -1142,6 +1239,61 @@ mod tests {
 
         // Blank lines and pure tags are untouched.
         assert_eq!(rewrite_playlist_uris("#EXTM3U\n\n", "t"), "#EXTM3U\n\n");
+    }
+
+    #[test]
+    fn playlist_completeness_check() {
+        // A fully written playlist: header plus a newline after the last
+        // segment line.
+        assert!(playlist_looks_complete(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4.0,\n720_seg_00001.ts\n"
+        ));
+        // Caught mid-rewrite: empty file, header without the trailing
+        // newline, a missing header, or a truncated last line.
+        assert!(!playlist_looks_complete(""));
+        assert!(!playlist_looks_complete("#EXTM3U"));
+        assert!(!playlist_looks_complete("#EXTINF:4.0,\n720_seg_00001.ts\n"));
+        assert!(!playlist_looks_complete(
+            "#EXTM3U\n#EXTINF:4.0,\n720_seg_00001.t"
+        ));
+    }
+
+    #[test]
+    fn playlist_cache_insert_and_eviction() {
+        // Local map: the eviction rule is testable without the shared
+        // static (whose entries other tests may touch).
+        let mut cache = HashMap::new();
+        playlist_cache_insert(&mut cache, "/hls/a/src.m3u8", "#EXTM3U\n");
+        assert_eq!(
+            cache.get("/hls/a/src.m3u8").map(String::as_str),
+            Some("#EXTM3U\n")
+        );
+        // Overwrite in place.
+        playlist_cache_insert(&mut cache, "/hls/a/src.m3u8", "#EXTM3U\n#EXTINF:4.0,\n");
+        assert_eq!(
+            cache.get("/hls/a/src.m3u8").map(String::as_str),
+            Some("#EXTM3U\n#EXTINF:4.0,\n")
+        );
+        // Reaching the cap drops everything, then the next insert starts
+        // fresh.
+        for i in 0..LAST_GOOD_PLAYLISTS_MAX - 1 {
+            playlist_cache_insert(&mut cache, &format!("/hls/fill{i}"), "#EXTM3U\n");
+        }
+        assert_eq!(cache.len(), LAST_GOOD_PLAYLISTS_MAX);
+        playlist_cache_insert(&mut cache, "/hls/one-too-many", "#EXTM3U\n");
+        assert_eq!(cache.len(), 1);
+        assert!(cache.contains_key("/hls/one-too-many"));
+        assert!(!cache.contains_key("/hls/a/src.m3u8"));
+    }
+
+    #[test]
+    fn playlist_cache_store_and_lookup() {
+        playlist_cache_store("/hls/static-test/src.m3u8", "#EXTM3U\n");
+        assert_eq!(
+            playlist_cache_lookup("/hls/static-test/src.m3u8").as_deref(),
+            Some("#EXTM3U\n")
+        );
+        assert_eq!(playlist_cache_lookup("/hls/static-test/missing.m3u8"), None);
     }
 
     /// A minimal ffprobe document with the given `format_name` and streams.
