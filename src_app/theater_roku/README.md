@@ -2,8 +2,11 @@
 
 A Roku SceneGraph channel for browsing a MediaKraken server and playing its
 movies on a Roku device. The channel signs in against the mkwebaxum API,
-lists a media category's titles with posters, and streams the selected title
-as HLS while mktranscode transcodes it on demand.
+lists a media category's titles with posters, opens a detail page for the
+selected title (backdrop, poster, metadata — like the web app's movie detail
+page), and streams the title as HLS while mktranscode transcodes it on
+demand. Playback resumes where the user left off and marks the movie watched
+when it runs to its end.
 
 The category layout mirrors `theater_tizen` (Movies, Music, TV, Sports,
 Live TV, Image Gallery, Games, Books, iRadio, Home Movies, 3D, Internet),
@@ -21,10 +24,14 @@ source/
   Registry.brs               # roRegistrySection helpers (server URL, session cookie)
   HttpCommon.brs             # shared HTTP helpers (server origin, JSON error text)
 components/
-  HomeScene.{xml,brs}        # single scene: login / categories / movies / playing views
+  HomeScene.{xml,brs}        # single scene: login / categories / movies / detail / playing views
   CategoryTile.{xml,brs}     # label-only category tile for the MarkupGrid
   LoginTask.{xml,brs}        # POST /api/login
   CatalogTask.{xml,brs}      # GET /api/catalog/<category>
+  MovieDetailTask.{xml,brs}  # GET /api/catalog/movie/<guid> (detail document)
+  ResumeTask.{xml,brs}       # GET /user/playback/position (saved resume point)
+  PositionTask.{xml,brs}     # periodic POST /user/playback/position while playing
+  WatchedTask.{xml,brs}      # best-effort POST /api/catalog/movie/<guid>/watched
   HlsStartTask.{xml,brs}     # POST hls/start, then polls playlist readiness
   HlsStopTask.{xml,brs}      # best-effort POST hls/stop
 images/                      # channel art (see images/README.md for required PNGs)
@@ -54,11 +61,11 @@ next screen is sign-in.
 
 ## Remote control
 
-| Key    | Login view        | Categories       | Movies            | Playing              |
-|--------|-------------------|------------------|-------------------|----------------------|
-| OK     | open sign-in      | open category    | play title        | (handled by player)  |
-| `*`    | —                 | server settings  | server settings   | system overlay       |
-| Back   | exit channel      | exit channel     | back to categories| stop and go back     |
+| Key    | Login view        | Categories       | Movies            | Detail             | Playing              |
+|--------|-------------------|------------------|-------------------|--------------------|----------------------|
+| OK     | open sign-in      | open category    | open details      | play title         | (handled by player)  |
+| `*`    | —                 | server settings  | server settings   | —                  | system overlay       |
+| Back   | exit channel      | exit channel     | back to categories| back to movies     | stop and go back     |
 
 Sign-in is two keyboard dialogs (username, then a masked password with
 "Sign in" / "Sign in + remember" / "Cancel" buttons), then a `LoginTask`.
@@ -134,6 +141,29 @@ v1 supports only `movie`; any other category answers 404 JSON.
 URL the client resolves against its configured server base (or the
 `/static/image/Movie-icon.png` placeholder). One page covers up to 1000
 titles; the grid virtualizes.
+
+### `GET /api/catalog/movie/<guid>`
+
+The detail document of one catalog item, for the detail page (same session
+auth): title, tagline, year, plot, runtime, rating, genres, top-billed cast,
+and the `poster`/`backdrop` image paths. The image paths follow the catalog's
+convention (server-relative against the `/metadata` mount); `backdrop` is
+empty when the movie has none, and the client keeps the placeholder icon /
+hidden backdrop in that case.
+
+### `POST /api/catalog/movie/<guid>/watched`
+
+Fired when a playback runs to its end: the server marks the movie watched
+for the session user (preserving the other status flags) and resets its
+resume position, so a rewatch starts over.
+
+### `GET|POST /user/playback/position`
+
+The resume position for the session user. The channel GETs the saved
+position before playback starts (best effort, 3 s timeout — a failure just
+starts from the beginning) and POSTs the current position every 15 s while
+playing, so the next start resumes. Both take `media=<guid>`; the write also
+takes `position=<seconds>`.
 
 ### `POST /user/playback/hls/start?media=<guid>`
 

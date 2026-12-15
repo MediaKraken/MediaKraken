@@ -855,6 +855,145 @@ pub async fn user_playback_hls_stop(
     (StatusCode::OK, Json(json!({"ok": publish_ok}))).into_response()
 }
 
+/// Query of the resume-position endpoints: the media guid plus, for the
+/// write, the position in seconds.
+#[derive(Debug, Deserialize)]
+pub struct PlaybackPositionQuery {
+    /// media guid (`mm_media_guid`) of the file being played
+    media: Option<uuid::Uuid>,
+    /// resume position in seconds (write only)
+    position: Option<i64>,
+}
+
+/// Sanity cap for a reported position (seven days in seconds), so a bogus
+/// client value cannot become the stored resume point.
+const PLAYBACK_POSITION_MAX_SECONDS: i64 = 604_800;
+
+/// `GET /user/playback/position?media=<guid>`: the resume position
+/// (seconds) saved for the session user, 0 when nothing was reported yet.
+/// The web player and the Roku channel fetch this when playback starts and
+/// seek back to where the user left off.
+pub async fn user_playback_position_read(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Query(query): Query<PlaybackPositionQuery>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::GET],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Not authorized"})),
+        )
+            .into_response();
+    }
+    let Some(media_guid) = query.media else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Missing media guid"})),
+        )
+            .into_response();
+    };
+    match mk_lib_database::database_media::mk_lib_database_media::
+        mk_lib_database_media_position_read(
+            &state.sqlx_pool_ro,
+            current_user.id,
+            media_guid,
+        )
+        .await
+    {
+        Ok(position) => (
+            StatusCode::OK,
+            Json(json!({"ok": true, "position": position.unwrap_or(0)})),
+        )
+            .into_response(),
+        Err(error) => {
+            tracing::error!(%error, guid = ?media_guid, "playback position read failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "Unable to read the position"})),
+            )
+                .into_response()
+        }
+    }
+}
+
+/// `POST /user/playback/position?media=<guid>&position=<seconds>`: saves
+/// the resume position. Beacon-friendly (query params, empty body) like
+/// the hls/stop beacon: the web player reports periodically and on
+/// pagehide, the Roku channel reports from its position task. A completed
+/// playback resets the position through the mark-watched endpoint, so
+/// near-end values mid-playback are normal.
+pub async fn user_playback_position_write(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Query(query): Query<PlaybackPositionQuery>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"error": "Not authorized"})),
+        )
+            .into_response();
+    }
+    let Some(media_guid) = query.media else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Missing media guid"})),
+        )
+            .into_response();
+    };
+    let Some(position) = query.position else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Missing position"})),
+        )
+            .into_response();
+    };
+    if !(0..=PLAYBACK_POSITION_MAX_SECONDS).contains(&position) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Position out of range"})),
+        )
+            .into_response();
+    }
+    match mk_lib_database::database_media::mk_lib_database_media::
+        mk_lib_database_media_position_write(
+            &state.sqlx_pool_rw,
+            current_user.id,
+            media_guid,
+            position,
+        )
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true}))).into_response(),
+        Err(error) => {
+            tracing::error!(%error, guid = ?media_guid, "playback position write failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": "Unable to save the position"})),
+            )
+                .into_response()
+        }
+    }
+}
+
 /// Serves one playlist or segment of an HLS session from the shared
 /// working volume. No Range support: hls.js fetches both whole.
 pub async fn user_playback_hls_segment(

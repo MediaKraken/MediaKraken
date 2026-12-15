@@ -62,6 +62,7 @@ pub mod admin {
     pub mod bp_logging;
     pub mod bp_media_requests;
     pub mod bp_monitoring;
+    pub mod bp_performance;
     pub mod bp_reports;
     pub mod bp_s3;
     pub mod bp_server_links;
@@ -172,6 +173,14 @@ pub struct AppState {
     /// Lifetime (seconds) of issued HLS playback tokens; see
     /// `load_hls_token_ttl_secs`.
     pub hls_token_ttl_secs: i64,
+    /// Superuser pool for the admin performance page
+    /// (POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN, the CNPG superuser in
+    /// the cluster deployment): `pg_stat_statements_reset()` requires
+    /// superuser and `pg_stat_activity` hides other roles' backends from a
+    /// non-superuser. `None` when the admin credentials are unset (local
+    /// development); the performance page then falls back to the
+    /// application pools.
+    pub sqlx_pool_admin: Option<PgPool>,
 }
 
 // Our state type must implement this trait. That is how the config
@@ -582,6 +591,40 @@ async fn main() {
     {
         eprintln!("Database version check failed: {e}");
     }
+    // Superuser pool for the admin performance page: the stats reset
+    // function requires superuser and pg_stat_activity only shows a
+    // non-superuser the backends of its own role. The cluster deployment
+    // injects POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN (the CNPG
+    // superuser); when they are unset (local development) the page falls
+    // back to the application pools. Lazy pool, so a missing or
+    // unreachable admin database does not block startup.
+    let sqlx_pool_admin = match (
+        std::env::var("POSTGRES_USER_ADMIN"),
+        std::env::var("POSTGRES_PASSWORD_ADMIN"),
+    ) {
+        (Ok(admin_user), Ok(admin_pass)) => {
+            match mk_lib_database::mk_lib_database::mk_lib_database_open_pool_as(
+                4,
+                120,
+                &admin_user,
+                &admin_pass,
+            )
+            .await
+            {
+                Ok((admin_pool_rw, _admin_pool_ro)) => Some(admin_pool_rw),
+                Err(e) => {
+                    tracing::warn!(%e, "failed to open admin database pool; the performance page falls back to the application pools");
+                    None
+                }
+            }
+        }
+        _ => {
+            tracing::warn!(
+                "POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN not set; the performance page falls back to the application pools"
+            );
+            None
+        }
+    };
 
     // Session config with security flags.
     // - secure_cookies: sent only over HTTPS (nginx ingress handles TLS).
@@ -630,6 +673,7 @@ async fn main() {
         register_limiter: register_limiter.clone(),
         hls_token_key: load_hls_token_key(),
         hls_token_ttl_secs: load_hls_token_ttl_secs(),
+        sqlx_pool_admin,
     };
 
     // Gzip compressible text responses (HTML/CSS/JS/JSON/SVG/playlists)
@@ -665,6 +709,19 @@ async fn main() {
         .route_with_tsr(
             "/api/catalog/{category}",
             get(api::bp_api_catalog::api_catalog),
+        )
+        // Movie detail document for the Roku detail page (one catalog item
+        // by its media guid). Registered next to the catalog; the extra
+        // path segment keeps it distinct from /api/catalog/{category}.
+        .route_with_tsr(
+            "/api/catalog/movie/{guid}",
+            get(api::bp_api_catalog::api_catalog_movie_detail),
+        )
+        // Mark-watched call for the Roku channel: fired when a playback
+        // runs to its end, keyed by the media guid the catalog hands out.
+        .route_with_tsr(
+            "/api/catalog/movie/{guid}/watched",
+            post(api::bp_api_catalog::api_catalog_movie_watched),
         )
         .route_with_tsr("/admin", get(admin::bp_home::admin_home))
         .route_with_tsr("/admin/backup/{page}", get(admin::bp_backup::admin_backup))
@@ -710,6 +767,20 @@ async fn main() {
         .route_with_tsr(
             "/admin/monitoring",
             get(admin::bp_monitoring::admin_monitoring),
+        )
+        // Admin performance page: live pg_stat_activity statements plus the
+        // pg_stat_statements slowest-query table with its reset button.
+        .route_with_tsr(
+            "/admin/performance",
+            get(admin::bp_performance::admin_performance),
+        )
+        // POST, not GET: resetting the stats mutates state, and the
+        // same-origin CSRF middleware only inspects state-changing methods.
+        // The page triggers it via a plain form post; the handler redirects
+        // back to /admin/performance.
+        .route_with_tsr(
+            "/admin/performance/reset",
+            post(admin::bp_performance::admin_performance_reset),
         )
         .route_with_tsr(
             "/admin/library",
@@ -1055,6 +1126,17 @@ async fn main() {
         .route_with_tsr(
             "/user/playback/hls/stop",
             post(user_playback::bp_video::user_playback_hls_stop),
+        )
+        // Resume positions: the web player and the Roku channel read the
+        // saved position when playback starts and report progress during
+        // playback (the write is beacon-friendly, query params only). One
+        // route_with_tsr for both methods: calling it twice for the same
+        // path would register the trailing-slash redirect route twice and
+        // panic on the MethodRouter merge.
+        .route_with_tsr(
+            "/user/playback/position",
+            get(user_playback::bp_video::user_playback_position_read)
+                .post(user_playback::bp_video::user_playback_position_write),
         )
         .route_with_tsr(
             "/user/playback/hls/{media_guid}/{selection}/{file_name}",

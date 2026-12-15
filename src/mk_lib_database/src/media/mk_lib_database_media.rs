@@ -714,3 +714,54 @@ pub async fn mk_lib_database_media_guid_blake3_by_path(
     .fetch_optional(sqlx_pool)
     .await
 }
+
+/// The saved resume position (seconds) for one user and media file, or
+/// None when nothing was reported yet. The web and Roku players report
+/// positions periodically during playback (and on stop) and read this to
+/// seek back to where the user left off.
+pub async fn mk_lib_database_media_position_read(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+    media_guid: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        r#"select mm_media_timestamp
+           from mm_media_user_status
+           where mm_media_user_id = $1
+             and mm_media_guid = $2"#,
+    )
+    .bind(user_id)
+    .bind(media_guid)
+    .fetch_optional(sqlx_pool)
+    .await?;
+    Ok(row.map(|row| row.0))
+}
+
+/// Save the resume position (seconds) for one user and media file, upserting
+/// against the unique (user, media) index added at version 95. Callers
+/// validate the position range; a completed playback resets the position to
+/// 0 (see [`crate::database_metadata::mk_lib_database_metadata_movie::mk_lib_database_metadata_movie_mark_watched`]),
+/// so near-end values mid-playback are normal.
+pub async fn mk_lib_database_media_position_write(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+    media_guid: Uuid,
+    position: i64,
+) -> Result<(), sqlx::Error> {
+    let new_guid = Uuid::now_v7();
+    sqlx::query(
+        r#"insert into mm_media_user_status
+               (mm_media_user_status_guid, mm_media_guid, mm_media_timestamp,
+                mm_media_user_id)
+           values ($1, $2, $3, $4)
+           on conflict (mm_media_user_id, mm_media_guid)
+           do update set mm_media_timestamp = EXCLUDED.mm_media_timestamp"#,
+    )
+    .bind(new_guid)
+    .bind(media_guid)
+    .bind(position)
+    .bind(user_id)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(())
+}

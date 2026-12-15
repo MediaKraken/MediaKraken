@@ -245,16 +245,119 @@ pub async fn user_metadata_person(
     }
 }
 
+/// The two status endpoints the credit cards post to, by media type (the
+/// same endpoints the search result cards use).
+const MOVIE_STATUS_ENDPOINT: &str = "/user/user_metadata_movie_status";
+const TV_STATUS_ENDPOINT: &str = "/user/user_metadata_tv_status";
+
 /// One "As seen in" credit card: a local movie/TV metadata row the person
 /// is credited on, paired with the role from their TMDB combined credits.
 /// Credits without a local metadata row are skipped — the section renders
 /// local metadata cards only.
+///
+/// `guid`/`status_endpoint`/`status` drive the card's
+/// favorite/watched/good/bad/trash toggles: the flags are the current
+/// user's for the card's title (the all-false document when there is no
+/// status row yet) and the toggles post the whole document to the endpoint,
+/// the same contract as the search result cards.
 struct AsSeenCreditCard {
     detail_url: String,
     name: String,
     date: String,
     role: String,
     poster: Option<String>,
+    guid: String,
+    status_endpoint: &'static str,
+    status: serde_json::Value,
+}
+
+/// The all-false status document used for cards whose title the user has
+/// no status row for yet — the same shape the status endpoints store.
+fn default_card_status_json() -> serde_json::Value {
+    serde_json::json!({
+        "favorite": false,
+        "watched": false,
+        "good": false,
+        "bad": false,
+        "trash": false,
+    })
+}
+
+/// The current user's status flags for a batch of movie metadata guids, in
+/// one set-based query against the unique (user, movie) index. Titles
+/// without a status row are absent from the map (the caller seeds the
+/// all-false document); a failed query degrades to an empty map so the
+/// cards render with all-false toggles rather than failing the whole page.
+async fn fetch_movie_status_map(
+    pool: &PgPool,
+    user_id: i64,
+    guids: &[uuid::Uuid],
+) -> HashMap<uuid::Uuid, serde_json::Value> {
+    let mut status = HashMap::new();
+    if guids.is_empty() {
+        return status;
+    }
+    let rows: Result<Vec<(uuid::Uuid, Option<serde_json::Value>)>, sqlx::Error> = sqlx::query_as(
+        r#"SELECT mm_status_type_movie, mm_status_user_json
+             FROM mm_metadata_user_status
+            WHERE mm_status_user_id = $1
+              AND mm_status_type_movie = ANY($2)"#,
+    )
+    .bind(user_id)
+    .bind(guids)
+    .fetch_all(pool)
+    .await;
+    match rows {
+        Ok(rows) => {
+            for (guid, row_status) in rows {
+                status.insert(guid, row_status.unwrap_or_else(default_card_status_json));
+            }
+        }
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                "person credit movie status fetch failed; rendering cards without status"
+            );
+        }
+    }
+    status
+}
+
+/// TV-show twin of [`fetch_movie_status_map`], keyed by
+/// `mm_status_type_tvshow` and served by the unique (user, tvshow) index.
+async fn fetch_tv_status_map(
+    pool: &PgPool,
+    user_id: i64,
+    guids: &[uuid::Uuid],
+) -> HashMap<uuid::Uuid, serde_json::Value> {
+    let mut status = HashMap::new();
+    if guids.is_empty() {
+        return status;
+    }
+    let rows: Result<Vec<(uuid::Uuid, Option<serde_json::Value>)>, sqlx::Error> = sqlx::query_as(
+        r#"SELECT mm_status_type_tvshow, mm_status_user_json
+             FROM mm_metadata_user_status
+            WHERE mm_status_user_id = $1
+              AND mm_status_type_tvshow = ANY($2)"#,
+    )
+    .bind(user_id)
+    .bind(guids)
+    .fetch_all(pool)
+    .await;
+    match rows {
+        Ok(rows) => {
+            for (guid, row_status) in rows {
+                status.insert(guid, row_status.unwrap_or_else(default_card_status_json));
+            }
+        }
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                "person credit tv status fetch failed; rendering cards without status"
+            );
+        }
+    }
+    status
 }
 
 /// Cast or crew entries from a TMDB person blob's `combined_credits` (the
@@ -307,10 +410,13 @@ fn collect_credit_entries(
 /// Resolve a person's TMDB combined credits to local metadata cards, split
 /// into cast and crew. One batched query per table against the media_id
 /// btree indexes; entries are deduped per (media_type, id) and sorted
-/// newest-first, then by name.
+/// newest-first, then by name. The cards additionally carry the current
+/// user's status flags (two batched queries, movies and TV) for their
+/// favorite/watched/good/bad/trash toggles.
 async fn resolve_as_seen_credits(
     pool: &PgPool,
     blob: &serde_json::Value,
+    user_id: i64,
 ) -> (Vec<AsSeenCreditCard>, Vec<AsSeenCreditCard>) {
     let cast_entries = collect_credit_entries(blob, "cast", "character");
     let crew_entries = collect_credit_entries(blob, "crew", "job");
@@ -372,6 +478,14 @@ async fn resolve_as_seen_credits(
         }
     }
 
+    // The current user's status flags for every locally resolved title, in
+    // two set-based queries; cards whose title has no status row yet get
+    // the all-false document (same contract as the search result cards).
+    let movie_guids: Vec<uuid::Uuid> = local_movies.values().map(|(guid, _, _)| *guid).collect();
+    let tv_guids: Vec<uuid::Uuid> = local_tv.values().map(|(guid, _, _)| *guid).collect();
+    let movie_status = fetch_movie_status_map(pool, user_id, &movie_guids).await;
+    let tv_status = fetch_tv_status_map(pool, user_id, &tv_guids).await;
+
     let build = |entries: &[(String, i32, String, String)]| -> Vec<AsSeenCreditCard> {
         let mut seen: HashSet<(String, i32)> = HashSet::new();
         let mut cards: Vec<AsSeenCreditCard> = Vec::new();
@@ -387,7 +501,14 @@ async fn resolve_as_seen_credits(
             let Some((guid, name, poster)) = local else {
                 continue;
             };
-            let detail_url = if media_type == "movie" {
+            let is_movie = media_type == "movie";
+            let status = if is_movie {
+                movie_status.get(guid).cloned()
+            } else {
+                tv_status.get(guid).cloned()
+            }
+            .unwrap_or_else(default_card_status_json);
+            let detail_url = if is_movie {
                 format!("/user/metadata/movie_detail/{guid}")
             } else {
                 format!("/user/metadata/tv_detail/{guid}")
@@ -398,6 +519,13 @@ async fn resolve_as_seen_credits(
                 date: date.clone(),
                 role: role.clone(),
                 poster: poster.clone(),
+                guid: guid.to_string(),
+                status_endpoint: if is_movie {
+                    MOVIE_STATUS_ENDPOINT
+                } else {
+                    TV_STATUS_ENDPOINT
+                },
+                status,
             });
         }
         // Filmography order: newest first (empty dates last), then by name.
@@ -457,9 +585,12 @@ pub async fn user_metadata_person_detail(
                     &row.person_name,
                     &photo_path,
                 );
-                let (as_seen_cast, as_seen_crew) =
-                    resolve_as_seen_credits(&state.sqlx_pool_ro, &row.mm_metadata_person_meta_json)
-                        .await;
+                let (as_seen_cast, as_seen_crew) = resolve_as_seen_credits(
+                    &state.sqlx_pool_ro,
+                    &row.mm_metadata_person_meta_json,
+                    current_user.id,
+                )
+                .await;
                 (template_data, as_seen_cast, as_seen_crew)
             }
             Ok(None) => {

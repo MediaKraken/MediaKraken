@@ -94,6 +94,7 @@
                 if (this.state === 'starting' || this.state === 'loading') return;
                 this.state = 'starting';
                 this.message = '';
+                this.positionReset = false;
                 try {
                     const response = await fetch('/user/playback/hls/start?media={{ guid }}{{ track_query }}', { method: 'POST' });
                     const payload = await response.json();
@@ -107,9 +108,12 @@
                     // first segment — so wait for both to exist before
                     // handing the player a source.
                     await this.waitForPlaylists();
+                    // Resume: start from the saved position (0 when nothing
+                    // was reported yet or the fetch fails).
+                    const startPosition = await this.fetchStartPosition();
                     const player = document.getElementById('video_player');
-                    this.onEnded = () => this.stopTranscode();
-                    this.onPlaying = () => { this.state = 'playing'; };
+                    this.onEnded = () => { this.stopTranscode(); this.stopPositionReporting(true); };
+                    this.onPlaying = () => { this.state = 'playing'; this.startPositionReporting(); };
                     this.onError = () => {
                         if (this.state === 'loading' || this.state === 'starting' || this.state === 'ready') {
                             this.state = 'error';
@@ -122,7 +126,7 @@
                     player.addEventListener('ended', this.onEnded);
                     player.addEventListener('playing', this.onPlaying);
                     player.addEventListener('error', this.onError);
-                    player.source = { src: '{{ source }}', engine: { hlsJs: { startPosition: 0 } } };
+                    player.source = { src: '{{ source }}', engine: { hlsJs: { startPosition: startPosition } } };
                     this.state = 'loading';
                     // Nothing calls play() on its own: the hls.js tech only
                     // auto-starts with an autoplay attribute, which the
@@ -206,9 +210,51 @@
                 if (this.stopped) return;
                 this.stopped = true;
                 navigator.sendBeacon('/user/playback/hls/stop?media={{ guid }}{{ track_query }}');
+            },
+
+            // Resume + position reporting. Progress beacons every 15 seconds
+            // (query-param POSTs, no body, like the stop beacon); a natural
+            // end resets the stored position to 0 and stops reporting so a
+            // later pagehide cannot re-send the end-of-stream position.
+            positionTimer: null,
+            positionReset: false,
+            async fetchStartPosition() {
+                try {
+                    const response = await fetch('/user/playback/position?media={{ guid }}', { cache: 'no-store' });
+                    if (!response.ok) return 0;
+                    const payload = await response.json();
+                    if (payload.ok !== true) return 0;
+                    return Number(payload.position) || 0;
+                } catch {
+                    return 0;
+                }
+            },
+            startPositionReporting() {
+                if (this.positionTimer !== null) return;
+                this.positionTimer = setInterval(() => this.reportPositionNow(), 15000);
+            },
+            reportPositionNow() {
+                if (this.positionReset) return;
+                const player = document.getElementById('video_player');
+                const position = Math.floor(player.currentTime || 0);
+                if (position > 0) {
+                    navigator.sendBeacon('/user/playback/position?media={{ guid }}&position=' + position);
+                }
+            },
+            stopPositionReporting(resetPosition) {
+                if (this.positionTimer !== null) {
+                    clearInterval(this.positionTimer);
+                    this.positionTimer = null;
+                }
+                if (resetPosition) {
+                    this.positionReset = true;
+                    navigator.sendBeacon('/user/playback/position?media={{ guid }}&position=0');
+                    return;
+                }
+                this.reportPositionNow();
             }
         }"
-        x-init="() => window.addEventListener('pagehide', () => stopTranscode())">
+        x-init="() => window.addEventListener('pagehide', () => { stopTranscode(); stopPositionReporting(false); })">
         <hlsjs-video id="video_player" controls playsinline preload="auto" aria-label="Video player"></hlsjs-video>
         <template x-if="state !== 'playing'">
             <div class="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-zinc-950/80 px-6 text-center">
@@ -258,5 +304,54 @@
 <script type="module" src="/static/videojs/media/hlsjs-video.js"></script>
 {% else %}
 <script type="module" src="/static/videojs/video.js"></script>
+{% if let Some(guid) = media_guid %}
+<script>
+    // Resume + position reporting for the direct-mode player: seek to the
+    // saved position when metadata loads (when it is meaningful and not at
+    // the very end), report progress every 15 seconds, reset the position
+    // on a natural end, and beacon the last position on pagehide. Same
+    // endpoints as the hls mode's Alpine component.
+    (() => {
+        const mediaGuid = '{{ guid }}';
+        const video = document.querySelector('#video_player video');
+        if (!video) return;
+        const positionUrl = (position) =>
+            '/user/playback/position?media=' + mediaGuid + '&position=' + Math.floor(position);
+        let savedPosition = 0;
+        fetch('/user/playback/position?media=' + mediaGuid, { cache: 'no-store' })
+            .then((response) => (response.ok ? response.json() : null))
+            .then((payload) => {
+                if (payload && payload.ok === true) savedPosition = Number(payload.position) || 0;
+            })
+            .catch(() => {});
+        video.addEventListener('loadedmetadata', () => {
+            // A near-end resume would just finish immediately, so start
+            // over there; the server resets the position on completion.
+            if (
+                savedPosition > 0 &&
+                Number.isFinite(video.duration) &&
+                savedPosition < video.duration * 0.95
+            ) {
+                video.currentTime = savedPosition;
+            }
+        });
+        let positionReset = false;
+        const reportPosition = (position) => {
+            if (positionReset) return;
+            navigator.sendBeacon(positionUrl(position));
+        };
+        setInterval(() => {
+            if (!video.paused && video.currentTime > 0) reportPosition(video.currentTime);
+        }, 15000);
+        window.addEventListener('pagehide', () => {
+            if (!video.paused && video.currentTime > 0) reportPosition(video.currentTime);
+        });
+        video.addEventListener('ended', () => {
+            positionReset = true;
+            navigator.sendBeacon(positionUrl(0));
+        });
+    })();
+</script>
+{% endif %}
 {% endif %}
 {% endblock %}

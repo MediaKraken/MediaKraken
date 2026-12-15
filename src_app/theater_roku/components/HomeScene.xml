@@ -84,6 +84,78 @@
                 drawFocusFeedback="true" />
         </Group>
 
+        <!-- Detail view: metadata for the selected title. OK on a grid
+             poster opens this instead of starting playback right away;
+             playback starts from the Play button here. -->
+        <Group id="detailGroup" visible="false">
+            <Poster
+                id="detailBackdrop"
+                translation="[0, 0]"
+                width="1920"
+                height="1080"
+                loadWidth="1920"
+                loadHeight="1080"
+                visible="false" />
+            <!-- Scrim so the text stays readable over the backdrop. -->
+            <Rectangle color="0xA0000000" width="1920" height="1080" />
+            <Poster
+                id="detailPoster"
+                translation="[120, 190]"
+                width="300"
+                height="450"
+                loadWidth="300"
+                loadHeight="450" />
+            <Label
+                id="detailTitle"
+                translation="[480, 190]"
+                width="1320"
+                wrap="true"
+                numLines="2"
+                font="font:LargeBoldSystemFont" />
+            <Label
+                id="detailMeta"
+                translation="[480, 300]"
+                width="1320"
+                wrap="true"
+                numLines="1"
+                color="0x9aa3acff"
+                font="font:MediumSystemFont" />
+            <Label
+                id="detailTagline"
+                translation="[480, 355]"
+                width="1320"
+                wrap="true"
+                numLines="1"
+                color="0xc9d2dcff"
+                font="font:MediumSystemFont"
+                visible="false" />
+            <Label
+                id="detailSynopsis"
+                translation="[480, 415]"
+                width="1320"
+                height="290"
+                wrap="true"
+                color="0xc9d2dcff"
+                font="font:SmallSystemFont" />
+            <Label
+                id="detailCast"
+                translation="[480, 730]"
+                width="1320"
+                height="60"
+                wrap="true"
+                color="0x9aa3acff"
+                font="font:SmallSystemFont" />
+            <Button
+                id="detailPlay"
+                text="Play"
+                translation="[480, 830]" />
+            <Label
+                id="detailStatus"
+                translation="[120, 1000]"
+                color="0xc9d2dcff"
+                font="font:SmallSystemFont" />
+        </Group>
+
         <!-- Playback view: full-screen video plus the start-up overlay. -->
         <Group id="playerGroup" visible="false">
             <Video

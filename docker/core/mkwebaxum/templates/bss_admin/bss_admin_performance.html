@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+{% include "bss_include_header.html" %}
+
+<body class="bg-gray-100 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 transition-colors duration-300">
+
+<div class="flex min-h-screen flex-col">
+  {% include "bss_user/bss_user_include_menu.html" %}
+
+  <div class="flex flex-1">
+    {% include "bss_admin/bss_admin_include_menu.html" %}
+
+    <!-- Main content -->
+    <main class="flex-1 p-6">
+
+      <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow">
+
+        <!-- Header -->
+        <div class="border-b border-zinc-200 dark:border-zinc-800 p-4 space-y-1">
+          <h1 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+            Performance
+          </h1>
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">
+            PostgreSQL query performance. Reload the page to refresh the live views.
+          </p>
+        </div>
+
+        <!-- Currently running statements -->
+        <div class="p-6">
+          <h2 class="text-lg font-semibold mb-3 text-zinc-900 dark:text-zinc-100">
+            Currently Running Statements
+          </h2>
+
+          {% if let Some(error) = template_running_error %}
+          <p class="text-sm text-red-600 dark:text-red-400 mb-3">
+            <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>
+            {{ error }}
+          </p>
+          {% else %}
+          <div class="overflow-x-auto">
+            <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+              <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                  <th class="px-3 py-2">PID</th>
+                  <th class="px-3 py-2">User</th>
+                  <th class="px-3 py-2">Application</th>
+                  <th class="px-3 py-2">Wait Event</th>
+                  <th class="px-3 py-2 text-right">Runtime</th>
+                  <th class="px-3 py-2">Query</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {% for row in template_running %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800 align-top">
+                  <td class="px-3 py-2 font-mono text-xs">{{ row.pid }}</td>
+                  <td class="px-3 py-2">{{ row.user }}</td>
+                  <td class="px-3 py-2">{{ row.application }}</td>
+                  <td class="px-3 py-2 font-mono text-xs">{{ row.wait }}</td>
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.runtime }}</td>
+                  <td class="px-3 py-2 font-mono text-xs break-all max-w-2xl">{{ row.query }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if template_running.is_empty() %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">No statements are currently running.</p>
+          {% endif %}
+          {% endif %}
+        </div>
+
+        <!-- Slowest queries (pg_stat_statements) -->
+        <div class="p-6 border-t border-zinc-200 dark:border-zinc-800">
+          <div class="flex items-center justify-between mb-3">
+            <h2 class="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+              Top 50 Slowest Queries
+            </h2>
+            {% if template_statements_extension %}
+            <form method="post" action="/admin/performance/reset"
+                  @submit="if (!confirm('Reset all pg_stat_statements counters?')) $event.preventDefault()">
+              <button type="submit"
+                      class="rounded-md border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 px-3 py-1.5 text-sm font-medium text-zinc-700 dark:text-zinc-200 shadow-sm hover:bg-zinc-50 dark:hover:bg-zinc-700 transition-colors">
+                Reset Statistics
+              </button>
+            </form>
+            {% endif %}
+          </div>
+
+          {% if !template_statements_extension %}
+          <p class="text-sm text-amber-700 dark:text-amber-400">
+            <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>
+            The pg_stat_statements extension is not installed in this database. The CNPG
+            cluster preloads it; the mkinit admin setup creates the extension on its next
+            run.
+          </p>
+          {% else %}
+          {% if let Some(error) = template_slow_error %}
+          <p class="text-sm text-red-600 dark:text-red-400 mb-3">
+            <span class="mr-1 inline-flex align-middle">{% include "icons/alert_triangle.svg" %}</span>
+            {{ error }}
+          </p>
+          {% else %}
+          <p class="text-xs text-zinc-500 dark:text-zinc-400 mb-3">
+            Ordered by mean execution time for the current database &mdash; every schema
+            (public, musicbrainz, mediakraken, ...) is included. Times are milliseconds;
+            statistics are per PostgreSQL instance (this view reads the cluster writer).
+          </p>
+          <div class="overflow-x-auto">
+            <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
+              <thead class="bg-zinc-50 dark:bg-zinc-800">
+                <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
+                  <th class="px-3 py-2 text-right">Calls</th>
+                  <th class="px-3 py-2 text-right">Mean (ms)</th>
+                  <th class="px-3 py-2 text-right">Total (ms)</th>
+                  <th class="px-3 py-2 text-right">Max (ms)</th>
+                  <th class="px-3 py-2 text-right">Rows</th>
+                  <th class="px-3 py-2">Query</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                {% for row in template_slow %}
+                <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800 align-top">
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.calls }}</td>
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.mean_exec_time }}</td>
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.total_exec_time }}</td>
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.max_exec_time }}</td>
+                  <td class="px-3 py-2 text-right font-mono text-xs">{{ row.rows }}</td>
+                  <td class="px-3 py-2 font-mono text-xs break-all max-w-2xl">{{ row.query }}</td>
+                </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+          {% if template_slow.is_empty() %}
+          <p class="text-sm text-zinc-500 dark:text-zinc-400">
+            No statements recorded yet (the stats were reset or the pool is idle).
+          </p>
+          {% endif %}
+          {% endif %}
+          {% endif %}
+        </div>
+
+      </section>
+
+    </main>
+  </div>
+
+  {% include "bss_public/bss_public_footer.html" %}
+</div>
+
+</body>
+</html>

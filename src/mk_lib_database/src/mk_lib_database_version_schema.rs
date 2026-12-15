@@ -1606,6 +1606,42 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 94).await?;
     }
 
+    if version_no < 95 {
+        // Resume playback: mm_media_user_status (created unused at version
+        // 85) gains the per-user key the resume position needs and the
+        // unique (user, media) index the upsert conflicts on. The table
+        // has no readers or writers in the codebase yet, so the dedupe
+        // below only trims whatever stray rows an experiment left behind:
+        // the newest position per (user, media) survives.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"ALTER TABLE mm_media_user_status
+                   ADD COLUMN IF NOT EXISTS mm_media_user_id bigint NOT NULL DEFAULT 0;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"DELETE FROM mm_media_user_status
+                WHERE mm_media_user_status_guid NOT IN (
+                    SELECT DISTINCT ON (mm_media_user_id, mm_media_guid)
+                           mm_media_user_status_guid
+                      FROM mm_media_user_status
+                     ORDER BY mm_media_user_id, mm_media_guid,
+                              mm_media_timestamp DESC
+                );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_media_user_status_user_media_unique
+                   ON mm_media_user_status (mm_media_user_id, mm_media_guid);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 95).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)
@@ -1648,5 +1684,13 @@ pub async fn mk_lib_database_version_schema_admin_setup(
     )
     .execute(sqlx_pool)
     .await?;
+    // pg_stat_statements backs the admin performance page's slowest-query
+    // table. The CNPG cluster preloads it (shared_preload_libraries); this
+    // installs the extension so every deployment has the stats view. The
+    // control file pins the schema to pg_catalog, which the page's
+    // pg_catalog.pg_stat_statements reference matches.
+    sqlx::query(r#"CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA pg_catalog;"#)
+        .execute(sqlx_pool)
+        .await?;
     Ok(())
 }

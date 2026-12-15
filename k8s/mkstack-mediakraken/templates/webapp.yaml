@@ -58,6 +58,16 @@ spec:
                 secretKeyRef:
                   name: db-password
                   key: password
+            - name: POSTGRES_USER_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: db-password-admin
+                  key: username
+            - name: POSTGRES_PASSWORD_ADMIN
+              valueFrom:
+                secretKeyRef:
+                  name: db-password-admin
+                  key: password
             - name: DEBUG
               valueFrom:
                 secretKeyRef:

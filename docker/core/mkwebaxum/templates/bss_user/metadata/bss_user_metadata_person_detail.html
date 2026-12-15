@@ -14,6 +14,8 @@
     as_seen_cast / as_seen_crew: Vec<AsSeenCreditCard>
       Local movie/TV metadata cards the person is credited on (resolved
       from their TMDB combined_credits); cast section first, then crew.
+      Each card carries the current user's status flags and the media-type
+      status endpoint its favorite/watched/good/bad/trash toggles post to.
     page_title: Option<String>
 #}
 
@@ -184,6 +186,35 @@
             toggle(stateName) {
                 this[stateName] = !this[stateName]
             }
+        }
+    }
+
+    // Status toggles for the "As seen in" credit cards: flip the flag and
+    // persist the whole document, debounced, to the card's media-type
+    // status endpoint (movies and TV shows have separate endpoints). Same
+    // contract as the search result cards' `searchStatusCard` (defined in
+    // bss_user_media_search.html).
+    function creditStatusCard(initial) {
+        return {
+            ...initial,
+            toggle(key) {
+                this[key] = !this[key];
+                this.save();
+            },
+            save: Alpine.debounce(function () {
+                fetch(this.endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        guid: this.guid,
+                        favorite: this.favorite,
+                        watched: this.watched,
+                        good: this.good,
+                        bad: this.bad,
+                        trash: this.trash
+                    })
+                })
+            }, 400)
         }
     }
 </script>

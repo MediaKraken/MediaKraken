@@ -403,8 +403,8 @@ pub async fn mk_lib_database_metadata_movie_detail_by_guid(
         r#"select mm_metadata_movie_guid, mm_metadata_movie_name,
              mm_metadata_movie_name_alt,
              mm_metadata_movie_json->>'release_date' as mm_date,
-             mm_metadata_movie_localimage_json->>'Poster' as mm_poster,
-            mm_metadata_movie_localimage_json->>'Backdrop' as mm_backrop,
+             coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as mm_poster,
+            coalesce(mm_metadata_movie_localimage_json->>'Backdrop', '') as mm_backrop,
              'unavailable' as mm_availibility,
              (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
              mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
@@ -451,6 +451,72 @@ pub async fn mk_lib_database_metadata_movie_status(
     .execute(sqlx_pool)
     .await?;
     Ok(())
+}
+
+/// Mark the movie behind a media guid watched for a user, preserving the
+/// other status flags. One statement merges `watched: true` into the
+/// user's existing status document (seeding the all-false document when
+/// there is none yet) and upserts it against the unique (user, movie)
+/// index — the Roku channel calls this when a playback runs to its end.
+/// The same transaction resets the user's resume position for the media
+/// to 0, so a rewatch starts over instead of resuming at the end.
+/// Returns false when the media guid has no linked movie metadata, so
+/// there is nothing to mark.
+pub async fn mk_lib_database_metadata_movie_mark_watched(
+    sqlx_pool: &sqlx::PgPool,
+    media_guid: Uuid,
+    user_id: i64,
+) -> Result<bool, sqlx::Error> {
+    let new_guid = uuid::Uuid::now_v7();
+    let mut transaction = sqlx_pool.begin().await?;
+    let result = sqlx::query(
+        r#"WITH target AS (
+               SELECT mm_metadata_movie.mm_metadata_movie_guid AS metadata_guid
+                 FROM mm_media
+                 JOIN mm_metadata_movie
+                   ON mm_media_metadata_guid = mm_metadata_movie_guid
+                WHERE mm_media_guid = $2
+                LIMIT 1
+            ),
+            merged AS (
+               SELECT t.metadata_guid,
+                      jsonb_set(
+                          COALESCE(s.mm_status_user_json,
+                                   '{"favorite": false, "watched": false, "good": false,
+                                     "bad": false, "trash": false}'::jsonb),
+                          '{watched}', 'true'::jsonb) AS status_json
+                 FROM target t
+                 LEFT JOIN mm_metadata_user_status s
+                   ON s.mm_status_user_id = $1
+                  AND s.mm_status_type_movie = t.metadata_guid
+            )
+            INSERT INTO mm_metadata_user_status
+                  (mm_status_guid, mm_status_user_id, mm_status_user_json,
+                   mm_status_type_movie)
+            SELECT $3, $1, status_json, metadata_guid
+              FROM merged
+            ON CONFLICT (mm_status_user_id, mm_status_type_movie)
+            DO UPDATE SET mm_status_user_json = EXCLUDED.mm_status_user_json"#,
+    )
+    .bind(user_id)
+    .bind(media_guid)
+    .bind(new_guid)
+    .execute(&mut *transaction)
+    .await?;
+    // Reset the resume position: a finished movie starts over on rewatch
+    // instead of resuming at (or past) the end.
+    sqlx::query(
+        r#"UPDATE mm_media_user_status
+              SET mm_media_timestamp = 0
+            WHERE mm_media_user_id = $1
+              AND mm_media_guid = $2"#,
+    )
+    .bind(user_id)
+    .bind(media_guid)
+    .execute(&mut *transaction)
+    .await?;
+    transaction.commit().await?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Read in movie metadata via a media guid.

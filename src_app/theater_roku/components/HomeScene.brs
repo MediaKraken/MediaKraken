@@ -1,13 +1,16 @@
-' HomeScene: the single scene of the channel, with four view states:
-' "login", "categories", "movies" and "playing". Roku guidance is one
-' roSGScreen + one Scene with child view Groups (ifSGScreen has no
+' HomeScene: the single scene of the channel, with five view states:
+' "login", "categories", "movies", "detail" and "playing". Roku guidance is
+' one roSGScreen + one Scene with child view Groups (ifSGScreen has no
 ' closeScene, and multiple Scene instances leak), so sign-in is a view
 ' state here rather than a separate scene.
 '
 ' Flow: no session cookie -> login view (username dialog, password dialog,
 ' LoginTask). With a cookie -> categories grid -> movie grid (CatalogTask)
-' -> playback (HlsStartTask + Video node, HLS). Any 401 clears the cookie
-' and returns to the login view.
+' -> detail view (MovieDetailTask, like the web app's movie detail page)
+' -> playback (ResumeTask position fetch + HlsStartTask + Video node, HLS;
+' PositionTask reports progress so the next start resumes, and a playback
+' that runs to its end marks the movie watched via WatchedTask). Any 401
+' clears the cookie and returns to the login view.
 sub init()
     ' Static category list mirroring theater_tizen's layout. Only "movie"
     ' has a server endpoint in v1; the other tiles explain themselves.
@@ -37,6 +40,16 @@ sub init()
     m.movTitle = m.top.findNode("movTitle")
     m.movStatus = m.top.findNode("movStatus")
     m.moviesGrid = m.top.findNode("moviesGrid")
+    m.detailGroup = m.top.findNode("detailGroup")
+    m.detailBackdrop = m.top.findNode("detailBackdrop")
+    m.detailPoster = m.top.findNode("detailPoster")
+    m.detailTitle = m.top.findNode("detailTitle")
+    m.detailMeta = m.top.findNode("detailMeta")
+    m.detailTagline = m.top.findNode("detailTagline")
+    m.detailSynopsis = m.top.findNode("detailSynopsis")
+    m.detailCast = m.top.findNode("detailCast")
+    m.detailPlay = m.top.findNode("detailPlay")
+    m.detailStatus = m.top.findNode("detailStatus")
     m.playerGroup = m.top.findNode("playerGroup")
     m.player = m.top.findNode("player")
     m.playbackBusy = m.top.findNode("playbackBusy")
@@ -45,12 +58,14 @@ sub init()
     m.categoriesGrid.content = buildCategoryContent()
     m.categoriesGrid.observeField("itemSelected", "onCategorySelected")
     m.moviesGrid.observeField("itemSelected", "onMovieSelected")
+    m.detailPlay.observeField("itemSelected", "onDetailPlay")
     m.player.observeField("state", "onPlayerState")
 
     m.view = ""
     m.cookie = MK_GetSessionCookie()
     m.currentCategory = invalid
     m.movieItems = []
+    m.detailGuid = ""
     m.playingGuid = ""
     m.pendingDeepLink = ""
 
@@ -80,8 +95,19 @@ sub init()
 
     m.loginTask = invalid
     m.catalogTask = invalid
+    m.detailTask = invalid
     m.hlsStartTask = invalid
     m.hlsStopTask = invalid
+    m.watchedTask = invalid
+    m.resumeTask = invalid
+    m.positionTask = invalid
+    ' Resume state: the saved position fetched before playback starts and
+    ' the seek it arms (applied by onPlayerState once the player plays).
+    m.resumePosition = 0
+    m.pendingSeekPosition = 0
+    ' Positions at or below this are ignored on resume (a few seconds in
+    ' is not worth seeking for).
+    m.resumeMinSeconds = 30
 
     m.top.observeField("deepLinkContentId", "onDeepLink")
 
@@ -119,6 +145,7 @@ sub showLogin()
     m.loginGroup.visible = true
     m.categoriesGroup.visible = false
     m.moviesGroup.visible = false
+    m.detailGroup.visible = false
     m.playerGroup.visible = false
     m.loginHint.text = "Sign in to " + MK_GetServerOrigin()
     m.loginStatus.text = "Press OK to sign in. Press * to change the server."
@@ -129,6 +156,7 @@ sub showCategories()
     m.loginGroup.visible = false
     m.categoriesGroup.visible = true
     m.moviesGroup.visible = false
+    m.detailGroup.visible = false
     m.playerGroup.visible = false
     m.catServer.text = "Server: " + MK_GetServerUrl()
     m.catStatus.text = "OK: open    *: server settings    Back: exit"
@@ -140,6 +168,7 @@ sub showMovies()
     m.loginGroup.visible = false
     m.categoriesGroup.visible = false
     m.moviesGroup.visible = true
+    m.detailGroup.visible = false
     m.playerGroup.visible = false
     if m.currentCategory <> invalid then m.movTitle.text = m.currentCategory.title
     m.moviesGrid.setFocus(true)
@@ -150,6 +179,7 @@ sub showPlaying()
     m.loginGroup.visible = false
     m.categoriesGroup.visible = false
     m.moviesGroup.visible = false
+    m.detailGroup.visible = false
     m.playerGroup.visible = true
     m.playbackBusy.visible = true
     m.playbackLabel.text = "Starting playback..."
@@ -246,7 +276,141 @@ sub onCatalogResult()
     count = m.movieItems.Count()
     noun = "titles"
     if count = 1 then noun = "title"
-    m.movStatus.text = count.toStr() + " " + noun + "    OK: play    Back: categories"
+    m.movStatus.text = count.toStr() + " " + noun + "    OK: details    Back: categories"
+end sub
+
+' --------------------------------------------------------------- detail ---
+
+' OK on a grid title opens the detail view (like the web app's movie detail
+' page) instead of starting playback right away; playback starts from the
+' detail view's Play button (onDetailPlay).
+sub showMovieDetail(guid as string)
+    m.detailGuid = guid
+    m.view = "detail"
+    m.loginGroup.visible = false
+    m.categoriesGroup.visible = false
+    m.moviesGroup.visible = false
+    m.detailGroup.visible = true
+    m.playerGroup.visible = false
+    ' Reset the fields so a previous title's data never shows while this
+    ' one loads; the poster falls back to the placeholder icon until the
+    ' detail document arrives.
+    m.detailTitle.text = ""
+    m.detailMeta.text = ""
+    m.detailTagline.text = ""
+    m.detailTagline.visible = false
+    m.detailSynopsis.text = ""
+    m.detailCast.text = ""
+    m.detailBackdrop.visible = false
+    m.detailPoster.HDPosterUrl = MK_GetServerOrigin() + "/static/image/Movie-icon.png"
+    m.detailStatus.text = "Loading details..."
+    m.detailPlay.setFocus(true)
+    runDetailTask(guid)
+end sub
+
+sub runDetailTask(guid as string)
+    ' Ignore re-entry for the same title while a fetch is in flight. A fetch
+    ' for another title is superseded: its result is dropped by the guid
+    ' check in onDetailResult (the running task keeps itself alive through
+    ' its own thread, so replacing the reference is safe).
+    if m.detailTask <> invalid and m.detailTask.state = "run" and m.detailTask.mediaGuid = guid then return
+    task = CreateObject("roSGNode", "MovieDetailTask")
+    task.serverUrl = MK_GetServerUrl()
+    task.cookie = m.cookie
+    task.mediaGuid = guid
+    task.observeField("result", "onDetailResult")
+    m.detailTask = task
+    task.control = "RUN"
+end sub
+
+sub onDetailResult()
+    task = m.detailTask
+    if task = invalid then return
+    result = task.result
+    if result = invalid then return
+    ' Drop results of a fetch the user has navigated away from (or that a
+    ' newer fetch superseded).
+    if m.view <> "detail" or result.guid <> m.detailGuid then return
+    m.detailTask = invalid
+    ' Diagnostics (telnet 8085): the exact fetch outcome and, below, the
+    ' image URLs the detail document produced — a 404 here means the
+    ' mkwebapp detail endpoint is not deployed, an ok=false with 500 means
+    ' the detail query failed for this title.
+    print("MK-DBG: detail result ok=" + result.ok.toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
+
+    if not result.ok
+        if result.code = 401 or result.code = 403
+            showErrorDialog("Sign-in required", "Your session has expired. Please sign in again.", "relogin")
+        else
+            showErrorDialog("Could not load details", result.detail, "dismiss")
+        end if
+        ' Keep the view usable after the dialog: Back still works, and OK
+        ' still plays (the guid came from the grid, not the fetch).
+        m.detailStatus.text = "OK: play    Back: movies"
+        return
+    end if
+
+    movie = result.movie
+    title = ""
+    if movie.DoesExist("title") and type(movie.title) = "roString" then title = movie.title
+    m.detailTitle.text = title
+
+    ' Meta line: year, runtime, rating and genres, joined with separators.
+    parts = []
+    if movie.DoesExist("year") and type(movie.year) = "roString" and movie.year <> "" then parts.push(movie.year)
+    if movie.DoesExist("runtime") and type(movie.runtime) <> "roInvalid" and movie.runtime > 0 then parts.push(movie.runtime.toStr() + " min")
+    if movie.DoesExist("rating") and movie.rating <> invalid then parts.push("Rating " + movie.rating.toStr())
+    if movie.DoesExist("genres") and type(movie.genres) = "roArray" and movie.genres.Count() > 0 then
+        genreNames = []
+        for each genre in movie.genres
+            if type(genre) = "roString" and genre <> "" then genreNames.push(genre)
+        end for
+        if genreNames.Count() > 0 then parts.push(genreNames.join(", "))
+    end if
+    m.detailMeta.text = parts.join("   |   ")
+
+    tagline = ""
+    if movie.DoesExist("tagline") and type(movie.tagline) = "roString" then tagline = movie.tagline
+    m.detailTagline.text = tagline
+    m.detailTagline.visible = tagline <> ""
+
+    plot = ""
+    if movie.DoesExist("plot") and type(movie.plot) = "roString" then plot = movie.plot
+    m.detailSynopsis.text = plot
+
+    castNames = []
+    if movie.DoesExist("cast") and type(movie.cast) = "roArray" then
+        for each member in movie.cast
+            if type(member) = "roAssociativeArray" and member.DoesExist("name") and type(member.name) = "roString" and member.name <> "" then
+                castNames.push(member.name)
+            end if
+        end for
+    end if
+    if castNames.Count() > 0 then m.detailCast.text = "Cast: " + castNames.join(", ")
+
+    posterUrl = ""
+    if movie.DoesExist("poster") and type(movie.poster) = "roString" and movie.poster <> "" then
+        posterUrl = MK_GetServerOrigin() + movie.poster
+        m.detailPoster.HDPosterUrl = posterUrl
+    end if
+    backdropUrl = ""
+    if movie.DoesExist("backdrop") and type(movie.backdrop) = "roString" and movie.backdrop <> "" then
+        backdropUrl = MK_GetServerOrigin() + movie.backdrop
+        m.detailBackdrop.HDPosterUrl = backdropUrl
+        m.detailBackdrop.visible = true
+    end if
+    ' Diagnostics (telnet 8085): empty strings mean the document carried no
+    ' image for this title (the poster stays on the placeholder icon and
+    ' the backdrop stays hidden).
+    print("MK-DBG: detail images poster=" + posterUrl + " backdrop=" + backdropUrl)
+
+    m.detailStatus.text = "OK: play    Back: movies"
+end sub
+
+sub onDetailPlay()
+    print("MK-DBG: detail play guid=" + m.detailGuid)
+    if m.detailGuid = "" then return
+    startPlayback(m.detailGuid)
 end sub
 
 ' ------------------------------------------------------------- playback ---
@@ -256,12 +420,50 @@ sub onMovieSelected()
     if index < 0 or index >= m.movieItems.Count() then return
     entry = m.movieItems[index]
     if entry.guid = "" then return
-    startPlayback(entry.guid)
+    showMovieDetail(entry.guid)
 end sub
 
 sub startPlayback(guid as string)
     m.playingGuid = guid
+    m.resumePosition = 0
+    m.pendingSeekPosition = 0
     showPlaying()
+    ' Fetch the saved resume position first (best effort, short timeout):
+    ' the transcode start follows in onResumeResult so the player can seek
+    ' to the saved position before the first frames.
+    runResumeTask(guid)
+end sub
+
+sub runResumeTask(guid as string)
+    task = CreateObject("roSGNode", "ResumeTask")
+    task.serverUrl = MK_GetServerUrl()
+    task.cookie = m.cookie
+    task.mediaGuid = guid
+    task.observeField("result", "onResumeResult")
+    m.resumeTask = task
+    task.control = "RUN"
+end sub
+
+sub onResumeResult()
+    task = m.resumeTask
+    if task = invalid then return
+    result = task.result
+    if result = invalid then return
+    ' Drop a stale result: the user left playback while the fetch ran, or
+    ' a newer playback superseded this one.
+    if m.playingGuid = "" or result.guid <> m.playingGuid then return
+    m.resumeTask = invalid
+    ' Diagnostics (telnet 8085): this result gates the transcode start — if
+    ' it never prints, the position fetch never answered and playback is
+    ' stuck on the start-up overlay.
+    print("MK-DBG: resume result ok=" + result.ok.toStr() + " position=" + result.position.toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
+    if result.ok and result.position > m.resumeMinSeconds
+        m.resumePosition = result.position
+    end if
+    startHlsPlayback(m.playingGuid)
+end sub
+
+sub startHlsPlayback(guid as string)
     task = CreateObject("roSGNode", "HlsStartTask")
     task.serverUrl = MK_GetServerUrl()
     task.cookie = m.cookie
@@ -269,6 +471,29 @@ sub startPlayback(guid as string)
     task.observeField("result", "onHlsStartResult")
     m.hlsStartTask = task
     task.control = "RUN"
+    ' Start the position reporter alongside the transcode start: it stays
+    ' quiet until the player actually plays and exits when the player stops
+    ' or finishes (PositionTask checks every second, so a task orphaned by
+    ' a back-to-back playback is dead before the next one starts).
+    runPositionTask(guid)
+end sub
+
+sub runPositionTask(guid as string)
+    task = CreateObject("roSGNode", "PositionTask")
+    task.serverUrl = MK_GetServerUrl()
+    task.cookie = m.cookie
+    task.mediaGuid = guid
+    task.player = m.player
+    task.intervalMs = 15000
+    task.observeField("result", "onPositionResult")
+    m.positionTask = task
+    task.control = "RUN"
+end sub
+
+sub onPositionResult()
+    ' Best effort: the result is not actionable; dropping the reference lets
+    ' the task node be released.
+    m.positionTask = invalid
 end sub
 
 sub onHlsStartResult()
@@ -292,6 +517,10 @@ sub onHlsStartResult()
         node = CreateObject("roSGNode", "ContentNode")
         node.url = MK_GetServerOrigin() + result.playlistUrl
         node.streamformat = "hls"
+        ' Arm the resume seek: onPlayerState applies it once the player
+        ' actually reaches "playing" (seeking before the first frames is
+        ' unreliable on HLS).
+        if m.resumePosition > 0 then m.pendingSeekPosition = m.resumePosition
         m.player.content = node
         m.player.control = "play"
         m.player.setFocus(true)
@@ -313,7 +542,17 @@ end sub
 sub onPlayerState()
     state = m.player.state
     print("MK-DBG: player state=" + state)
+    if state = "playing" and m.pendingSeekPosition > 0
+        ' Resume: jump to the saved position now that the player plays.
+        print("MK-DBG: resume seek to " + m.pendingSeekPosition.toStr())
+        m.player.seek = m.pendingSeekPosition
+        m.pendingSeekPosition = 0
+    end if
     if state = "finished"
+        ' The stream ran to its end: mark the movie watched for this user
+        ' (fire-and-forget, like the transcode stop). Manual Back and error
+        ' exits go through finishPlayback without marking.
+        markWatched(m.playingGuid)
         finishPlayback()
     else if state = "error"
         code = m.player.errorCode
@@ -349,6 +588,26 @@ sub onHlsStopResult()
     ' Best effort: the result is not actionable; dropping the reference lets
     ' the task node be released.
     m.hlsStopTask = invalid
+end sub
+
+' Fire-and-forget "mark watched" call for a movie whose playback ran to its
+' end (the channel's 100%-viewed rule). Best effort like the transcode stop:
+' a failed call only leaves the watched flag unset.
+sub markWatched(guid as string)
+    if guid = "" then return
+    task = CreateObject("roSGNode", "WatchedTask")
+    task.serverUrl = MK_GetServerUrl()
+    task.cookie = m.cookie
+    task.mediaGuid = guid
+    task.observeField("result", "onWatchedResult")
+    m.watchedTask = task
+    task.control = "RUN"
+end sub
+
+sub onWatchedResult()
+    ' Best effort: the result is not actionable; dropping the reference lets
+    ' the task node be released.
+    m.watchedTask = invalid
 end sub
 
 ' --------------------------------------------------------------- login ---
@@ -590,6 +849,9 @@ sub onErrorClosed()
     m.errorDialog = invalid
     ' The login-retry/relogin hand-off already ran in onErrorButton; this
     ' only fires from the auto-close (or a Back/Home dismissal).
+    ' A dismissed dialog can leave the scene holding focus; put it back on
+    ' the detail view's Play button so OK still plays the title.
+    if m.view = "detail" then m.detailPlay.setFocus(true)
 end sub
 
 sub showServerDialog()
@@ -673,9 +935,24 @@ function onKeyEvent(key as string, press as boolean) as boolean
             showLoginUserDialog()
             return true
         end if
+        if m.view = "detail"
+            ' Play the title. The Play button's itemSelected observer is
+            ' the primary path, but handling OK here as well guarantees the
+            ' press plays even when the button does not hold focus (a
+            ' dismissed error dialog can leave the scene holding focus). A
+            ' key consumed by the button never reaches this handler and a
+            ' key consumed here never reaches the button, so playback
+            ' starts exactly once either way.
+            onDetailPlay()
+            return true
+        end if
         return false
     end if
     if key = "back"
+        if m.view = "detail"
+            showMovies()
+            return true
+        end if
         if m.view = "movies"
             showCategories()
             return true

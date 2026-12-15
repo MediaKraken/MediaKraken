@@ -18,10 +18,10 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_database = { version = "0.0.344", registry = "kellnr" }
-mk_lib_hash = { version = "0.0.307", registry = "kellnr" }
-mk_lib_network = { version = "0.0.306", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.309", registry = "kellnr" }
+mk_lib_database = { version = "0.0.349", registry = "kellnr" }
+mk_lib_hash = { version = "0.0.310", registry = "kellnr" }
+mk_lib_network = { version = "0.0.309", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.312", registry = "kellnr" }
 
 reqwest = { version = "0.13.4", default-features = false, features = [
     "json",

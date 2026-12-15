@@ -1,12 +1,16 @@
 {#
   One "As seen in" credit card (person detail page). Expects `credit` from
   the enclosing loop: AsSeenCreditCard { guid, detail_url, name, date,
-  role, poster }. Styled after the TV metadata list cards; poster paths are
-  local (served under /metadata) and fall back to the missing-poster icon.
+  role, poster, status_endpoint, status }. Styled after the TV metadata
+  list cards; poster paths are local (served under /metadata) and fall back
+  to the missing-poster icon. The toggle row below the link posts the
+  card title's status flags to `status_endpoint` (the search result cards'
+  contract); the `creditStatusCard` component is defined on the person
+  detail page.
 #}
 <li
-    class="group relative overflow-hidden rounded-xl border border-transparent bg-white shadow-sm transition-all duration-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
-    <a href="{{ credit.detail_url }}" class="block h-full">
+    class="group relative flex flex-col overflow-hidden rounded-xl border border-transparent bg-white shadow-sm transition-all duration-300 hover:shadow-md dark:border-zinc-800 dark:bg-zinc-900">
+    <a href="{{ credit.detail_url }}" class="block">
         <div
             class="relative aspect-[2/3] overflow-hidden rounded-t-xl bg-zinc-200 dark:bg-zinc-800">
             {% if let Some(img) = credit.poster %}{% if !img.is_empty() %}
@@ -37,4 +41,40 @@
             {% endif %}
         </div>
     </a>
+    <div class="mt-auto flex items-center gap-1 border-t border-zinc-100 px-3 py-2 dark:border-zinc-800"
+        x-data="creditStatusCard({
+            guid: '{{ credit.guid }}',
+            endpoint: '{{ credit.status_endpoint }}',
+            favorite: {{ credit.status["favorite"] }},
+            watched: {{ credit.status["watched"] }},
+            good: {{ credit.status["good"] }},
+            bad: {{ credit.status["bad"] }},
+            trash: {{ credit.status["trash"] }}
+        })">
+        <button @click="toggle('favorite')" aria-label="Toggle favorite for {{ credit.name }}"
+            class="transition-transform active:scale-125"
+            :class="favorite ? 'text-red-500' : 'text-zinc-400 hover:text-red-400'">
+            {% include "icons/heart.svg" %}
+        </button>
+        <button @click="toggle('watched')" aria-label="Toggle watched for {{ credit.name }}"
+            class="transition-transform active:scale-125"
+            :class="watched ? 'text-green-500' : 'text-zinc-400 hover:text-green-400'">
+            {% include "icons/check.svg" %}
+        </button>
+        <button @click="toggle('good')" aria-label="Mark good for {{ credit.name }}"
+            class="transition-transform active:scale-125"
+            :class="good ? 'text-blue-500' : 'text-zinc-400 hover:text-blue-400'">
+            {% include "icons/thumb_up.svg" %}
+        </button>
+        <button @click="toggle('bad')" aria-label="Mark bad for {{ credit.name }}"
+            class="transition-transform active:scale-125"
+            :class="bad ? 'text-yellow-500' : 'text-zinc-400 hover:text-yellow-400'">
+            {% include "icons/thumb_down.svg" %}
+        </button>
+        <button @click="toggle('trash')" aria-label="Toggle trash for {{ credit.name }}"
+            class="transition-transform active:scale-125"
+            :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
+            {% include "icons/trash.svg" %}
+        </button>
+    </div>
 </li>

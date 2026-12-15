@@ -13,13 +13,9 @@ mkwebaxum
     metadata tv list - allow filter by genres
     cctv page, show up to 9 onvif camera streams in a grid pattern
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
-    add submenu for monitoring called performance
-        this will show the top 50 slowest queries via pg_stat_statements
-            have button to reset the stats
-        will also show currently running statments section
 
 theater_roku
-    instead of immediately playng movie...show a detail page like the webapp does
+    what happened to the movie detail page.....it went back to immediate playback on movie selection
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views
