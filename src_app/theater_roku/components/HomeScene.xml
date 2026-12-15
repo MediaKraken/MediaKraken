@@ -86,7 +86,8 @@
 
         <!-- Detail view: metadata for the selected title. OK on a grid
              poster opens this instead of starting playback right away;
-             playback starts from the Play button here. -->
+             playback starts from an OK press here (handled by the scene's
+             onKeyEvent — the Play button is a visual cue). -->
         <Group id="detailGroup" visible="false">
             <Poster
                 id="detailBackdrop"

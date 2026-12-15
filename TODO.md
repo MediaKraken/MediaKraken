@@ -15,7 +15,7 @@ mkwebaxum
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
 
 theater_roku
-    what happened to the movie detail page.....it went back to immediate playback on movie selection
+    it seems like the play button is going back a page?  as navigation takes me to a different movie detail page
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

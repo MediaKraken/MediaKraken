@@ -1630,9 +1630,9 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_common"
-version = "0.0.307"
+version = "0.0.308"
 source = "sparse+http://mkdevkellnrapi.mediakraken.media:8000/api/v1/crates/"
-checksum = "746627644bfd7578dc1d3474396f8bc0e53a5649fdbbe36990eea21480b1044e"
+checksum = "ec11624b9d1020481447bae7113aa4c311d535b8fab0606da0fbab0b99ab2db1"
 dependencies = [
  "bytesize",
  "chrono",
@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_database"
-version = "0.0.349"
+version = "0.0.350"
 dependencies = [
  "anyhow",
  "async-trait",

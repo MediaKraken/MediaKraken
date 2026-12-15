@@ -28,7 +28,10 @@
 //! k8s/environment/config/cloudnative.yml) and the mkinit admin setup
 //! creates the extension. When it is missing the page still renders the
 //! running-statements section and shows a banner where the stats table
-//! would be.
+//! would be. The view and the reset function are referenced through the
+//! extension's schema as recorded in `pg_extension` (mkinit installs it
+//! into pg_catalog; a hand-created one stays wherever its CREATE
+//! EXTENSION ran, which the hardcoded schema would miss).
 //!
 //! `POST /admin/performance/reset` calls `pg_stat_statements_reset()`
 //! (resets the whole cluster-wide stats file, the standard behaviour) and
@@ -184,6 +187,24 @@ async fn fetch_running_statements(
         .collect())
 }
 
+/// The schema the pg_stat_statements extension is installed in, resolved
+/// from the catalogs. The view (and the reset function) live wherever the
+/// extension's CREATE EXTENSION ran: the mkinit admin setup installs it
+/// into pg_catalog, but an extension created by hand or by an older setup
+/// stays in its original schema, and CREATE EXTENSION IF NOT EXISTS does
+/// not move it — a hardcoded pg_catalog reference fails on exactly that.
+/// None when the extension is not installed.
+async fn pg_stat_statements_schema(pool: &PgPool) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        r#"SELECT n.nspname
+             FROM pg_extension e
+             JOIN pg_namespace n ON n.oid = e.extnamespace
+            WHERE e.extname = 'pg_stat_statements'"#,
+    )
+    .fetch_optional(pool)
+    .await
+}
+
 /// The 50 highest average-execution-time statements of the current
 /// database. `pg_stat_statements` tracks the whole database regardless of
 /// schema, so queries against every schema (public, musicbrainz,
@@ -191,21 +212,30 @@ async fn fetch_running_statements(
 /// called once the extension check has passed; a failure here (e.g. a
 /// half-installed extension) degrades to the section's error note.
 async fn fetch_slow_queries(pool: &PgPool) -> Result<Vec<TemplateSlowQuery>, sqlx::Error> {
-    let rows = sqlx::query_as(
+    let Some(schema) = pg_stat_statements_schema(pool).await? else {
+        return Ok(Vec::new());
+    };
+    // The schema name is an identifier from the system catalogs (never
+    // client input); doubling embedded quotes makes it safe to embed.
+    // Identifiers cannot be bind parameters, so this is the one place the
+    // SQL is assembled at runtime.
+    let schema = schema.replace('"', "\"\"");
+    let sql = format!(
         r#"SELECT query,
                   calls,
                   COALESCE(mean_exec_time, 0)::float8 AS mean_exec_time,
                   COALESCE(total_exec_time, 0)::float8 AS total_exec_time,
                   COALESCE(max_exec_time, 0)::float8 AS max_exec_time,
                   rows
-             FROM pg_catalog.pg_stat_statements
+             FROM "{schema}".pg_stat_statements
             WHERE dbid = (SELECT oid FROM pg_database WHERE datname = current_database())
             ORDER BY mean_exec_time DESC
             LIMIT $1"#,
-    )
-    .bind(SLOW_QUERY_LIMIT)
-    .fetch_all(pool)
-    .await?;
+    );
+    let rows = sqlx::query_as::<_, TemplateSlowQuery>(sqlx::AssertSqlSafe(sql.as_str()))
+        .bind(SLOW_QUERY_LIMIT)
+        .fetch_all(pool)
+        .await?;
     Ok(rows)
 }
 
@@ -303,7 +333,19 @@ pub async fn admin_performance_reset(
     {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
-    if let Err(error) = sqlx::query(r#"SELECT pg_stat_statements_reset()"#)
+    // Same schema resolution as the stats table: the reset function lives
+    // in the extension's schema, which is not necessarily on the
+    // connection's search_path. An unresolvable schema (or a missing
+    // extension) falls back to the unqualified call, which fails the same
+    // way it always did: logged, and the redirect still happens.
+    let reset_sql = match pg_stat_statements_schema(reset_pool(&state)).await {
+        Ok(Some(schema)) => {
+            let schema = schema.replace('"', "\"\"");
+            format!("SELECT \"{schema}\".pg_stat_statements_reset()")
+        }
+        _ => "SELECT pg_stat_statements_reset()".to_string(),
+    };
+    if let Err(error) = sqlx::query(sqlx::AssertSqlSafe(reset_sql.as_str()))
         .execute(reset_pool(&state))
         .await
     {

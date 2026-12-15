@@ -1686,10 +1686,17 @@ pub async fn mk_lib_database_version_schema_admin_setup(
     .await?;
     // pg_stat_statements backs the admin performance page's slowest-query
     // table. The CNPG cluster preloads it (shared_preload_libraries); this
-    // installs the extension so every deployment has the stats view. The
-    // control file pins the schema to pg_catalog, which the page's
-    // pg_catalog.pg_stat_statements reference matches.
+    // installs the extension so every deployment has the stats view.
     sqlx::query(r#"CREATE EXTENSION IF NOT EXISTS pg_stat_statements WITH SCHEMA pg_catalog;"#)
+        .execute(sqlx_pool)
+        .await?;
+    // The extension is relocatable (the control file says so): one created
+    // by an older setup or by hand stays in whatever schema its CREATE
+    // EXTENSION ran in, and IF NOT EXISTS does not move it. Move it to
+    // pg_catalog so the schema is stable across deployments (a no-op when
+    // it is already there); the performance page resolves the schema from
+    // pg_extension either way.
+    sqlx::query(r#"ALTER EXTENSION pg_stat_statements SET SCHEMA pg_catalog;"#)
         .execute(sqlx_pool)
         .await?;
     Ok(())

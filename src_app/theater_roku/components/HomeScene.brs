@@ -66,6 +66,12 @@ sub init()
     m.currentCategory = invalid
     m.movieItems = []
     m.detailGuid = ""
+    ' Set when showMovieDetail opens; marks the OK key press that opened the
+    ' detail view so the scene's OK handler (see onKeyEvent) does not read
+    ' that same press as "play" — the grid fires itemSelected before the key
+    ' event bubbles up here, so the press reaches both. Consumed once by the
+    ' OK handler (or reset by showMovies if it never bubbles).
+    m.detailJustOpened = false
     m.playingGuid = ""
     m.pendingDeepLink = ""
 
@@ -134,7 +140,7 @@ sub init()
     ' prints land in the debug console (telnet 8085), never on screen.
     ' The build stamp shows at launch which channel zip is installed, so a
     ' sideload that did not take cannot be mistaken for a fixed build.
-    print("MK-DBG: channel build=player-diagnostics")
+    print("MK-DBG: channel build=detail-grid-focus")
     print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
@@ -170,6 +176,9 @@ sub showMovies()
     m.moviesGroup.visible = true
     m.detailGroup.visible = false
     m.playerGroup.visible = false
+    ' Leaving the detail view: drop any unconsumed "just opened" marker so
+    ' the next open starts clean.
+    m.detailJustOpened = false
     if m.currentCategory <> invalid then m.movTitle.text = m.currentCategory.title
     m.moviesGrid.setFocus(true)
 end sub
@@ -286,6 +295,10 @@ end sub
 ' detail view's Play button (onDetailPlay).
 sub showMovieDetail(guid as string)
     m.detailGuid = guid
+    ' Marks this open so the OK press that triggered it (still bubbling up
+    ' to onKeyEvent — the grid's itemSelected ran before it got here) is
+    ' consumed there instead of starting playback immediately.
+    m.detailJustOpened = true
     m.view = "detail"
     m.loginGroup.visible = false
     m.categoriesGroup.visible = false
@@ -302,9 +315,17 @@ sub showMovieDetail(guid as string)
     m.detailSynopsis.text = ""
     m.detailCast.text = ""
     m.detailBackdrop.visible = false
-    m.detailPoster.HDPosterUrl = MK_GetServerOrigin() + "/static/image/Movie-icon.png"
+    ' Poster nodes take the image URL in "uri" — HDPosterUrl is a ContentNode
+    ' field (the grids use it) and does not exist on roPoster (the firmware
+    ' warns "nonexistent field" and the image never loads).
+    m.detailPoster.uri = MK_GetServerOrigin() + "/static/image/Movie-icon.png"
     m.detailStatus.text = "Loading details..."
-    m.detailPlay.setFocus(true)
+    ' Keep focus on the scene so onKeyEvent sees every key: the Play button
+    ' swallows the OK keydown without firing itemSelected on current
+    ' firmware, while the scene-level OK handler (see onKeyEvent) is the
+    ' same pattern the login view uses successfully. The button stays a
+    ' visual cue; its itemSelected observer remains as a secondary path.
+    m.top.setFocus(true)
     runDetailTask(guid)
 end sub
 
@@ -388,15 +409,17 @@ sub onDetailResult()
     end if
     if castNames.Count() > 0 then m.detailCast.text = "Cast: " + castNames.join(", ")
 
+    ' "uri", not HDPosterUrl: HDPosterUrl is a ContentNode field and does
+    ' not exist on roPoster (setting it warns and the image never loads).
     posterUrl = ""
     if movie.DoesExist("poster") and type(movie.poster) = "roString" and movie.poster <> "" then
         posterUrl = MK_GetServerOrigin() + movie.poster
-        m.detailPoster.HDPosterUrl = posterUrl
+        m.detailPoster.uri = posterUrl
     end if
     backdropUrl = ""
     if movie.DoesExist("backdrop") and type(movie.backdrop) = "roString" and movie.backdrop <> "" then
         backdropUrl = MK_GetServerOrigin() + movie.backdrop
-        m.detailBackdrop.HDPosterUrl = backdropUrl
+        m.detailBackdrop.uri = backdropUrl
         m.detailBackdrop.visible = true
     end if
     ' Diagnostics (telnet 8085): empty strings mean the document carried no
@@ -416,6 +439,21 @@ end sub
 ' ------------------------------------------------------------- playback ---
 
 sub onMovieSelected()
+    ' Hiding a group does not clear the focus its nodes hold: the hidden
+    ' movie grid keeps focus behind the detail view, and PosterGrid fires
+    ' itemSelected for OK presses there too (without consuming the key —
+    ' the same press also bubbles up to the scene's onKeyEvent). Route
+    ' those presses to playback instead of re-opening the detail view for
+    ' whatever title the grid happens to highlight (D-pad presses move that
+    ' hidden highlight, which is how "play" used to jump to a different
+    ' movie). Whichever of the two OK paths runs first moves the view to
+    ' "playing" before the other sees the press, so playback starts exactly
+    ' once.
+    if m.view = "detail"
+        onDetailPlay()
+        return
+    end if
+    if m.view <> "movies" then return
     index = m.moviesGrid.itemSelected
     if index < 0 or index >= m.movieItems.Count() then return
     entry = m.movieItems[index]
@@ -849,9 +887,9 @@ sub onErrorClosed()
     m.errorDialog = invalid
     ' The login-retry/relogin hand-off already ran in onErrorButton; this
     ' only fires from the auto-close (or a Back/Home dismissal).
-    ' A dismissed dialog can leave the scene holding focus; put it back on
-    ' the detail view's Play button so OK still plays the title.
-    if m.view = "detail" then m.detailPlay.setFocus(true)
+    ' A dismissed dialog can leave focus stranded; put it back on the scene
+    ' so the detail view's OK handler (see onKeyEvent) still plays the title.
+    if m.view = "detail" then m.top.setFocus(true)
 end sub
 
 sub showServerDialog()
@@ -936,13 +974,21 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if m.view = "detail"
-            ' Play the title. The Play button's itemSelected observer is
-            ' the primary path, but handling OK here as well guarantees the
-            ' press plays even when the button does not hold focus (a
-            ' dismissed error dialog can leave the scene holding focus). A
-            ' key consumed by the button never reaches this handler and a
-            ' key consumed here never reaches the button, so playback
+            ' Primary play path: the detail view keeps focus on the scene
+            ' (the Play button swallows the OK keydown without firing
+            ' itemSelected on current firmware), so this handler sees every
+            ' OK press. The grid's itemSelected (which opened this view)
+            ' runs before this key event bubbles up here, so the press that
+            ' opened the detail view would otherwise be read as "play" and
+            ' the page would never be seen: consume that first press, every
+            ' later OK plays. The button's itemSelected observer remains as
+            ' a secondary path on firmware that fires it — a press the
+            ' button consumes never reaches this handler, so playback
             ' starts exactly once either way.
+            if m.detailJustOpened
+                m.detailJustOpened = false
+                return false
+            end if
             onDetailPlay()
             return true
         end if
