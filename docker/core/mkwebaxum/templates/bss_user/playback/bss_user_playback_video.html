@@ -296,6 +296,9 @@
         </div>
     </div>
     {% endif %}
+    {# Chapter skip toolbar (previous/next + status); chapter-nav.js wires it
+       up for both player modes. Renders nothing without a media guid. #}
+    {% include "partials/chapter_nav.html" %}
 </section>
 {% endblock %}
 
@@ -353,5 +356,11 @@
     })();
 </script>
 {% endif %}
+{% endif %}
+{# Chapter skip toolbar wiring (see partials/chapter_nav.html): one module
+   for both player modes; it mounts on the [data-chapter-nav] container and
+   no-ops without one. #}
+{% if media_guid.is_some() %}
+<script type="module" src="/static/js/chapter-nav.js"></script>
 {% endif %}
 {% endblock %}

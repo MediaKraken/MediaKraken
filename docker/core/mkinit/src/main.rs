@@ -86,5 +86,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
     .await?;
     mk_lib_database::mk_lib_database_version::mk_lib_database_version_check(&sqlx_pool_rw, true)
         .await?;
-    Ok(())
+    // Schema is up to date. Stay running instead of exiting so the
+    // Deployment pod stays Ready and k8s does not keep recreating it.
+    // A new image is picked up on the next `kubectl rollout restart`,
+    // which re-runs the version check above.
+    println!("database schema up to date; idling until pod is replaced");
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+    }
 }

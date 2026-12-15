@@ -56,6 +56,19 @@ pub struct TrackSelection {
     pub subtitle: Option<u32>,
 }
 
+/// The starting client's declared audio capability (additive `HlsStart`
+/// message keys the web app validates before publishing). Absent fields
+/// keep the defaults — stereo AAC, which the browser MSE decoders (notably
+/// Firefox's platform AAC) and the Roku player all play; a declared codec
+/// outside the mapped set falls back rather than failing the transcode.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct AudioCapability<'a> {
+    /// Codec name the client can decode.
+    pub codec: Option<&'a str>,
+    /// Maximum channel count the client can decode.
+    pub channels: Option<u32>,
+}
+
 /// The selection's directory name under `HLS_ROOT/<guid>/` (and the URL
 /// path segment the web app uses for the same tree): `default`, `a<n>`,
 /// `s<n>`, or `a<n>s<m>`. The web app carries a copy of this format in
@@ -186,12 +199,27 @@ fn plan_renditions(source_height: Option<u32>) -> Vec<RenditionPlan> {
     }
 }
 
+/// The ffmpeg audio encoder for a client-declared codec name. The web app
+/// allow-lists what it forwards and the Roku channel declares AAC; AAC is
+/// the only encoder mapped, and an unmapped name (a publisher other than
+/// the web app) falls back rather than failing the transcode.
+fn audio_encoder(codec: Option<&str>) -> &'static str {
+    match codec {
+        Some("aac") | None => "aac",
+        Some(other) => {
+            eprintln!("mktranscode: hls unmapped audio codec '{other}', falling back to aac");
+            "aac"
+        }
+    }
+}
+
 fn ffmpeg_args(
     media_path: &str,
     dir: &Path,
     rendition: &RenditionPlan,
     tracks: TrackSelection,
     sub_codec: Option<&str>,
+    audio: AudioCapability<'_>,
 ) -> Vec<String> {
     // A bitmap subtitle selection cannot be encoded to WebVTT (see
     // UNCONVERTIBLE_SUBTITLE_CODECS), so it is burned into the video by an
@@ -299,17 +327,23 @@ fn ffmpeg_args(
         "-bufsize".to_string(),
         format!("{}k", video_kbps * 2),
         "-c:a".to_string(),
-        "aac".to_string(),
+        audio_encoder(audio.codec).to_string(),
         "-b:a".to_string(),
         "128k".to_string(),
         "-ar".to_string(),
         "48000".to_string(),
-        // Always downmix to stereo: browser MSE decoders (notably
-        // Firefox's platform AAC) do not play multichannel AAC, so a
-        // 5.1/7.1 source must lose its extra channels rather than the
-        // whole stream.
+        // Downmix to the client-declared channel count (default 2): the
+        // browser MSE decoders (notably Firefox's platform AAC) and the
+        // Roku player all play stereo AAC only, so a 5.1/7.1 source must
+        // lose its extra channels rather than the whole stream — an
+        // un-downmixed multichannel AAC track comes out unidentifiable
+        // and surfaces as the Roku player's "no valid bitrates" error.
         "-ac".to_string(),
-        "2".to_string(),
+        audio
+            .channels
+            .filter(|channels| (1..=8).contains(channels))
+            .unwrap_or(2)
+            .to_string(),
     ]);
     // WebVTT is the only subtitle format the HLS muxer can emit; it only
     // applies when the selected subtitle survives as a stream (a burned
@@ -440,6 +474,11 @@ impl HlsManager {
     /// (carried in the `HlsStart` message); a subtitle that cannot be
     /// converted to WebVTT is burned into the video instead of mapped as a
     /// WebVTT stream (see `subtitle_is_unconvertible`).
+    /// `audio` is the starting client's declared audio capability (also
+    /// additive `HlsStart` keys); absent keeps the stereo-AAC default. A
+    /// session is keyed by (guid, selection) only: a reused session keeps
+    /// the args of whoever started it — harmless today because every
+    /// client declares the same stereo AAC.
     /// Returns the path of the master playlist.
     pub async fn start(
         &mut self,
@@ -448,6 +487,7 @@ impl HlsManager {
         source_dimensions: Option<(u32, u32)>,
         tracks: TrackSelection,
         sub_codec: Option<&str>,
+        audio: AudioCapability<'_>,
     ) -> Result<String, String> {
         let key = (guid, tracks);
         let dir = session_dir(&guid, tracks);
@@ -504,7 +544,7 @@ impl HlsManager {
             children: Vec::new(),
         };
         for rendition in &renditions {
-            let args = ffmpeg_args(media_path, &dir, rendition, tracks, sub_codec);
+            let args = ffmpeg_args(media_path, &dir, rendition, tracks, sub_codec, audio);
             let child = Command::new("ffmpeg")
                 .args(&args)
                 .stdin(Stdio::null())
@@ -754,13 +794,15 @@ mod tests {
             &plan_renditions(Some(2160))[0],
             no_tracks(),
             None,
+            AudioCapability::default(),
         );
         let joined = args.join(" ");
         assert!(joined.contains(r"scale=-2:min(1080\,ih)"));
         assert!(joined.contains("/mediakraken/hls/guid/1080_seg_%05d.ts"));
         assert!(joined.ends_with("/mediakraken/hls/guid/1080.m3u8"));
         assert!(joined.contains("-map 0:a?"));
-        // The audio is always downmixed to stereo for browser playback.
+        // No client capability declared: the audio defaults to stereo AAC.
+        assert!(joined.contains("-c:a aac"));
         assert!(joined.contains("-ac 2"));
         assert!(joined.contains("independent_segments"));
         // Closed-GOP cadence aligned to the 4s segment target, and VBV
@@ -779,6 +821,7 @@ mod tests {
             &plan_renditions(Some(360))[0],
             no_tracks(),
             None,
+            AudioCapability::default(),
         );
         assert!(!native.iter().any(|arg| arg == "-vf"));
         assert!(native.join(" ").ends_with("/mediakraken/hls/guid/src.m3u8"));
@@ -800,6 +843,7 @@ mod tests {
                 subtitle: Some(2),
             },
             Some("subrip"),
+            AudioCapability::default(),
         );
         let joined = args.join(" ");
         // The selected streams are mapped, the best-audio default is not.
@@ -818,6 +862,7 @@ mod tests {
                 subtitle: None,
             },
             None,
+            AudioCapability::default(),
         );
         let joined = args.join(" ");
         assert!(joined.contains("-map 0:a:0?"));
@@ -832,10 +877,47 @@ mod tests {
             &plan_renditions(Some(2160))[0],
             no_tracks(),
             None,
+            AudioCapability::default(),
         );
         let joined = args.join(" ");
         assert!(joined.contains("-map 0:a? "));
         assert!(!joined.contains("0:s:"));
+    }
+
+    #[test]
+    fn ffmpeg_args_follows_audio_capability() {
+        let dir = Path::new("/mediakraken/hls/guid");
+        // The Roku channel's declaration drives the encoder and downmix.
+        let args = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            no_tracks(),
+            None,
+            AudioCapability {
+                codec: Some("aac"),
+                channels: Some(2),
+            },
+        );
+        let joined = args.join(" ");
+        assert!(joined.contains("-c:a aac"));
+        assert!(joined.contains("-ac 2"));
+        // An unmapped codec name and an out-of-range channel count fall
+        // back to the defaults instead of failing the transcode.
+        let fallback = ffmpeg_args(
+            "/mediakraken/metadata/mov/a.mkv",
+            dir,
+            &plan_renditions(Some(2160))[0],
+            no_tracks(),
+            None,
+            AudioCapability {
+                codec: Some("dts"),
+                channels: Some(99),
+            },
+        );
+        let joined = fallback.join(" ");
+        assert!(joined.contains("-c:a aac"));
+        assert!(joined.contains("-ac 2"));
     }
 
     #[test]
@@ -858,6 +940,7 @@ mod tests {
                 &plan_renditions(Some(2160))[0],
                 tracks,
                 Some(codec),
+                AudioCapability::default(),
             );
             let joined = args.join(" ");
             assert!(joined.contains("-map 0:a:0?"));
@@ -879,6 +962,7 @@ mod tests {
             &plan_renditions(Some(360))[0],
             tracks,
             Some("dvd_subtitle"),
+            AudioCapability::default(),
         );
         assert!(
             args.join(" ")
@@ -895,6 +979,7 @@ mod tests {
             &plan_renditions(Some(2160))[0],
             tracks,
             Some("dvd_subtitle"),
+            AudioCapability::default(),
         );
         assert!(args.join(" ").contains("[0:s:1]"));
         // Text subtitles, unknown codecs and missing codec info (older
@@ -916,6 +1001,7 @@ mod tests {
                     subtitle: Some(0),
                 },
                 codec,
+                AudioCapability::default(),
             );
             let joined = args.join(" ");
             assert!(joined.contains("-map 0:s:0?"));

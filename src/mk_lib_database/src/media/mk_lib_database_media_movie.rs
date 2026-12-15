@@ -515,22 +515,28 @@ pub async fn mk_lib_database_media_movie_filter_read(
 }
 
 /// Distinct genre names of the movies that have local media of
-/// `class_enum`, for the media movie filter dropdown. Scoped to the same
-/// `mm_media`/`mm_metadata_movie` join as the media movie filter count and
-/// read, so every offered genre can actually match a row on the page.
+/// `class_enum`, for the media movie filter dropdown. Reads the
+/// `mm_media_movie_genres_mv` materialized view (version 96), which keeps
+/// the `mm_media`/`mm_metadata_movie` join of the media movie filter count
+/// and read — so every offered genre can actually match a row on the page
+/// — with the class enum as a column instead of a per-request filter. The
+/// view is rebuilt when its refresh stamp ages past
+/// [`crate::database_metadata::mk_lib_database_metadata_movie::GENRE_MV_REFRESH_TTL_SECS`];
+/// pass a writable pool (the reader-side refresh writes the view and its
+/// stamp, and the view read itself is tiny).
 pub async fn mk_lib_database_media_movie_genres(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
 ) -> Result<Vec<String>, sqlx::Error> {
+    crate::database_metadata::mk_lib_database_metadata_movie::refresh_genre_mv_if_stale(
+        sqlx_pool,
+        "mm_media_movie_genres_mv",
+    )
+    .await?;
     let rows: Vec<(String,)> = sqlx::query_as(
-        r#"select distinct genre->>'name' as genre
-         from mm_media,
-              mm_metadata_movie,
-              jsonb_array_elements(mm_metadata_movie.mm_metadata_movie_json->'genres') as genre
-         where mm_media.mm_media_class_enum = $1
-         and mm_media.mm_media_metadata_guid = mm_metadata_movie.mm_metadata_movie_guid
-         and coalesce(genre->>'name', '') <> ''
-         order by genre"#,
+        r#"select genre from mm_media_movie_genres_mv
+           where class_enum = $1
+           order by genre"#,
     )
     .bind(class_enum)
     .fetch_all(sqlx_pool)

@@ -479,6 +479,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                     // whole transcode).
                                     let sub_codec =
                                         json_message.get("Subtitle Codec").and_then(Value::as_str);
+                                    // Client-declared audio capability
+                                    // (additive keys, absent on the browser
+                                    // and older web app builds): the codec
+                                    // and channel count the starting player
+                                    // can decode. Absent keeps the transcode
+                                    // defaults (stereo AAC).
+                                    let audio = hls::AudioCapability {
+                                        codec: json_message
+                                            .get("Audio Codec")
+                                            .and_then(Value::as_str),
+                                        channels: json_message
+                                            .get("Audio Channels")
+                                            .and_then(Value::as_u64)
+                                            .and_then(|channels| u32::try_from(channels).ok()),
+                                    };
                                     match hls_manager
                                         .start(
                                             media_uuid,
@@ -486,6 +501,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                                             source_dimensions,
                                             tracks,
                                             sub_codec,
+                                            audio,
                                         )
                                         .await
                                     {

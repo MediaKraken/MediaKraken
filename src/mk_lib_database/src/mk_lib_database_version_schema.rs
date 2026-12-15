@@ -1642,6 +1642,78 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 95).await?;
     }
 
+    if version_no < 96 {
+        // Genre filter dropdowns: both genre lists (the metadata movie and
+        // the media movie pages) expanded every movie's jsonb with
+        // jsonb_array_elements per request — a full table pass that scaled
+        // with the library and ran on every list page load. The distinct
+        // genre names now live in materialized views; the reader functions
+        // (mk_lib_database_metadata_movie_genres,
+        // mk_lib_database_media_movie_genres) rebuild them when their
+        // refresh stamp ages past the TTL — stale-on-read, and
+        // REFRESH ... CONCURRENTLY so readers never block. The stamp table
+        // is keyed by view name so future materialized views can reuse it.
+        // The unique indexes are what a CONCURRENTLY refresh requires. The
+        // media view carries the class enum as a column so the media-side
+        // query keeps its per-class scoping (and its "only titles with
+        // local media" join) exactly as before. CREATE MATERIALIZED VIEW
+        // populates once here; later rebuilds happen reader-side.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE TABLE IF NOT EXISTS mm_mv_refresh_stamps (
+                   mm_mv_name text NOT NULL PRIMARY KEY,
+                   mm_mv_refreshed_at timestamptz NOT NULL DEFAULT now()
+               );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE MATERIALIZED VIEW IF NOT EXISTS mm_metadata_movie_genres_mv AS
+               SELECT DISTINCT genre->>'name' AS genre
+               FROM mm_metadata_movie,
+                    jsonb_array_elements(mm_metadata_movie_json->'genres') AS genre
+               WHERE COALESCE(genre->>'name', '') <> '';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_metadata_movie_genres_mv_genre_unique
+               ON mm_metadata_movie_genres_mv (genre);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE MATERIALIZED VIEW IF NOT EXISTS mm_media_movie_genres_mv AS
+               SELECT DISTINCT mm_media.mm_media_class_enum AS class_enum,
+                       genre->>'name' AS genre
+               FROM mm_media,
+                    mm_metadata_movie,
+                    jsonb_array_elements(mm_metadata_movie.mm_metadata_movie_json->'genres') AS genre
+               WHERE mm_media.mm_media_metadata_guid = mm_metadata_movie.mm_metadata_movie_guid
+               AND COALESCE(genre->>'name', '') <> '';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_media_movie_genres_mv_class_genre_unique
+               ON mm_media_movie_genres_mv (class_enum, genre);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // The views are populated by the CREATE above; stamp them so the
+        // first reader-side rebuild waits out a full TTL.
+        sqlx::query(
+            r#"INSERT INTO mm_mv_refresh_stamps (mm_mv_name, mm_mv_refreshed_at)
+               VALUES ('mm_metadata_movie_genres_mv', now()),
+                      ('mm_media_movie_genres_mv', now())
+               ON CONFLICT (mm_mv_name) DO NOTHING;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 96).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

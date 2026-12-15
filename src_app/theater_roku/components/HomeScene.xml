@@ -179,6 +179,39 @@
                     horizAlign="center"
                     font="font:MediumSystemFont" />
             </Group>
+            <!-- Chapter overlay (hold * during playback): a scrim with the
+                 chapter list. The list takes focus, so Up/Down/OK work on
+                 it; Back and * bubble to the scene's onKeyEvent, which
+                 closes the overlay (OK jumps, via itemSelected). -->
+            <Group id="chapterOverlay" visible="false">
+                <Rectangle color="0xC8000000" width="1920" height="1080" />
+                <Label
+                    id="chapterTitle"
+                    text="Chapters"
+                    translation="[510, 90]"
+                    font="font:LargeBoldSystemFont" />
+                <Label
+                    id="chapterStatus"
+                    translation="[510, 165]"
+                    color="0x9aa3acff"
+                    font="font:SmallSystemFont" />
+                <LabelList
+                    id="chapterList"
+                    translation="[510, 230]"
+                    itemSize="[900, 56]"
+                    itemSpacing="[0, 6]"
+                    numRows="10"
+                    color="0xc9d2dcff"
+                    focusedColor="0xffffffff"
+                    font="font:SmallSystemFont"
+                    focusedFont="font:MediumBoldSystemFont"
+                    drawFocusFeedback="true" />
+                <Label
+                    translation="[510, 950]"
+                    color="0x9aa3acff"
+                    font="font:SmallSystemFont"
+                    text="OK: jump    Up/Down: move    *: close    Back: close" />
+            </Group>
         </Group>
     </children>
 </component>

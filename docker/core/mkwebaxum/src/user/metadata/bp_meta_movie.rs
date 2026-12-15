@@ -333,9 +333,12 @@ pub async fn user_metadata_movie(
                 query_value: row.code.to_lowercase(),
             })
             .collect();
+        // The rw pool on purpose: the genre list reads a materialized view
+        // the function rebuilds when its refresh stamp ages (version 96),
+        // and the rebuild writes.
         let genre_options: Vec<FilterOption> =
             mk_lib_database::database_metadata::mk_lib_database_metadata_movie::
-                mk_lib_database_metadata_movie_genres(&state.sqlx_pool_ro)
+                mk_lib_database_metadata_movie_genres(&state.sqlx_pool_rw)
                 .await
                 .unwrap_or_default()
                 .into_iter()

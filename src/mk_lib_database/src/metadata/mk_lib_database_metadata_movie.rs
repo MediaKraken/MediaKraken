@@ -283,24 +283,102 @@ pub async fn mk_lib_database_metadata_movie_count(
     }
 }
 
+/// How long a genre materialized view may stay stale before a reader
+/// rebuilds it, in seconds. The genre lists feed filter dropdowns and
+/// change only when metadata is imported or media is scanned, so a
+/// ten-minute window is invisible in practice.
+pub const GENRE_MV_REFRESH_TTL_SECS: i64 = 600;
+
+/// Rebuild a genre materialized view (see version 96) when its refresh
+/// stamp in `mm_mv_refresh_stamps` is older than
+/// [`GENRE_MV_REFRESH_TTL_SECS`] or missing.
+///
+/// Concurrent readers race for a session advisory lock keyed on the view
+/// name (`hashtext` of it, so each view has its own key): only the holder
+/// rebuilds and updates the stamp; the others read the current contents
+/// (at worst one TTL stale) instead of queueing duplicate rebuilds. The
+/// lock is always released again — a session lock leaked on a pooled
+/// connection would stall every later reader's refresh until the
+/// connection is recycled. `REFRESH ... CONCURRENTLY` cannot run inside a
+/// transaction (hence the explicit connection) and needs the view's
+/// unique index (the version 96 block creates it).
+///
+/// `sqlx_pool` must be writable: the refresh writes the view and the
+/// stamp. The view read the callers do afterwards is tiny, so passing the
+/// rw pool costs nothing.
+pub(crate) async fn refresh_genre_mv_if_stale(
+    sqlx_pool: &sqlx::PgPool,
+    mv_name: &str,
+) -> Result<(), sqlx::Error> {
+    // Stamp check first: a fresh view skips the connection entirely.
+    let stamp_age: Option<(Option<i64>,)> = sqlx::query_as(
+        r#"select extract(epoch from (now() - mm_mv_refreshed_at))::bigint
+           from mm_mv_refresh_stamps
+           where mm_mv_name = $1"#,
+    )
+    .bind(mv_name)
+    .fetch_optional(sqlx_pool)
+    .await?;
+    let is_stale = match stamp_age {
+        Some((Some(age_secs),)) => age_secs >= GENRE_MV_REFRESH_TTL_SECS,
+        // No stamp row at all: treat the view as stale.
+        _ => true,
+    };
+    if !is_stale {
+        return Ok(());
+    }
+
+    let mut conn = sqlx_pool.acquire().await?;
+    let locked: (bool,) = sqlx::query_as(r#"select pg_try_advisory_lock(hashtext($1))"#)
+        .bind(mv_name)
+        .fetch_one(&mut *conn)
+        .await?;
+    if locked.0 {
+        // The view name is one of the constants this crate passes;
+        // REFRESH takes no bind parameter for it.
+        let refresh_sql = format!("refresh materialized view concurrently {mv_name}");
+        let refresh_result = async {
+            sqlx::query(sqlx::AssertSqlSafe(refresh_sql.as_str()))
+                .execute(&mut *conn)
+                .await?;
+            sqlx::query(
+                r#"insert into mm_mv_refresh_stamps (mm_mv_name, mm_mv_refreshed_at)
+                   values ($1, now())
+                   on conflict (mm_mv_name) do update
+                   set mm_mv_refreshed_at = now()"#,
+            )
+            .bind(mv_name)
+            .execute(&mut *conn)
+            .await?;
+            Ok::<_, sqlx::Error>(())
+        }
+        .await;
+        let _ = sqlx::query(r#"select pg_advisory_unlock(hashtext($1))"#)
+            .bind(mv_name)
+            .execute(&mut *conn)
+            .await;
+        refresh_result?;
+    }
+    Ok(())
+}
+
 /// Distinct movie genre names for the metadata movie filter dropdown.
 ///
-/// Genres live in the movie json in TMDB shape (`[{"id": …, "name": "…"}]`),
-/// so pull the `name` out of each array element; the read/count genre
-/// filters compare these same names case-insensitively. Movies without a
-/// genres array simply contribute nothing.
+/// Reads the `mm_metadata_movie_genres_mv` materialized view (version 96)
+/// instead of expanding every movie's jsonb with `jsonb_array_elements`
+/// per request: the view holds the distinct genre names (genres live in
+/// the movie json in TMDB shape, and the `name` member is what the
+/// dropdown shows) and is rebuilt when its refresh stamp ages past
+/// [`GENRE_MV_REFRESH_TTL_SECS`]. Pass a writable pool — the reader-side
+/// refresh writes the view and its stamp.
 pub async fn mk_lib_database_metadata_movie_genres(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<String>, sqlx::Error> {
-    let rows: Vec<(String,)> = sqlx::query_as(
-        r#"select distinct genre->>'name' as genre
-         from mm_metadata_movie,
-              jsonb_array_elements(mm_metadata_movie_json->'genres') as genre
-         where coalesce(genre->>'name', '') <> ''
-         order by genre"#,
-    )
-    .fetch_all(sqlx_pool)
-    .await?;
+    refresh_genre_mv_if_stale(sqlx_pool, "mm_metadata_movie_genres_mv").await?;
+    let rows: Vec<(String,)> =
+        sqlx::query_as(r#"select genre from mm_metadata_movie_genres_mv order by genre"#)
+            .fetch_all(sqlx_pool)
+            .await?;
     Ok(rows.into_iter().map(|(genre,)| genre).collect())
 }
 

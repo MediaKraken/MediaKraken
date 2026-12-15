@@ -54,12 +54,16 @@ sub init()
     m.player = m.top.findNode("player")
     m.playbackBusy = m.top.findNode("playbackBusy")
     m.playbackLabel = m.top.findNode("playbackLabel")
+    m.chapterOverlay = m.top.findNode("chapterOverlay")
+    m.chapterList = m.top.findNode("chapterList")
+    m.chapterStatus = m.top.findNode("chapterStatus")
 
     m.categoriesGrid.content = buildCategoryContent()
     m.categoriesGrid.observeField("itemSelected", "onCategorySelected")
     m.moviesGrid.observeField("itemSelected", "onMovieSelected")
     m.detailPlay.observeField("itemSelected", "onDetailPlay")
     m.player.observeField("state", "onPlayerState")
+    m.chapterList.observeField("itemSelected", "onChapterSelected")
 
     m.view = ""
     m.cookie = MK_GetSessionCookie()
@@ -115,6 +119,24 @@ sub init()
     ' is not worth seeking for).
     m.resumeMinSeconds = 30
 
+    ' Chapter state (see the chapter section below): the markers fetched
+    ' alongside the transcode start, whether the overlay is open, and the
+    ' roTimespan a held * key starts (long-press detection).
+    m.chaptersTask = invalid
+    m.chapters = []
+    m.chapterOverlayOpen = false
+    m.chapterHoldStart = invalid
+    ' A * press shorter than this skips to the next chapter; a longer hold
+    ' opens the chapter overlay.
+    m.chapterLongPressMs = 600
+    ' Seeking to a chapter start lands on the segment boundary before it
+    ' (the player's default seekMode picks the closest sync frame earlier
+    ' than the requested time, and the HLS segments are 4 s), so a position
+    ' within one segment of a chapter start still counts as being inside
+    ' that chapter. Without the tolerance a repeated * would keep re-seeking
+    ' to the chapter just reached.
+    m.chapterBoundaryToleranceSecs = 5
+
     m.top.observeField("deepLinkContentId", "onDeepLink")
 
     ' Baseline focus on the scene itself so onKeyEvent fires even when no
@@ -140,7 +162,7 @@ sub init()
     ' prints land in the debug console (telnet 8085), never on screen.
     ' The build stamp shows at launch which channel zip is installed, so a
     ' sideload that did not take cannot be mistaken for a fixed build.
-    print("MK-DBG: channel build=detail-grid-focus")
+    print("MK-DBG: channel build=chapters")
     print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
@@ -465,6 +487,10 @@ sub startPlayback(guid as string)
     m.playingGuid = guid
     m.resumePosition = 0
     m.pendingSeekPosition = 0
+    ' Chapter state resets with the playback: the new title's markers
+    ' replace the old ones when ChaptersTask answers (see the chapter
+    ' section below).
+    resetChapterState()
     showPlaying()
     ' Fetch the saved resume position first (best effort, short timeout):
     ' the transcode start follows in onResumeResult so the player can seek
@@ -509,6 +535,10 @@ sub startHlsPlayback(guid as string)
     task.observeField("result", "onHlsStartResult")
     m.hlsStartTask = task
     task.control = "RUN"
+    ' Fetch the chapter markers alongside the transcode start: the * key
+    ' must not wait on the network mid-playback, and a title without
+    ' chapters simply leaves the list empty (see the chapter section).
+    runChaptersTask(guid)
     ' Start the position reporter alongside the transcode start: it stays
     ' quiet until the player actually plays and exits when the player stops
     ' or finishes (PositionTask checks every second, so a task orphaned by
@@ -610,6 +640,9 @@ sub finishPlayback()
     if guid = "" then return
     m.playingGuid = ""
     m.player.control = "stop"
+    ' Chapter state goes with the playback (startPlayback resets it for the
+    ' next one; this keeps the overlay from lingering over the movie list).
+    resetChapterState()
     ' Best-effort session teardown: the server sweeps stale transcode
     ' sessions by age, so a failed stop only delays cleanup.
     task = CreateObject("roSGNode", "HlsStopTask")
@@ -647,6 +680,200 @@ sub onWatchedResult()
     ' the task node be released.
     m.watchedTask = invalid
 end sub
+
+' ------------------------------------------------------------- chapters ---
+
+' The * (options/info) key during playback: a short press skips to the next
+' chapter; a hold opens the chapter overlay (which also covers jumping to
+' the previous chapter). The action runs on key release so the hold duration
+' can tell the two apart; a key-repeat event (press=true again while held)
+' must not restart the hold clock. The scene's onKeyEvent routes here before
+' its key-up filter, because a long press must observe the release.
+
+function onChapterKey(press as boolean) as boolean
+    if m.chapterOverlayOpen
+        ' Any release closes the overlay (tap or hold); the hold clock is
+        ' not running while it is open.
+        if press then return true
+        closeChapterOverlay()
+        return true
+    end if
+    if press
+        if m.chapterHoldStart = invalid then m.chapterHoldStart = CreateObject("roTimespan")
+        return true
+    end if
+    heldMs = 0
+    if m.chapterHoldStart <> invalid then heldMs = m.chapterHoldStart.TotalMilliseconds()
+    m.chapterHoldStart = invalid
+    if heldMs < m.chapterLongPressMs
+        seekNextChapter()
+    else
+        openChapterOverlay()
+    end if
+    return true
+end function
+
+sub runChaptersTask(guid as string)
+    task = CreateObject("roSGNode", "ChaptersTask")
+    task.serverUrl = MK_GetServerUrl()
+    task.cookie = m.cookie
+    task.mediaGuid = guid
+    task.observeField("result", "onChaptersResult")
+    m.chaptersTask = task
+    task.control = "RUN"
+end sub
+
+sub onChaptersResult()
+    task = m.chaptersTask
+    if task = invalid then return
+    result = task.result
+    if result = invalid then return
+    ' Drop a stale result: the user left playback while the fetch ran, or a
+    ' newer playback superseded this one.
+    if m.playingGuid = "" or result.guid <> m.playingGuid then return
+    m.chaptersTask = invalid
+    ' Diagnostics (telnet 8085): a count of 0 with ok=true means the media
+    ' has no chapter markers; ok=false with the code pinpoints the failure.
+    print("MK-DBG: chapters result ok=" + result.ok.toStr() + " count=" + result.chapters.Count().toStr() + " code=" + result.code.toStr() + " detail=" + result.detail)
+    m.chapters = result.chapters
+    ' A long press before the fetch finished opened the overlay on a loading
+    ' list: refresh it now that the markers arrived.
+    if m.chapterOverlayOpen then populateChapterOverlay()
+end sub
+
+' Index of the chapter playing at the given position: the last chapter whose
+' start is at or before the position (within the boundary tolerance, see
+' m.chapterBoundaryToleranceSecs), or -1 when the position precedes every
+' chapter start. The markers arrive sorted by start time, so the scan stops
+' at the first later chapter.
+function chapterIndexAt(position as float) as integer
+    current = -1
+    for i = 0 to m.chapters.Count() - 1
+        if m.chapters[i].position <= position + m.chapterBoundaryToleranceSecs
+            current = i
+        else
+            exit for
+        end if
+    end for
+    return current
+end function
+
+' Skip to the next chapter from the current position. Before the first
+' chapter's start the first chapter is the target; on the last chapter
+' nothing happens (the stream runs to its end and marks the movie watched).
+sub seekNextChapter()
+    if m.chapters.Count() = 0 then return
+    position = m.player.position
+    if position = invalid then return
+    current = chapterIndexAt(position)
+    nextIndex = current + 1
+    if current < 0 then nextIndex = 0
+    if nextIndex >= m.chapters.Count() then return
+    target = m.chapters[nextIndex]
+    print("MK-DBG: chapter next index=" + current.toStr() + " -> " + nextIndex.toStr() + " seek=" + target.position.toStr())
+    m.player.seek = target.position
+end sub
+
+sub openChapterOverlay()
+    ' No markers at all (media without chapters, or the fetch failed and
+    ' is not running): say so instead of showing an empty list. While the
+    ' fetch is still running the overlay opens on a loading list and
+    ' onChaptersResult refreshes it.
+    if m.chapters.Count() = 0 and (m.chaptersTask = invalid or m.chaptersTask.state <> "run")
+        showErrorDialog("No chapters", "This title has no chapter markers.", "dismiss")
+        return
+    end if
+    m.chapterOverlayOpen = true
+    populateChapterOverlay()
+    m.chapterOverlay.visible = true
+    ' The list takes focus so Up/Down/OK work on it; Back and * are not
+    ' consumed by the list and keep bubbling to the scene's onKeyEvent.
+    m.chapterList.setFocus(true)
+end sub
+
+sub populateChapterOverlay()
+    content = CreateObject("roSGNode", "ContentNode")
+    position = m.player.position
+    currentIndex = -1
+    if position <> invalid then currentIndex = chapterIndexAt(position)
+    for i = 0 to m.chapters.Count() - 1
+        chapter = m.chapters[i]
+        node = content.createChild("ContentNode")
+        ' The playing chapter is marked so the list shows where playback
+        ' stands; untitled chapters fall back to their number.
+        marker = ""
+        if i = currentIndex then marker = "> "
+        title = ""
+        if type(chapter.title) = "roString" or type(chapter.title) = "String" then title = chapter.title
+        if title = "" then title = "Chapter " + (i + 1).toStr()
+        node.title = marker + formatChapterTime(chapter.position) + "   " + truncateChapterTitle(title)
+    end for
+    m.chapterList.content = content
+    if m.chapters.Count() = 0
+        ' Only "Loading" while a fetch is still in flight: onChaptersResult
+        ' clears the task reference before refreshing, so a finished fetch
+        ' with no markers lands on the "No chapters" text.
+        if m.chaptersTask <> invalid and m.chaptersTask.state = "run"
+            m.chapterStatus.text = "Loading chapters..."
+        else
+            m.chapterStatus.text = "No chapters"
+        end if
+    else
+        m.chapterStatus.text = m.chapters.Count().toStr() + " chapters"
+    end if
+end sub
+
+sub closeChapterOverlay()
+    resetChapterState()
+    ' Back on the Video node: * must keep reaching the scene's onKeyEvent
+    ' (chapter skip) and Back must keep bubbling to stop playback.
+    m.player.setFocus(true)
+end sub
+
+' Clear the chapter state without touching focus: the view transitions
+' (showPlaying / showMovies) place focus themselves.
+sub resetChapterState()
+    m.chapters = []
+    m.chapterOverlayOpen = false
+    m.chapterHoldStart = invalid
+    m.chapterOverlay.visible = false
+end sub
+
+' OK on a chapter row: jump there and close the overlay.
+sub onChapterSelected()
+    index = m.chapterList.itemSelected
+    if index < 0 or index >= m.chapters.Count() then return
+    target = m.chapters[index]
+    print("MK-DBG: chapter jump index=" + index.toStr() + " seek=" + target.position.toStr())
+    m.player.seek = target.position
+    closeChapterOverlay()
+end sub
+
+' "h:mm:ss" (or "mm:ss" under an hour) for a chapter's start time.
+function formatChapterTime(seconds as float) as string
+    total = Int(seconds)
+    if total < 0 then total = 0
+    hours = Int(total / 3600)
+    minutes = Int((total - hours * 3600) / 60)
+    secs = total - hours * 3600 - minutes * 60
+    if hours > 0
+        return hours.toStr() + ":" + pad2(minutes) + ":" + pad2(secs)
+    end if
+    return pad2(minutes) + ":" + pad2(secs)
+end function
+
+function pad2(value as integer) as string
+    text = value.toStr()
+    if text.Len() < 2 then text = "0" + text
+    return text
+end function
+
+' Chapter titles run long enough to overflow the row: cap them so every
+' row stays on one line.
+function truncateChapterTitle(title as string) as string
+    if title.Len() <= 55 then return title
+    return title.Left(54) + "..."
+end function
 
 ' --------------------------------------------------------------- login ---
 
@@ -887,9 +1114,15 @@ sub onErrorClosed()
     m.errorDialog = invalid
     ' The login-retry/relogin hand-off already ran in onErrorButton; this
     ' only fires from the auto-close (or a Back/Home dismissal).
-    ' A dismissed dialog can leave focus stranded; put it back on the scene
-    ' so the detail view's OK handler (see onKeyEvent) still plays the title.
-    if m.view = "detail" then m.top.setFocus(true)
+    ' A dismissed dialog can leave focus stranded; put it back where the
+    ' view needs it: on the scene for the detail view's OK handler (see
+    ' onKeyEvent), on the Video node during playback so * keeps skipping
+    ' chapters and Back keeps stopping playback.
+    if m.view = "detail" then
+        m.top.setFocus(true)
+    else if m.view = "playing"
+        m.player.setFocus(true)
+    end if
 end sub
 
 sub showServerDialog()
@@ -956,6 +1189,12 @@ end sub
 ' "info" on older firmware, so both spellings are accepted.
 function onKeyEvent(key as string, press as boolean) as boolean
     print("MK-DBG: key=" + key + " press=" + press.toStr() + " view=" + m.view)
+    ' Chapter keys during playback: handled before the key-up filter below,
+    ' because a long press must observe the release (press=false) to tell
+    ' "next chapter" from "open the chapter overlay" (see onChapterKey).
+    if (key = "options" or key = "info") and m.view = "playing"
+        return onChapterKey(press)
+    end if
     if not press then return false
     if key = "options" or key = "info"
         if m.view = "categories" or m.view = "movies"
@@ -1004,6 +1243,12 @@ function onKeyEvent(key as string, press as boolean) as boolean
             return true
         end if
         if m.view = "playing"
+            ' Close the chapter overlay first; only a Back with no overlay
+            ' open stops the playback.
+            if m.chapterOverlayOpen
+                closeChapterOverlay()
+                return true
+            end if
             finishPlayback()
             return true
         end if

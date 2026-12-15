@@ -1,0 +1,30 @@
+{#
+  Chapter skip toolbar for the playback page (bss_user_playback_video.html):
+  previous/next buttons plus a "Chapter n of m" status. /static/js/chapter-nav.js
+  (loaded from the page's extra_scripts block) wires it up: it fetches the
+  media file's markers from /api/catalog/movie/{guid}/chapters — the same
+  endpoint the Roku channel uses — seeks the #video_player element, and binds
+  the "[" / "]" keys. Renders nothing without a media guid. Both player modes
+  include this once, after the player.
+#}
+{% if let Some(guid) = media_guid %}
+<div data-chapter-nav data-media-guid="{{ guid }}" class="mt-3 flex flex-wrap items-center gap-2">
+    <button type="button"
+        data-chapter-prev
+        disabled
+        class="rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 active:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label="Previous chapter"
+        title="Previous chapter ( [ )">
+        Previous
+    </button>
+    <button type="button"
+        data-chapter-next
+        disabled
+        class="rounded-full bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 active:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+        aria-label="Next chapter"
+        title="Next chapter ( ] )">
+        Next
+    </button>
+    <p data-chapter-status class="ml-1 truncate text-sm text-zinc-600 dark:text-zinc-400" aria-live="polite">Loading chapters…</p>
+</div>
+{% endif %}

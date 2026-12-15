@@ -76,6 +76,14 @@ pub struct PlaybackVideoQuery {
     /// 0-based index of the subtitle stream to play, from the scanner's
     /// ffprobe document; ignored when absent or out of range.
     sub: Option<i32>,
+    /// Audio codec the starting player can decode (the Roku channel sends
+    /// "aac"); allow-listed by `hls/start`, absent = the transcode's
+    /// default. Ignored by the browser endpoints.
+    acodec: Option<String>,
+    /// Maximum audio channel count the starting player can decode (the
+    /// Roku channel sends 2 — stereo); clamped by `hls/start`, absent =
+    /// the transcode's default. Ignored by the browser endpoints.
+    achannels: Option<i32>,
 }
 
 /// Query string of one HLS playlist/segment fetch. The optional `token` is
@@ -702,6 +710,18 @@ pub async fn user_playback_hls_start(
     let (audio_count, subtitle_count) = probe_stream_counts(probe.as_ref());
     let audio_track = validate_track_index(query.audio, audio_count);
     let subtitle_track = validate_track_index(query.sub, subtitle_count);
+    // Client-declared audio capability (the Roku channel; the browser
+    // sends nothing): allow-listed codec and sane channel count. Anything
+    // else falls back to the transcode's defaults (stereo AAC), which
+    // every current player handles.
+    let audio_codec = match query.acodec.as_deref() {
+        Some("aac") => Some("aac"),
+        _ => None,
+    };
+    let audio_channels = query
+        .achannels
+        .and_then(|channels| u32::try_from(channels).ok())
+        .filter(|channels| (1..=8).contains(channels));
 
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
@@ -727,6 +747,16 @@ pub async fn user_playback_hls_start(
     // Additive keys: existing mktranscode builds ignore them.
     if let Some(audio_track) = audio_track {
         message["Audio Track"] = json!(audio_track);
+    }
+    // The client's audio capability: the transcode downmixes/encodes to
+    // what the starting player can decode (a multichannel or otherwise
+    // unidentifiable AAC track surfaces as the Roku player's "no valid
+    // bitrates" error). Absent keeps the transcode's stereo-AAC default.
+    if let Some(codec) = audio_codec {
+        message["Audio Codec"] = json!(codec);
+    }
+    if let Some(channels) = audio_channels {
+        message["Audio Channels"] = json!(channels);
     }
     if let Some(subtitle_track) = subtitle_track {
         message["Subtitle Track"] = json!(subtitle_track);

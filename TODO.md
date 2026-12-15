@@ -9,13 +9,9 @@ mkiradio
         https://www.getmeradio.com/stations/genre/
 
 mkwebaxum
-    metadata movie list - very slow after genre filter add?  any suggestions for index or material index that regens after every run of mkmetadata fetch
     metadata tv list - allow filter by genres
     cctv page, show up to 9 onvif camera streams in a grid pattern
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
-
-theater_roku
-    it seems like the play button is going back a page?  as navigation takes me to a different movie detail page
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

@@ -6,7 +6,9 @@ lists a media category's titles with posters, opens a detail page for the
 selected title (backdrop, poster, metadata — like the web app's movie detail
 page), and streams the title as HLS while mktranscode transcodes it on
 demand. Playback resumes where the user left off and marks the movie watched
-when it runs to its end.
+when it runs to its end. During playback, `*` skips to the next chapter and a
+held `*` opens the chapter list (jump to any chapter, including previous
+ones).
 
 The category layout mirrors `theater_tizen` (Movies, Music, TV, Sports,
 Live TV, Image Gallery, Games, Books, iRadio, Home Movies, 3D, Internet),
@@ -29,6 +31,7 @@ components/
   LoginTask.{xml,brs}        # POST /api/login
   CatalogTask.{xml,brs}      # GET /api/catalog/<category>
   MovieDetailTask.{xml,brs}  # GET /api/catalog/movie/<guid> (detail document)
+  ChaptersTask.{xml,brs}     # GET /api/catalog/movie/<guid>/chapters (chapter markers)
   ResumeTask.{xml,brs}       # GET /user/playback/position (saved resume point)
   PositionTask.{xml,brs}     # periodic POST /user/playback/position while playing
   WatchedTask.{xml,brs}      # best-effort POST /api/catalog/movie/<guid>/watched
@@ -61,11 +64,20 @@ next screen is sign-in.
 
 ## Remote control
 
-| Key    | Login view        | Categories       | Movies            | Detail             | Playing              |
-|--------|-------------------|------------------|-------------------|--------------------|----------------------|
-| OK     | open sign-in      | open category    | open details      | play title         | (handled by player)  |
-| `*`    | —                 | server settings  | server settings   | —                  | system overlay       |
-| Back   | exit channel      | exit channel     | back to categories| back to movies     | stop and go back     |
+| Key    | Login view        | Categories       | Movies            | Detail             | Playing                            |
+|--------|-------------------|------------------|-------------------|--------------------|------------------------------------|
+| OK     | open sign-in      | open category    | open details      | play title         | (handled by player)                |
+| `*`    | —                 | server settings  | server settings   | —                  | next chapter (hold: chapter list)  |
+| Back   | exit channel      | exit channel     | back to categories| back to movies     | close chapter list, else stop      |
+
+Chapter skipping uses the chapter markers the server stores from the media
+file's ffprobe pass (`GET /api/catalog/movie/<guid>/chapters`, fetched when
+playback starts). A short `*` press jumps to the next chapter; holding `*`
+opens the chapter list, where OK jumps to the selected chapter (Up/Down move,
+`*` or Back close it) — that is also how you reach the previous chapter.
+Titles without chapter markers (LD rips and the like) simply ignore the key;
+a jump lands on the 4 s HLS segment boundary before the chapter start, the
+closest sync frame the player's default seek mode picks.
 
 Sign-in is two keyboard dialogs (username, then a masked password with
 "Sign in" / "Sign in + remember" / "Cancel" buttons), then a `LoginTask`.
@@ -150,6 +162,28 @@ and the `poster`/`backdrop` image paths. The image paths follow the catalog's
 convention (server-relative against the `/metadata` mount); `backdrop` is
 empty when the movie has none, and the client keeps the placeholder icon /
 hidden backdrop in that case.
+
+### `GET /api/catalog/movie/<guid>/chapters`
+
+The chapter markers of one catalog item's media file (same session auth),
+from the stored ffprobe document (probed with `-show_chapters` at scan
+time):
+
+```json
+{
+  "type": "movie",
+  "guid": "<mm_media_guid>",
+  "chapters": [
+    { "position": 0.0, "title": "Chapter 1" },
+    { "position": 1234.5, "title": "" }
+  ]
+}
+```
+
+`position` is the chapter start in seconds from the beginning of the media
+(the unit the player's `seek` field takes), in ascending order; `title` is
+ffprobe's chapter title, empty when the chapter has none. Media without
+chapters answer an empty list — the channel then ignores the chapter keys.
 
 ### `POST /api/catalog/movie/<guid>/watched`
 

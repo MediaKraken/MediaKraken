@@ -717,6 +717,13 @@ async fn main() {
             "/api/catalog/movie/{guid}",
             get(api::bp_api_catalog::api_catalog_movie_detail),
         )
+        // Chapter markers for the Roku chapter skip (one catalog item by
+        // its media guid); same extra-path-segment pattern as the detail
+        // and watched routes.
+        .route_with_tsr(
+            "/api/catalog/movie/{guid}/chapters",
+            get(api::bp_api_catalog::api_catalog_movie_chapters),
+        )
         // Mark-watched call for the Roku channel: fired when a playback
         // runs to its end, keyed by the media guid the catalog hands out.
         .route_with_tsr(

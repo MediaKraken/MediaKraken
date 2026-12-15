@@ -32,7 +32,12 @@ sub execute()
 
     ' 1) Start the transcode. The Origin header satisfies the server's
     ' same-origin middleware, which guards every state-changing request.
+    ' The Roku player decodes AAC stereo only: declare the capability so
+    ' the transcode downmixes 5.1/7.1 sources to what the player can
+    ' actually play (a track the player rejects surfaces as the
+    ' "no valid bitrates" error mid-playback).
     url = base + "/user/playback/hls/start?media=" + urlEscape(mediaGuid)
+    url = url + "&acodec=aac&achannels=2"
     port = CreateObject("roMessagePort")
     transfer = CreateObject("roUrlTransfer")
     transfer.setMessagePort(port)

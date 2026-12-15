@@ -32,6 +32,11 @@
 //! catalog item for the Roku detail page (see
 //! [`api_catalog_movie_detail`]).
 //!
+//! `GET /api/catalog/movie/{guid}/chapters` returns the chapter markers of
+//! one catalog item's media file for chapter skipping — the Roku channel's
+//! `*`-key skip and the web playback page's chapter toolbar both read it
+//! (see [`api_catalog_movie_chapters`]).
+//!
 //! `POST /api/catalog/movie/{guid}/watched` is the one state-changing
 //! Roku endpoint: the channel calls it when a playback runs to its end,
 //! and the server marks the movie watched for the session user (see
@@ -316,6 +321,146 @@ pub async fn api_catalog_movie_detail(
         .into_response()
 }
 
+/// `GET /api/catalog/movie/{guid}/chapters`: the chapter markers of one
+/// catalog item's media file, for chapter skipping — the Roku channel (a
+/// short `*` press skips to the next chapter, a held `*` opens the chapter
+/// list) and the web playback page (previous/next buttons and the `[` / `]`
+/// keys). Both fetch them alongside the transcode start so the skip never
+/// waits on the network mid-playback.
+///
+/// `guid` is the `mm_media_guid` the catalog lists; the markers come from the
+/// media file's stored ffprobe document (`mm_media_ffprobe_json`, probed with
+/// `-show_chapters` at scan time):
+///
+/// ```json
+/// {
+///   "type": "movie",
+///   "guid": "<mm_media_guid>",
+///   "chapters": [
+///     { "position": 0.0, "title": "Chapter 1" },
+///     { "position": 1234.5, "title": "" }
+///   ]
+/// }
+/// ```
+///
+/// `position` is the chapter start in seconds from the beginning of the media
+/// (the same unit the Roku player's `seek` field takes), in ascending order;
+/// `title` is ffprobe's `tags.title`, empty when the chapter has none. Media
+/// without chapters (LD rips and the like) answer an empty list — the normal
+/// case, not an error. Same session auth as the rest of the catalog.
+pub async fn api_catalog_movie_chapters(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Path(guid): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::GET],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({"error": "authentication required"})),
+        )
+            .into_response();
+    }
+
+    // The markers live on the media row itself (the scanner's ffprobe pass
+    // stores the document there); no metadata join is needed.
+    let row: Option<(Option<serde_json::Value>,)> = match sqlx::query_as(
+        r#"select mm_media_ffprobe_json from mm_media where mm_media_guid = $1"#,
+    )
+    .bind(guid)
+    .fetch_optional(&state.sqlx_pool_ro)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(%error, guid = ?guid, "api_catalog_movie_chapters: ffprobe read failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(json!({"error": "unable to read the chapters"})),
+            )
+                .into_response();
+        }
+    };
+    let Some((ffprobe,)) = row else {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({"error": "movie not found", "guid": guid})),
+        )
+            .into_response();
+    };
+    // The column is nullable: an unprobed file simply has no chapters.
+    let ffprobe = ffprobe.unwrap_or(Value::Null);
+
+    let chapters: Vec<Value> = chapters_from_ffprobe(&ffprobe)
+        .iter()
+        .map(|marker| json!({"position": marker.position, "title": marker.title}))
+        .collect();
+
+    (
+        StatusCode::OK,
+        axum::Json(json!({
+            "type": "movie",
+            "guid": guid,
+            "chapters": chapters,
+        })),
+    )
+        .into_response()
+}
+
+/// One chapter marker as served to the client.
+#[derive(Debug, PartialEq)]
+struct ChapterMarker {
+    /// Chapter start, in seconds from the beginning of the media.
+    position: f64,
+    /// Chapter title from ffprobe's `tags.title`; empty when absent.
+    title: String,
+}
+
+/// The chapter markers of an ffprobe document, in ascending start-time order.
+///
+/// Mirrors mktranscode's `chapter_images::parse_chapters` (the scanner's
+/// ffprobe pass stores the document in `mm_media_ffprobe_json`): entries
+/// without a usable, non-negative `start_time` are skipped (ffprobe reports
+/// `start_time` as a string, but tolerate numbers too). Media without
+/// chapters simply have no `chapters` key — an empty list is the normal
+/// answer for them.
+fn chapters_from_ffprobe(ffprobe: &serde_json::Value) -> Vec<ChapterMarker> {
+    let Some(chapters) = ffprobe.get("chapters").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut markers: Vec<ChapterMarker> = chapters
+        .iter()
+        .filter_map(|chapter| {
+            let position = chapter["start_time"]
+                .as_str()
+                .and_then(|raw| raw.parse::<f64>().ok())
+                .or_else(|| chapter["start_time"].as_f64())
+                .filter(|seconds| seconds.is_finite() && *seconds >= 0.0)?;
+            let title = chapter["tags"]["title"]
+                .as_str()
+                .unwrap_or_default()
+                .to_string();
+            Some(ChapterMarker { position, title })
+        })
+        .collect();
+    // ffprobe lists chapters in media order; sort anyway so the client can
+    // rely on ascending positions without re-checking the document.
+    markers.sort_by(|left, right| {
+        left.position
+            .partial_cmp(&right.position)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    markers
+}
+
 /// `POST /api/catalog/movie/{guid}/watched`: mark the movie watched for
 /// the session user.
 ///
@@ -384,5 +529,48 @@ mod tests {
         assert_eq!(movie_year("20"), "");
         assert_eq!(movie_year("unknown"), "");
         assert_eq!(movie_year("-2020"), "");
+    }
+
+    #[test]
+    fn chapters_from_ffprobe_parses_and_sorts_markers() {
+        // ffprobe reports start_time as a string; tolerate numbers too. The
+        // document is deliberately out of order to pin the sort.
+        let ffprobe = json!({
+            "chapters": [
+                {"start_time": "60.0", "tags": {"title": "Third"}},
+                {"start_time": "0.000", "tags": {"title": "Chapter 1"}},
+                {"start_time": 1234.5}
+            ]
+        });
+        let chapters = chapters_from_ffprobe(&ffprobe);
+        assert_eq!(chapters.len(), 3);
+        assert_eq!(chapters[0].position, 0.0);
+        assert_eq!(chapters[0].title, "Chapter 1");
+        assert_eq!(chapters[1].position, 60.0);
+        assert_eq!(chapters[1].title, "Third");
+        assert_eq!(chapters[2].position, 1234.5);
+        assert_eq!(chapters[2].title, "");
+    }
+
+    #[test]
+    fn chapters_from_ffprobe_skips_unusable_entries() {
+        let ffprobe = json!({
+            "chapters": [
+                {"start_time": "-5.0", "tags": {"title": "negative"}},
+                {"start_time": "garbage", "tags": {"title": "unparseable"}},
+                {"tags": {"title": "no start time"}},
+                {"start_time": "10.0", "tags": {"title": "good"}}
+            ]
+        });
+        let chapters = chapters_from_ffprobe(&ffprobe);
+        assert_eq!(chapters.len(), 1);
+        assert_eq!(chapters[0].position, 10.0);
+        assert_eq!(chapters[0].title, "good");
+    }
+
+    #[test]
+    fn chapters_from_ffprobe_missing_key_yields_empty_list() {
+        assert!(chapters_from_ffprobe(&json!({})).is_empty());
+        assert!(chapters_from_ffprobe(&json!({"chapters": "nope"})).is_empty());
     }
 }
