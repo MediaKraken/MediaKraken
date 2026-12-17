@@ -1714,6 +1714,162 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 96).await?;
     }
 
+    if version_no < 97 {
+        // The openlibrary schema must be owned by the application role
+        // (POSTGRES_USER), not a hard-coded username. DDL cannot bind
+        // parameters, so interpolate the (trusted, server-side) role name.
+        let db_user = std::env::var("POSTGRES_USER").map_err(|e| {
+            sqlx::Error::Configuration(format!("POSTGRES_USER not set: {e}").into())
+        })?;
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            r#"CREATE SCHEMA IF NOT EXISTS openlibrary AUTHORIZATION "{}";"#,
+            db_user
+        )))
+        .execute(&mut *transaction)
+        .await?;
+        // Move mm_openlib* tables into the openlibrary schema and rename
+        // them (drop the mm_ prefix) first, so the general mm_* move below
+        // does not sweep them into mediakraken.
+        sqlx::query(
+            r#"DO $$
+               DECLARE
+                   r record;
+               BEGIN
+                   FOR r IN
+                       SELECT c.relname
+                       FROM pg_class c
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       WHERE n.nspname = 'public'
+                         AND c.relkind IN ('r', 'p')
+                         AND c.relname LIKE 'mm\_openlib%'
+                   LOOP
+                       EXECUTE format('ALTER TABLE public.%I SET SCHEMA openlibrary', r.relname);
+                       EXECUTE format(
+                           'ALTER TABLE openlibrary.%I RENAME TO %I',
+                           r.relname,
+                           substring(r.relname from 4)
+                       );
+                   END LOOP;
+               END
+               $$;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(r#"CREATE SCHEMA IF NOT EXISTS mediakraken;"#)
+            .execute(&mut *transaction)
+            .await?;
+        sqlx::query(
+            r#"ALTER DATABASE mkdatabase SET search_path TO mediakraken, musicbrainz, cover_art_archive, openlibrary, public;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // Move every mm_* table and materialized view out of public into
+        // the mediakraken schema. Indexes and sequences owned by a table
+        // move with it; views and foreign keys reference relations by OID,
+        // so they keep resolving.
+        sqlx::query(
+            r#"DO $$
+               DECLARE
+                   r record;
+               BEGIN
+                   FOR r IN
+                       SELECT c.relname, c.relkind
+                       FROM pg_class c
+                       JOIN pg_namespace n ON n.oid = c.relnamespace
+                       WHERE n.nspname = 'public'
+                         AND c.relkind IN ('r', 'p', 'm')
+                         AND c.relname LIKE 'mm\_%'
+                   LOOP
+                       IF r.relkind = 'm' THEN
+                           EXECUTE format(
+                               'ALTER MATERIALIZED VIEW public.%I SET SCHEMA mediakraken',
+                               r.relname
+                           );
+                       ELSE
+                           EXECUTE format(
+                               'ALTER TABLE public.%I SET SCHEMA mediakraken',
+                               r.relname
+                           );
+                       END IF;
+                   END LOOP;
+               END
+               $$;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 97).await?;
+    }
+
+    if version_no < 98 {
+        // Language filter dropdowns: same shape as the genre views
+        // (version 96). The distinct language codes of the movie data
+        // (the generated column the language filter matches on) now live
+        // in materialized views; the reader functions
+        // (mk_lib_database_metadata_movie_languages,
+        // mk_lib_database_media_movie_languages) rebuild them when their
+        // refresh stamp ages past the TTL — stale-on-read, and
+        // REFRESH ... CONCURRENTLY so readers never block. The version 96
+        // stamp table is reused (keyed by view name, as intended); the
+        // display-name mapping against mm_languages stays a read-time
+        // join, so the views hold codes only. The unique indexes are what
+        // a CONCURRENTLY refresh requires. The media view carries the
+        // class enum as a column so the media-side query keeps its
+        // per-class scoping (and its "only titles with local media"
+        // join) exactly like the genre view. Everything is qualified
+        // with the mediakraken schema: version 97 moved every mm_*
+        // relation there and repointed the database search_path, but
+        // this migration's connection can still be on the pre-move
+        // search_path, so qualification keeps the upgrade path
+        // deterministic. CREATE MATERIALIZED VIEW populates once here;
+        // later rebuilds happen reader-side.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE MATERIALIZED VIEW IF NOT EXISTS mediakraken.mm_metadata_movie_languages_mv AS
+               SELECT DISTINCT mm_metadata_movie_primary_lang_gen AS language
+               FROM mediakraken.mm_metadata_movie
+               WHERE mm_metadata_movie_primary_lang_gen <> '';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_metadata_movie_languages_mv_language_unique
+               ON mediakraken.mm_metadata_movie_languages_mv (language);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE MATERIALIZED VIEW IF NOT EXISTS mediakraken.mm_media_movie_languages_mv AS
+               SELECT DISTINCT mm_media.mm_media_class_enum AS class_enum,
+                       mm_metadata_movie.mm_metadata_movie_primary_lang_gen AS language
+               FROM mediakraken.mm_media,
+                    mediakraken.mm_metadata_movie
+               WHERE mm_media.mm_media_metadata_guid = mm_metadata_movie.mm_metadata_movie_guid
+               AND mm_metadata_movie.mm_metadata_movie_primary_lang_gen <> '';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_media_movie_languages_mv_class_language_unique
+               ON mediakraken.mm_media_movie_languages_mv (class_enum, language);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // The views are populated by the CREATE above; stamp them so the
+        // first reader-side rebuild waits out a full TTL.
+        sqlx::query(
+            r#"INSERT INTO mediakraken.mm_mv_refresh_stamps (mm_mv_name, mm_mv_refreshed_at)
+               VALUES ('mm_metadata_movie_languages_mv', now()),
+                       ('mm_media_movie_languages_mv', now())
+               ON CONFLICT (mm_mv_name) DO NOTHING;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 98).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)
@@ -1771,5 +1927,26 @@ pub async fn mk_lib_database_version_schema_admin_setup(
     sqlx::query(r#"ALTER EXTENSION pg_stat_statements SET SCHEMA pg_catalog;"#)
         .execute(sqlx_pool)
         .await?;
+    // The mediakraken schema can pre-date the migrations (it was created by
+    // hand under the postgres superuser); the application role then lacks
+    // CREATE on it and the version schema cannot ALTER TABLE ... SET SCHEMA
+    // into it. Re-own it to the application role so the version blocks can
+    // run entirely as that role. No-op when the schema does not exist yet
+    // (a fresh database creates it inside the migration) or is already
+    // owned by the application role.
+    let db_user = std::env::var("POSTGRES_USER")
+        .map_err(|e| sqlx::Error::Configuration(format!("POSTGRES_USER not set: {e}").into()))?;
+    let quoted_user = format!("'{}'", db_user.replace('\'', "''"));
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        r#"DO $$
+           BEGIN
+               IF EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'mediakraken') THEN
+                   EXECUTE format('ALTER SCHEMA mediakraken OWNER TO %I', {quoted_user});
+               END IF;
+           END
+           $$;"#
+    )))
+    .execute(sqlx_pool)
+    .await?;
     Ok(())
 }

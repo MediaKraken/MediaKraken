@@ -347,6 +347,20 @@ fn playlist_looks_complete(text: &str) -> bool {
     text.starts_with("#EXTM3U") && text.ends_with('\n')
 }
 
+/// One cached playlist: the text plus the session it was read from. The
+/// session is identified by the mtime of that session's `master.m3u8`
+/// (written once per session by the transcode pod). A cached variant
+/// playlist may only stand in for a mid-rewrite live read while the
+/// marker still matches: a path is reused by every later session of the
+/// same title, and an entry cached from an *earlier* session lists
+/// segments the new session has not written yet — a player that
+/// prefetches them gets a 404 and fails the level.
+#[derive(Clone)]
+struct CachedPlaylist {
+    session_marker: Option<std::time::SystemTime>,
+    text: String,
+}
+
 /// Last known-good content of every playlist path this pod has read
 /// completely, so a read that caught ffmpeg mid-rewrite can serve a valid
 /// (slightly stale) playlist instead of an empty or truncated one. A Roku
@@ -355,40 +369,80 @@ fn playlist_looks_complete(text: &str) -> bool {
 /// stream (sources at or below 720p) has no other level to fall back to.
 /// The cache is per pod (the webapp runs several replicas; each builds its
 /// own) and keyed by file path, never by request.
-static LAST_GOOD_PLAYLISTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+static LAST_GOOD_PLAYLISTS: OnceLock<Mutex<HashMap<String, CachedPlaylist>>> = OnceLock::new();
 
 /// Playlist paths are one per live session (master + variants), so the cap
 /// is far beyond any real concurrency; exceeding it drops the whole cache
 /// rather than tracking access order.
 const LAST_GOOD_PLAYLISTS_MAX: usize = 256;
 
-fn last_good_playlists() -> &'static Mutex<HashMap<String, String>> {
+fn last_good_playlists() -> &'static Mutex<HashMap<String, CachedPlaylist>> {
     LAST_GOOD_PLAYLISTS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 /// Insertion rule for the cache, split out so it is testable without the
 /// shared static: evict everything once the cap is reached.
-fn playlist_cache_insert(cache: &mut HashMap<String, String>, path: &str, text: &str) {
+fn playlist_cache_insert(
+    cache: &mut HashMap<String, CachedPlaylist>,
+    path: &str,
+    session_marker: Option<std::time::SystemTime>,
+    text: &str,
+) {
     if cache.len() >= LAST_GOOD_PLAYLISTS_MAX {
         cache.clear();
     }
-    cache.insert(path.to_string(), text.to_string());
+    cache.insert(
+        path.to_string(),
+        CachedPlaylist {
+            session_marker,
+            text: text.to_string(),
+        },
+    );
 }
 
-fn playlist_cache_store(path: &str, text: &str) {
+fn playlist_cache_store(path: &str, session_marker: Option<std::time::SystemTime>, text: &str) {
     // A poisoned guard still holds usable data: recover rather than fail.
     let mut cache = last_good_playlists()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    playlist_cache_insert(&mut cache, path, text);
+    playlist_cache_insert(&mut cache, path, session_marker, text);
 }
 
-fn playlist_cache_lookup(path: &str) -> Option<String> {
+/// The cached text for `path`, but only while the session marker matches:
+/// an entry from a different (earlier) session of the same path is stale
+/// and never served.
+fn playlist_cache_lookup(
+    path: &str,
+    session_marker: Option<&std::time::SystemTime>,
+) -> Option<String> {
     let cache = last_good_playlists()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    cache.get(path).cloned()
+    cache
+        .get(path)
+        .filter(|entry| entry.session_marker.as_ref() == session_marker)
+        .map(|entry| entry.text.clone())
 }
+
+/// The session marker for a playlist path: the mtime of that session's
+/// `master.m3u8`, which lives in the same directory and is written once
+/// per session. `None` when it cannot be read — such an entry is then
+/// only servable while the caller's marker is also `None`.
+async fn playlist_session_marker(playlist_path: &str) -> Option<std::time::SystemTime> {
+    let master = std::path::Path::new(playlist_path)
+        .parent()?
+        .join("master.m3u8");
+    tokio::fs::metadata(&master).await.ok()?.modified().ok()
+}
+
+/// Live-read retry budget. ffmpeg rewrites the whole playlist on every
+/// segment close — truncate, then write — and on the shared volume a
+/// rewrite can keep a reader inside the window far longer than a local
+/// filesystem would; ~2 s of retries covers every realistic window (a
+/// file still incomplete after that belongs to an encoder that died
+/// mid-write).
+const PLAYLIST_READ_ATTEMPTS: usize = 20;
+const PLAYLIST_READ_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Reads an HLS playlist the transcode pod may still be writing. ffmpeg
 /// rewrites the whole playlist on every segment close — truncate, then
@@ -399,20 +453,22 @@ fn playlist_cache_lookup(path: &str) -> Option<String> {
 /// such a playlist fails its only level with "no valid bitrates" instead
 /// of retrying the way hls.js does.
 ///
-/// Order of defense: retry the live read for up to ~200 ms (most rewrite
+/// Order of defense: retry the live read for up to ~2 s (most rewrite
 /// windows are shorter); on exhaustion serve the last complete playlist
-/// this pod saw — stale by at most a segment or two, which the player
-/// recovers from on its next reload — instead of a broken file; only with
-/// no cache entry yet (the very first read of a session) serve the last
-/// raw read. A read error (the variant playlist not written yet)
-/// propagates as before.
+/// this pod saw **from the same session** — stale by at most a segment or
+/// two, which the player recovers from on its next reload — instead of a
+/// broken file; with no same-session cache (the very first read of a
+/// session), report not-found rather than serving an empty or truncated
+/// body with a 200, which the Roku player fails the level on outright.
+/// A read error (the variant playlist not written yet) propagates as
+/// before.
 async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
-    let mut latest = String::new();
-    for attempt in 0..5 {
+    for attempt in 0..PLAYLIST_READ_ATTEMPTS {
         let bytes = tokio::fs::read(path).await?;
         let text = String::from_utf8_lossy(&bytes).into_owned();
         if playlist_looks_complete(&text) {
-            playlist_cache_store(path, &text);
+            let marker = playlist_session_marker(path).await;
+            playlist_cache_store(path, marker, &text);
             return Ok(text);
         }
         tracing::debug!(
@@ -420,19 +476,26 @@ async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
             attempt,
             "HLS playlist read caught mid-rewrite; retrying"
         );
-        latest = text;
-        if attempt < 4 {
-            tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        if attempt + 1 < PLAYLIST_READ_ATTEMPTS {
+            tokio::time::sleep(PLAYLIST_READ_RETRY).await;
         }
     }
-    if let Some(cached) = playlist_cache_lookup(path) {
+    let marker = playlist_session_marker(path).await;
+    if let Some(cached) = playlist_cache_lookup(path, marker.as_ref()) {
         tracing::warn!(
             path,
             "serving cached HLS playlist; the live file was still incomplete after retries"
         );
         return Ok(cached);
     }
-    Ok(latest)
+    tracing::warn!(
+        path,
+        "HLS playlist still incomplete with no same-session cache; reporting not found"
+    );
+    Err(std::io::Error::new(
+        std::io::ErrorKind::NotFound,
+        "playlist mid-rewrite with no same-session cache",
+    ))
 }
 
 /// Rewrites every URI in an HLS playlist so a token-authed client can fetch
@@ -1432,24 +1495,33 @@ mod tests {
         // Local map: the eviction rule is testable without the shared
         // static (whose entries other tests may touch).
         let mut cache = HashMap::new();
-        playlist_cache_insert(&mut cache, "/hls/a/src.m3u8", "#EXTM3U\n");
+        playlist_cache_insert(&mut cache, "/hls/a/src.m3u8", None, "#EXTM3U\n");
         assert_eq!(
-            cache.get("/hls/a/src.m3u8").map(String::as_str),
+            cache
+                .get("/hls/a/src.m3u8")
+                .map(|entry| entry.text.as_str()),
             Some("#EXTM3U\n")
         );
         // Overwrite in place.
-        playlist_cache_insert(&mut cache, "/hls/a/src.m3u8", "#EXTM3U\n#EXTINF:4.0,\n");
+        playlist_cache_insert(
+            &mut cache,
+            "/hls/a/src.m3u8",
+            None,
+            "#EXTM3U\n#EXTINF:4.0,\n",
+        );
         assert_eq!(
-            cache.get("/hls/a/src.m3u8").map(String::as_str),
+            cache
+                .get("/hls/a/src.m3u8")
+                .map(|entry| entry.text.as_str()),
             Some("#EXTM3U\n#EXTINF:4.0,\n")
         );
         // Reaching the cap drops everything, then the next insert starts
         // fresh.
         for i in 0..LAST_GOOD_PLAYLISTS_MAX - 1 {
-            playlist_cache_insert(&mut cache, &format!("/hls/fill{i}"), "#EXTM3U\n");
+            playlist_cache_insert(&mut cache, &format!("/hls/fill{i}"), None, "#EXTM3U\n");
         }
         assert_eq!(cache.len(), LAST_GOOD_PLAYLISTS_MAX);
-        playlist_cache_insert(&mut cache, "/hls/one-too-many", "#EXTM3U\n");
+        playlist_cache_insert(&mut cache, "/hls/one-too-many", None, "#EXTM3U\n");
         assert_eq!(cache.len(), 1);
         assert!(cache.contains_key("/hls/one-too-many"));
         assert!(!cache.contains_key("/hls/a/src.m3u8"));
@@ -1457,12 +1529,57 @@ mod tests {
 
     #[test]
     fn playlist_cache_store_and_lookup() {
-        playlist_cache_store("/hls/static-test/src.m3u8", "#EXTM3U\n");
+        playlist_cache_store("/hls/static-test/src.m3u8", None, "#EXTM3U\n");
         assert_eq!(
-            playlist_cache_lookup("/hls/static-test/src.m3u8").as_deref(),
+            playlist_cache_lookup("/hls/static-test/src.m3u8", None).as_deref(),
             Some("#EXTM3U\n")
         );
-        assert_eq!(playlist_cache_lookup("/hls/static-test/missing.m3u8"), None);
+        assert_eq!(
+            playlist_cache_lookup("/hls/static-test/missing.m3u8", None),
+            None
+        );
+        // Clean up the shared static so other tests are not affected.
+        let mut cache = last_good_playlists()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.remove("/hls/static-test/src.m3u8");
+    }
+
+    #[test]
+    fn playlist_cache_is_bound_to_its_session() {
+        // A path is reused by every later session of the same title. An
+        // entry cached from an earlier session lists segments the new
+        // session has not written yet, so it may only be served while the
+        // session marker (the master playlist's mtime) still matches —
+        // otherwise a player prefetching those segments gets a 404 and
+        // fails the level.
+        let session_one = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000);
+        let session_two = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(2000);
+        let path = "/hls/session-test/src.m3u8";
+
+        playlist_cache_store(path, Some(session_one), "#EXTM3U\nold\n");
+        // Same session: served.
+        assert_eq!(
+            playlist_cache_lookup(path, Some(&session_one)).as_deref(),
+            Some("#EXTM3U\nold\n")
+        );
+        // Later session (marker differs): the stale entry is not served.
+        assert_eq!(playlist_cache_lookup(path, Some(&session_two)), None);
+        assert_eq!(playlist_cache_lookup(path, None), None);
+
+        // A complete read of the new session rebinds the entry.
+        playlist_cache_store(path, Some(session_two), "#EXTM3U\nnew\n");
+        assert_eq!(
+            playlist_cache_lookup(path, Some(&session_two)).as_deref(),
+            Some("#EXTM3U\nnew\n")
+        );
+        assert_eq!(playlist_cache_lookup(path, Some(&session_one)), None);
+
+        // Clean up the shared static so other tests are not affected.
+        let mut cache = last_good_playlists()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.remove(path);
     }
 
     /// A minimal ffprobe document with the given `format_name` and streams.

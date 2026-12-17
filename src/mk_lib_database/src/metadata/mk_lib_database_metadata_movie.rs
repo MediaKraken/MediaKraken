@@ -174,23 +174,36 @@ pub async fn mk_lib_database_metadata_movie_read(
     }
 }
 
+/// One language of the local movie metadata: the ISO 639-1 code the
+/// language filter matches on, plus the display name for the dropdown
+/// (the raw code when `mm_languages` lacks the language).
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMetaMoviePrimaryLanguage {
     pub primary_language: String,
+    pub language_label: String,
 }
 
+/// Distinct languages of the local movie metadata, for the metadata
+/// movie filter dropdown.
+///
+/// Reads the `mm_metadata_movie_languages_mv` materialized view
+/// (version 98) instead of grouping over every movie row per request:
+/// the view holds the distinct values of the generated language column
+/// the filter matches on (already lower-cased at generation time), and
+/// the read-time join maps each code to its display name via
+/// `mm_languages`. The view is rebuilt when its refresh stamp ages past
+/// [`MV_REFRESH_TTL_SECS`]. Pass a writable pool — the reader-side
+/// refresh writes the view and its stamp.
 pub async fn mk_lib_database_metadata_movie_languages(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<DBMetaMoviePrimaryLanguage>, sqlx::Error> {
-    // The generated column is already lower-cased at generation time, so
-    // select it directly (no lower() wrapper) — that keeps the existing
-    // mm_metadata_movie_primary_lang_gen_ndx index usable.
+    refresh_mv_if_stale(sqlx_pool, "mm_metadata_movie_languages_mv").await?;
     sqlx::query_as(
-        r#"select mm_metadata_movie_primary_lang_gen as primary_language
-        from mm_metadata_movie
-        where mm_metadata_movie_primary_lang_gen <> ''
-        group by 1
-        order by 1"#,
+        r#"select v.language as primary_language,
+                  coalesce(l.language, v.language) as language_label
+           from mm_metadata_movie_languages_mv v
+           left join mm_languages l on lower(l.code) = v.language
+           order by v.language"#,
     )
     .fetch_all(sqlx_pool)
     .await
@@ -283,15 +296,16 @@ pub async fn mk_lib_database_metadata_movie_count(
     }
 }
 
-/// How long a genre materialized view may stay stale before a reader
-/// rebuilds it, in seconds. The genre lists feed filter dropdowns and
-/// change only when metadata is imported or media is scanned, so a
-/// ten-minute window is invisible in practice.
-pub const GENRE_MV_REFRESH_TTL_SECS: i64 = 600;
+/// How long a filter materialized view (genre or language list) may
+/// stay stale before a reader rebuilds it, in seconds. The lists feed
+/// filter dropdowns and change only when metadata is imported or media
+/// is scanned, so a ten-minute window is invisible in practice.
+pub const MV_REFRESH_TTL_SECS: i64 = 600;
 
-/// Rebuild a genre materialized view (see version 96) when its refresh
-/// stamp in `mm_mv_refresh_stamps` is older than
-/// [`GENRE_MV_REFRESH_TTL_SECS`] or missing.
+/// Rebuild a filter materialized view (the genre views of version 96,
+/// the language views of version 98) when its refresh stamp in
+/// `mm_mv_refresh_stamps` is older than [`MV_REFRESH_TTL_SECS`] or
+/// missing.
 ///
 /// Concurrent readers race for a session advisory lock keyed on the view
 /// name (`hashtext` of it, so each view has its own key): only the holder
@@ -301,12 +315,12 @@ pub const GENRE_MV_REFRESH_TTL_SECS: i64 = 600;
 /// connection would stall every later reader's refresh until the
 /// connection is recycled. `REFRESH ... CONCURRENTLY` cannot run inside a
 /// transaction (hence the explicit connection) and needs the view's
-/// unique index (the version 96 block creates it).
+/// unique index (the version 96 and 98 blocks create them).
 ///
 /// `sqlx_pool` must be writable: the refresh writes the view and the
 /// stamp. The view read the callers do afterwards is tiny, so passing the
 /// rw pool costs nothing.
-pub(crate) async fn refresh_genre_mv_if_stale(
+pub(crate) async fn refresh_mv_if_stale(
     sqlx_pool: &sqlx::PgPool,
     mv_name: &str,
 ) -> Result<(), sqlx::Error> {
@@ -320,7 +334,7 @@ pub(crate) async fn refresh_genre_mv_if_stale(
     .fetch_optional(sqlx_pool)
     .await?;
     let is_stale = match stamp_age {
-        Some((Some(age_secs),)) => age_secs >= GENRE_MV_REFRESH_TTL_SECS,
+        Some((Some(age_secs),)) => age_secs >= MV_REFRESH_TTL_SECS,
         // No stamp row at all: treat the view as stale.
         _ => true,
     };
@@ -369,12 +383,12 @@ pub(crate) async fn refresh_genre_mv_if_stale(
 /// per request: the view holds the distinct genre names (genres live in
 /// the movie json in TMDB shape, and the `name` member is what the
 /// dropdown shows) and is rebuilt when its refresh stamp ages past
-/// [`GENRE_MV_REFRESH_TTL_SECS`]. Pass a writable pool — the reader-side
+/// [`MV_REFRESH_TTL_SECS`]. Pass a writable pool — the reader-side
 /// refresh writes the view and its stamp.
 pub async fn mk_lib_database_metadata_movie_genres(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<Vec<String>, sqlx::Error> {
-    refresh_genre_mv_if_stale(sqlx_pool, "mm_metadata_movie_genres_mv").await?;
+    refresh_mv_if_stale(sqlx_pool, "mm_metadata_movie_genres_mv").await?;
     let rows: Vec<(String,)> =
         sqlx::query_as(r#"select genre from mm_metadata_movie_genres_mv order by genre"#)
             .fetch_all(sqlx_pool)

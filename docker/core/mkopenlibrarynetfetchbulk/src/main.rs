@@ -213,9 +213,9 @@ async fn run_bulk_cover_archive_upload(options: BulkImageCoverLoadOptions) -> an
 async fn run_bulk_import(pool: Pool<Postgres>) -> anyhow::Result<()> {
     // We define this as a vector of borrowed strings (static)
     let jobs = vec![
-        ("tmp_mm_openlib_author", "ol_dump_authors_latest.txt.gz"),
-        ("tmp_mm_openlib_work", "ol_dump_works_latest.txt.gz"),
-        ("tmp_mm_openlib_edition", "ol_dump_editions_latest.txt.gz"),
+        ("tmp_openlib_author", "ol_dump_authors_latest.txt.gz"),
+        ("tmp_openlib_work", "ol_dump_works_latest.txt.gz"),
+        ("tmp_openlib_edition", "ol_dump_editions_latest.txt.gz"),
     ];
 
     println!("🚀 Starting Stream-Download & Import...");

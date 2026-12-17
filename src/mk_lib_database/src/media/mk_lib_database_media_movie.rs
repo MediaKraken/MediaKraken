@@ -521,14 +521,14 @@ pub async fn mk_lib_database_media_movie_filter_read(
 /// and read — so every offered genre can actually match a row on the page
 /// — with the class enum as a column instead of a per-request filter. The
 /// view is rebuilt when its refresh stamp ages past
-/// [`crate::database_metadata::mk_lib_database_metadata_movie::GENRE_MV_REFRESH_TTL_SECS`];
+/// [`crate::database_metadata::mk_lib_database_metadata_movie::MV_REFRESH_TTL_SECS`];
 /// pass a writable pool (the reader-side refresh writes the view and its
 /// stamp, and the view read itself is tiny).
 pub async fn mk_lib_database_media_movie_genres(
     sqlx_pool: &sqlx::PgPool,
     class_enum: i16,
 ) -> Result<Vec<String>, sqlx::Error> {
-    crate::database_metadata::mk_lib_database_metadata_movie::refresh_genre_mv_if_stale(
+    crate::database_metadata::mk_lib_database_metadata_movie::refresh_mv_if_stale(
         sqlx_pool,
         "mm_media_movie_genres_mv",
     )
@@ -542,6 +542,48 @@ pub async fn mk_lib_database_media_movie_genres(
     .fetch_all(sqlx_pool)
     .await?;
     Ok(rows.into_iter().map(|(genre,)| genre).collect())
+}
+
+/// One language of the movies that have local media: the ISO 639-1 code
+/// the language filter matches on, plus the display name for the dropdown
+/// (the raw code when `mm_languages` lacks the language).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaMoviePrimaryLanguage {
+    pub primary_language: String,
+    pub language_label: String,
+}
+
+/// Distinct languages of the movies that have local media of
+/// `class_enum`, for the media movie filter dropdown. Reads the
+/// `mm_media_movie_languages_mv` materialized view (version 98), which
+/// keeps the `mm_media`/`mm_metadata_movie` join of the media movie
+/// filter count and read — so every offered language can actually match
+/// a row on the page — with the class enum as a column instead of a
+/// per-request filter, exactly like the genre list. The view is rebuilt
+/// when its refresh stamp ages past
+/// [`crate::database_metadata::mk_lib_database_metadata_movie::MV_REFRESH_TTL_SECS`];
+/// pass a writable pool (the reader-side refresh writes the view and its
+/// stamp, and the view read itself is tiny).
+pub async fn mk_lib_database_media_movie_languages(
+    sqlx_pool: &sqlx::PgPool,
+    class_enum: i16,
+) -> Result<Vec<DBMediaMoviePrimaryLanguage>, sqlx::Error> {
+    crate::database_metadata::mk_lib_database_metadata_movie::refresh_mv_if_stale(
+        sqlx_pool,
+        "mm_media_movie_languages_mv",
+    )
+    .await?;
+    sqlx::query_as(
+        r#"select v.language as primary_language,
+                  coalesce(l.language, v.language) as language_label
+           from mm_media_movie_languages_mv v
+           left join mm_languages l on lower(l.code) = v.language
+           where v.class_enum = $1
+           order by v.language"#,
+    )
+    .bind(class_enum)
+    .fetch_all(sqlx_pool)
+    .await
 }
 
 /// The metadata guid a media guid belongs to (the movie detail route takes

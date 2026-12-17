@@ -131,7 +131,16 @@ sub execute()
         end if
         if variantUrl <> "" then
             variantResp = httpGet(variantUrl, cookie)
-            if variantResp.code = 200 then ready = true
+            ' A 200 alone is not "ready": the web app can answer a read
+            ' that caught ffmpeg mid-rewrite with a 200 and a truncated
+            ' body, and a player handed a playlist it cannot parse fails
+            ' the level outright. Only a body carrying the #EXTM3U header
+            ' counts — and waiting for one guarantees the web app's
+            ' last-good cache holds a complete entry for this session
+            ' before the player starts fetching.
+            if variantResp.code = 200 and Left(variantResp.body, 7) = "#EXTM3U" then
+                ready = true
+            end if
         end if
         mkSleep(500)
     end while

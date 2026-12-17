@@ -321,18 +321,20 @@ pub async fn user_metadata_movie(
             status_filter.as_deref(),
         )
         .unwrap();
+        // The rw pool on purpose: the language list reads a materialized
+        // view the function rebuilds when its refresh stamp ages (version
+        // 98), and the rebuild writes.
         let primary_language_options: Vec<FilterOption> =
-            mk_lib_database::mk_lib_database_language::mk_lib_database_language_read(
-                &state.sqlx_pool_ro,
-            )
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .map(|row| FilterOption {
-                label: row.language,
-                query_value: row.code.to_lowercase(),
-            })
-            .collect();
+            mk_lib_database::database_metadata::mk_lib_database_metadata_movie::
+                mk_lib_database_metadata_movie_languages(&state.sqlx_pool_rw)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|row| FilterOption {
+                    label: row.language_label,
+                    query_value: row.primary_language,
+                })
+                .collect();
         // The rw pool on purpose: the genre list reads a materialized view
         // the function rebuilds when its refresh stamp ages (version 96),
         // and the rebuild writes.

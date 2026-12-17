@@ -13,7 +13,7 @@ pub async fn mk_lib_database_metadata_openlib_author_detail(
     author_id: String,
 ) -> Result<serde_json::Value, sqlx::Error> {
     let row: (serde_json::Value,) =
-        sqlx::query_as(r#"select data from mm_openlib_author where key = $1"#)
+        sqlx::query_as(r#"select data from openlib_author where key = $1"#)
             .bind(author_id)
             .fetch_one(sqlx_pool)
             .await?;
@@ -26,7 +26,7 @@ pub async fn mk_lib_database_metadata_openlib_edition_detail(
     edition_id: String,
 ) -> Result<serde_json::Value, sqlx::Error> {
     let row: (serde_json::Value,) =
-        sqlx::query_as(r#"select data from mm_openlib_edition where key = $1"#)
+        sqlx::query_as(r#"select data from openlib_edition where key = $1"#)
             .bind(edition_id)
             .fetch_one(sqlx_pool)
             .await?;
@@ -39,7 +39,7 @@ pub async fn mk_lib_database_metadata_openlib_work_detail(
     work_id: String,
 ) -> Result<serde_json::Value, sqlx::Error> {
     let row: (serde_json::Value,) =
-        sqlx::query_as(r#"select data from mm_openlib_work where key = $1"#)
+        sqlx::query_as(r#"select data from openlib_work where key = $1"#)
             .bind(work_id)
             .fetch_one(sqlx_pool)
             .await?;
@@ -65,7 +65,7 @@ pub async fn mk_lib_database_metadata_openlib_work_read(
         sqlx::query_as(
             r#"select key as mm_openlib_work_id,
             coalesce(data->>'title', '') as mm_openlib_work_name
-            from mm_openlib_work
+            from openlib_work
             where data->>'title' % $1
             order by key
             offset $2 limit $3"#,
@@ -79,7 +79,7 @@ pub async fn mk_lib_database_metadata_openlib_work_read(
         sqlx::query_as(
             r#"select key as mm_openlib_work_id,
             coalesce(data->>'title', '') as mm_openlib_work_name
-            from mm_openlib_work
+            from openlib_work
             order by key
             offset $1 limit $2"#,
         )
@@ -96,13 +96,13 @@ pub async fn mk_lib_database_metadata_openlib_work_count(
 ) -> Result<i64, sqlx::Error> {
     if !search_value.is_empty() {
         let row: (i64,) =
-            sqlx::query_as(r#"select count(*) from mm_openlib_work where data->>'title' % $1"#)
+            sqlx::query_as(r#"select count(*) from openlib_work where data->>'title' % $1"#)
                 .bind(search_value)
                 .fetch_one(sqlx_pool)
                 .await?;
         Ok(row.0)
     } else {
-        let row: (i64,) = sqlx::query_as(r#"select count(*) from mm_openlib_work"#)
+        let row: (i64,) = sqlx::query_as(r#"select count(*) from openlib_work"#)
             .fetch_one(sqlx_pool)
             .await?;
         Ok(row.0)
@@ -120,7 +120,7 @@ pub async fn mk_lib_database_metadata_openlib_work_id_by_isbn(
 ) -> Result<String, sqlx::Error> {
     let row: (String,) = sqlx::query_as(
         r#"select e.data->'works'->0->>'key'
-        from mm_openlib_edition e
+        from openlib_edition e
         where e.data->'isbn_10' @> jsonb_build_array($1)
            or e.data->'isbn_13' @> jsonb_build_array($2)
         limit 1"#,
@@ -146,16 +146,15 @@ pub async fn mk_lib_database_metadata_openlib_author_upsert(
     let json_json: serde_json::Value =
         serde_json::from_str(json_data).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
     let mut transaction = sqlx_pool.begin().await?;
-    let updated = sqlx::query(
-        r#"update mm_openlib_author set data = $2, last_modified = now() where key = $1"#,
-    )
-    .bind(author_id)
-    .bind(&json_json)
-    .execute(&mut *transaction)
-    .await?;
+    let updated =
+        sqlx::query(r#"update openlib_author set data = $2, last_modified = now() where key = $1"#)
+            .bind(author_id)
+            .bind(&json_json)
+            .execute(&mut *transaction)
+            .await?;
     if updated.rows_affected() == 0 {
         sqlx::query(
-            r#"insert into mm_openlib_author (key, last_modified, data) values ($1, now(), $2)"#,
+            r#"insert into openlib_author (key, last_modified, data) values ($1, now(), $2)"#,
         )
         .bind(author_id)
         .bind(&json_json)
@@ -178,7 +177,7 @@ pub async fn mk_lib_database_metadata_openlib_edition_upsert(
         serde_json::from_str(json_data).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
     let mut transaction = sqlx_pool.begin().await?;
     let updated = sqlx::query(
-        r#"update mm_openlib_edition set data = $2, last_modified = now() where key = $1"#,
+        r#"update openlib_edition set data = $2, last_modified = now() where key = $1"#,
     )
     .bind(edition_id)
     .bind(&json_json)
@@ -186,7 +185,7 @@ pub async fn mk_lib_database_metadata_openlib_edition_upsert(
     .await?;
     if updated.rows_affected() == 0 {
         sqlx::query(
-            r#"insert into mm_openlib_edition (key, last_modified, data) values ($1, now(), $2)"#,
+            r#"insert into openlib_edition (key, last_modified, data) values ($1, now(), $2)"#,
         )
         .bind(edition_id)
         .bind(&json_json)
@@ -222,16 +221,15 @@ pub async fn mk_lib_database_metadata_openlib_work_upsert(
     let json_json: serde_json::Value =
         serde_json::from_str(json_data).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
     let mut transaction = sqlx_pool.begin().await?;
-    let updated = sqlx::query(
-        r#"update mm_openlib_work set data = $2, last_modified = now() where key = $1"#,
-    )
-    .bind(work_id)
-    .bind(&json_json)
-    .execute(&mut *transaction)
-    .await?;
+    let updated =
+        sqlx::query(r#"update openlib_work set data = $2, last_modified = now() where key = $1"#)
+            .bind(work_id)
+            .bind(&json_json)
+            .execute(&mut *transaction)
+            .await?;
     if updated.rows_affected() == 0 {
         sqlx::query(
-            r#"insert into mm_openlib_work (key, last_modified, data) values ($1, now(), $2)"#,
+            r#"insert into openlib_work (key, last_modified, data) values ($1, now(), $2)"#,
         )
         .bind(work_id)
         .bind(&json_json)
@@ -249,14 +247,14 @@ pub async fn mk_lib_database_metadata_openlib_work_id_by_name(
     // TODO can be more than one by name
     // TODO sort by release date
     let row: (String,) =
-        sqlx::query_as(r#"select key from mm_openlib_work where data->>'title' = $1 limit 1"#)
+        sqlx::query_as(r#"select key from openlib_work where data->>'title' = $1 limit 1"#)
             .bind(work_name)
             .fetch_one(sqlx_pool)
             .await?;
     Ok(row.0)
 }
 
-/// One row of the live `mm_openlib_work` legacy OpenLibrary mirror.
+/// One row of the live `openlib_work` legacy OpenLibrary mirror.
 ///
 /// The live table carries the legacy columns (`key`, `data`); the
 /// `mm_openlib_work_id`/`mm_openlib_work_json` columns the other openlib
@@ -282,7 +280,7 @@ pub async fn mk_lib_database_metadata_openlib_legacy_browse(
     sqlx::query_as(
         r#"select key as mm_openlib_work_id,
            coalesce(data, '{}'::jsonb) as mm_openlib_work_json
-           from mm_openlib_work
+           from openlib_work
            order by lower(public.immutable_unaccent('unaccent'::regdictionary, data->>'title')), key
            offset $1 limit $2"#,
     )
@@ -296,7 +294,7 @@ pub async fn mk_lib_database_metadata_openlib_legacy_browse(
 pub async fn mk_lib_database_metadata_openlib_legacy_count(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<i64, sqlx::Error> {
-    let count: i64 = sqlx::query_scalar("select count(*) from mm_openlib_work")
+    let count: i64 = sqlx::query_scalar("select count(*) from openlib_work")
         .fetch_one(sqlx_pool)
         .await?;
     Ok(count)
@@ -310,7 +308,7 @@ pub async fn mk_lib_database_metadata_openlib_legacy_by_key(
     sqlx::query_as(
         r#"select key as mm_openlib_work_id,
            coalesce(data, '{}'::jsonb) as mm_openlib_work_json
-           from mm_openlib_work
+           from openlib_work
            where key = $1"#,
     )
     .bind(key)
