@@ -7,9 +7,12 @@ use std::{
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
     process::{Child, Command},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const HTTP_BIND_ADDR: &str = "127.0.0.1:7878";
@@ -34,12 +37,34 @@ const MPV_APP_ID: &str = "theater-video";
 const META_WINDOW_TITLE: &str = "theater-meta";
 const META_BIN_ENV: &str = "THEATER_THIN_META_BIN";
 const META_BIN_NAME: &str = "theater_thin_meta";
+/// Idle-screen image shown on both panels while nothing plays. Resolved from
+/// this env var first, then from next to this binary, then from the
+/// compiled-in copy of src/art/K3.png; the metadata client resolves it the
+/// same way, so no file has to be deployed beside the binaries.
+const IDLE_IMAGE_ENV: &str = "THEATER_THIN_IDLE_IMAGE";
+const IDLE_IMAGE_NAME: &str = "K3.png";
+const EMBEDDED_IDLE_IMAGE: &[u8] = include_bytes!("../../../src/art/K3.png");
+/// How often the display supervisor polls mpv for playback state.
+const DISPLAY_TICK_INTERVAL: Duration = Duration::from_secs(1);
+/// Timeout for reading replies off the mpv IPC socket.
+const MPV_IPC_REPLY_TIMEOUT: Duration = Duration::from_secs(2);
+/// Window after a /api/play loadfile during which the supervisor does not
+/// assume mpv went idle; a slow-opening file would otherwise be clobbered by
+/// the idle image load.
+const MEDIA_LOAD_GRACE: Duration = Duration::from_secs(5);
+/// Give up loading the idle image after this many failed attempts so a
+/// missing file does not spam loadfile commands every second.
+const IDLE_IMAGE_MAX_ATTEMPTS: u32 = 3;
 
 #[derive(Debug, Clone)]
 struct NowPlaying {
     state: String,
     title: String,
     path: String,
+    /// Playback position in seconds; `None` while idle or unknown.
+    position: Option<f64>,
+    /// Total duration in seconds; `None` while idle or unknown.
+    duration: Option<f64>,
 }
 
 impl Default for NowPlaying {
@@ -48,6 +73,8 @@ impl Default for NowPlaying {
             state: "idle".to_string(),
             title: String::new(),
             path: String::new(),
+            position: None,
+            duration: None,
         }
     }
 }
@@ -68,6 +95,9 @@ impl MpvController {
             .arg(format!("--wayland-app-id={MPV_APP_ID}"))
             .arg("--fs")
             .arg("--idle=yes")
+            // Hold the idle-screen image on screen indefinitely instead of
+            // ending playback after mpv's default image display duration.
+            .arg("--image-display-duration=inf")
             .arg(format!("--input-ipc-server={}", socket_path.display()))
             .env("WAYLAND_DISPLAY", wayland_display)
             .spawn()?;
@@ -113,6 +143,52 @@ impl MpvController {
             .write_all(command.as_bytes())
             .map_err(|e| format!("write: {e}"))?;
         Ok(())
+    }
+
+    /// Query several properties in a single IPC round trip. Returns one `data`
+    /// value per requested property, in order; entries stay `None` when the
+    /// reply is missing, malformed, or the socket times out.
+    fn query_properties(&self, names: &[&str]) -> Vec<Option<Value>> {
+        let mut replies = vec![None; names.len()];
+        let Ok(mut stream) = UnixStream::connect(&self.socket_path) else {
+            return replies;
+        };
+        let _ = stream.set_write_timeout(Some(MPV_SOCKET_WRITE_TIMEOUT));
+        let _ = stream.set_read_timeout(Some(MPV_IPC_REPLY_TIMEOUT));
+        for (index, name) in names.iter().enumerate() {
+            let request = json!({"command": ["get_property", name], "request_id": index + 1})
+                .to_string()
+                + "\n";
+            if stream.write_all(request.as_bytes()).is_err() {
+                return replies;
+            }
+        }
+        let deadline = Instant::now() + MPV_IPC_REPLY_TIMEOUT;
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        while replies.iter().any(Option::is_none) && Instant::now() < deadline {
+            let Ok(read) = stream.read(&mut chunk) else {
+                break;
+            };
+            if read == 0 {
+                break;
+            }
+            buf.extend_from_slice(&chunk[..read]);
+            while let Some(position) = buf.iter().position(|byte| *byte == b'\n') {
+                let line: Vec<u8> = buf.drain(..=position).collect();
+                let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+                    continue;
+                };
+                let Some(request_id) = value.get("request_id").and_then(Value::as_u64) else {
+                    continue;
+                };
+                let index = request_id.saturating_sub(1) as usize;
+                if index < replies.len() && replies[index].is_none() {
+                    replies[index] = value.get("data").cloned();
+                }
+            }
+        }
+        replies
     }
 
     fn shutdown(&self) {
@@ -267,15 +343,185 @@ fn meta_client_bin() -> Option<PathBuf> {
         .map(|dir| dir.join(META_BIN_NAME))
 }
 
-fn spawn_meta_client(bin: &Path, wayland_display: &str) -> std::io::Result<Child> {
-    Command::new(bin)
+fn spawn_meta_client(
+    bin: &Path,
+    wayland_display: &str,
+    idle_image: Option<&Path>,
+) -> std::io::Result<Child> {
+    let mut command = Command::new(bin);
+    command
         .env("WAYLAND_DISPLAY", wayland_display)
         // Force FLTK's native Wayland backend: sway only sets XWayland's
         // DISPLAY in its own environment, so daemon-spawned children cannot
         // use an X11 client.
         .env("FLTK_BACKEND", "wayland")
-        .env("THEATER_THIN_API_ADDR", HTTP_BIND_ADDR)
-        .spawn()
+        .env("THEATER_THIN_API_ADDR", HTTP_BIND_ADDR);
+    if let Some(image) = idle_image {
+        command.env(IDLE_IMAGE_ENV, image);
+    }
+    command.spawn()
+}
+
+/// Idle-screen image: env var first, then K3.png next to this binary, then
+/// the compiled-in copy materialized under $XDG_RUNTIME_DIR so mpv has a
+/// real file to load.
+fn idle_image_path() -> Option<PathBuf> {
+    let candidate = env::var_os(IDLE_IMAGE_ENV)
+        .map(PathBuf::from)
+        .or_else(|| {
+            env::current_exe()
+                .ok()?
+                .parent()
+                .map(|dir| dir.join(IDLE_IMAGE_NAME))
+        })
+        .filter(|path| path.is_file());
+    if let Some(candidate) = candidate {
+        return Some(candidate);
+    }
+    let dir = env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(env::temp_dir);
+    let embedded = dir.join("theater_thin_idle.png");
+    match fs::write(&embedded, EMBEDDED_IDLE_IMAGE) {
+        Ok(()) => Some(embedded),
+        Err(e) => {
+            eprintln!(
+                "warning: failed to write embedded idle image to {}: {e}",
+                embedded.display()
+            );
+            None
+        }
+    }
+}
+
+/// Whether mpv's current file is the idle image (exact match on the path we
+/// passed to loadfile, or a canonicalized match).
+fn is_idle_image_file(filename: &str, idle_image: &Path) -> bool {
+    if filename.is_empty() {
+        return false;
+    }
+    filename == idle_image.to_string_lossy().as_ref()
+        || Path::new(filename)
+            .canonicalize()
+            .is_ok_and(|path| path == idle_image)
+}
+
+fn file_stem_of(path: &str) -> String {
+    Path::new(path)
+        .file_stem()
+        .map(|stem| stem.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string())
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|since| since.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn finite_number(value: Option<&Value>) -> Option<f64> {
+    value
+        .and_then(Value::as_f64)
+        .filter(|number| number.is_finite())
+}
+
+/// Keeps both idle screens and the now-playing metadata in sync with what mpv
+/// is actually doing: loads the idle image onto the HDMI panel whenever mpv
+/// goes idle (startup, stop, natural end of playback) and publishes
+/// position/duration while real media plays. The metadata client on the DSI
+/// panel renders the LCD side from the same now-playing state.
+fn spawn_display_supervisor(
+    controller: Arc<MpvController>,
+    now_playing: Arc<Mutex<NowPlaying>>,
+    idle_image: Option<PathBuf>,
+    last_load: Arc<AtomicU64>,
+) {
+    thread::spawn(move || {
+        let mut image_attempts = 0u32;
+        loop {
+            thread::sleep(DISPLAY_TICK_INTERVAL);
+            let replies = controller.query_properties(&[
+                "idle-active",
+                "filename",
+                "time-pos",
+                "duration",
+                "eof-reached",
+            ]);
+            let idle_active = replies
+                .first()
+                .and_then(|reply| reply.as_ref())
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            let filename = replies
+                .get(1)
+                .and_then(|reply| reply.as_ref())
+                .and_then(Value::as_str)
+                .unwrap_or_default();
+            let idle_image_shown = idle_image
+                .as_deref()
+                .is_some_and(|image| is_idle_image_file(filename, image));
+
+            let mut guard = match now_playing.lock() {
+                Ok(guard) => guard,
+                Err(poisoned) => poisoned.into_inner(),
+            };
+
+            if !idle_active && !idle_image_shown {
+                // Real media is loaded: publish its playback metadata.
+                image_attempts = 0;
+                if guard.state == "idle" {
+                    guard.state = "playing".to_string();
+                }
+                if guard.title.is_empty() && !filename.is_empty() {
+                    guard.title = file_stem_of(filename);
+                    guard.path = filename.to_string();
+                }
+                guard.position = finite_number(replies.get(2).and_then(|r| r.as_ref()));
+                guard.duration = finite_number(replies.get(3).and_then(|r| r.as_ref()));
+            } else if idle_active {
+                // mpv holds nothing right now. Right after /api/play the file
+                // may still be opening, so only fall back to the idle screen
+                // once the load grace window has passed or playback ended.
+                let last = last_load.load(Ordering::Relaxed);
+                let still_loading = last != 0
+                    && now_millis().saturating_sub(last)
+                        < MEDIA_LOAD_GRACE.as_millis().try_into().unwrap_or(u64::MAX);
+                let ended = replies
+                    .get(4)
+                    .and_then(|reply| reply.as_ref())
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                if ended || !still_loading {
+                    if !idle_image_shown
+                        && image_attempts < IDLE_IMAGE_MAX_ATTEMPTS
+                        && let Some(image) = &idle_image
+                    {
+                        image_attempts += 1;
+                        let command =
+                            json!({"command": ["loadfile", image.to_string_lossy(), "replace"]})
+                                .to_string()
+                                + "\n";
+                        if controller.send(&command).is_err() {
+                            eprintln!("failed to send idle image loadfile to mpv");
+                        }
+                    }
+                    guard.state = "idle".to_string();
+                    guard.title.clear();
+                    guard.path.clear();
+                    guard.position = None;
+                    guard.duration = None;
+                }
+            } else {
+                // The idle image itself is the current file: stay idle.
+                guard.state = "idle".to_string();
+                guard.title.clear();
+                guard.path.clear();
+                guard.position = None;
+                guard.duration = None;
+            }
+        }
+    });
 }
 
 fn runtime_socket_path() -> PathBuf {
@@ -335,15 +581,24 @@ fn main() {
         eprintln!("mpv readiness check failed: {e}");
     }
 
+    let idle_image = idle_image_path();
+    if idle_image.is_none() {
+        eprintln!(
+            "warning: {IDLE_IMAGE_NAME} not found (set {IDLE_IMAGE_ENV} to override); idle screens stay blank"
+        );
+    }
+
     // Metadata client on the DSI panel: a side display, so a missing or
     // crashed instance only costs the metadata screen, never the video stack.
     let meta_bin = meta_client_bin();
     let mut meta_child = None;
     match meta_bin.as_deref() {
-        Some(bin) if bin.is_file() => match spawn_meta_client(bin, sway.wayland_display()) {
-            Ok(child) => meta_child = Some(child),
-            Err(e) => eprintln!("Failed to launch metadata client: {e}"),
-        },
+        Some(bin) if bin.is_file() => {
+            match spawn_meta_client(bin, sway.wayland_display(), idle_image.as_deref()) {
+                Ok(child) => meta_child = Some(child),
+                Err(e) => eprintln!("Failed to launch metadata client: {e}"),
+            }
+        }
         Some(bin) => eprintln!(
             "warning: metadata client {} is not a file; DSI metadata screen disabled",
             bin.display()
@@ -363,18 +618,38 @@ fn main() {
     }
 
     let now_playing = Arc::new(Mutex::new(NowPlaying::default()));
-    run_http_api(Arc::clone(&controller), token, media_root, now_playing);
+    let last_load = Arc::new(AtomicU64::new(0));
+    run_http_api(
+        Arc::clone(&controller),
+        token,
+        media_root,
+        Arc::clone(&now_playing),
+        Arc::clone(&last_load),
+    );
+    spawn_display_supervisor(
+        Arc::clone(&controller),
+        now_playing,
+        idle_image.clone(),
+        last_load,
+    );
 
     // Only supervise the meta client if its binary exists; a missing binary is
     // a deployment problem respawn cannot fix, and retrying would spam logs.
     let meta_bin = meta_bin.filter(|bin| bin.is_file());
-    supervise_stack(&sway, &controller, meta_bin.as_deref(), &mut meta_child);
+    supervise_stack(
+        &sway,
+        &controller,
+        meta_bin.as_deref(),
+        idle_image.as_deref(),
+        &mut meta_child,
+    );
 }
 
 fn supervise_stack(
     sway: &SwayController,
     mpv: &MpvController,
     meta_bin: Option<&Path>,
+    idle_image: Option<&Path>,
     meta_child: &mut Option<Child>,
 ) {
     // The HTTP API runs on background threads; this loop only supervises the
@@ -400,7 +675,7 @@ fn supervise_stack(
             if let Some(mut dead) = meta_child.take() {
                 let _ = dead.wait();
             }
-            match spawn_meta_client(bin, sway.wayland_display()) {
+            match spawn_meta_client(bin, sway.wayland_display(), idle_image) {
                 Ok(child) => *meta_child = Some(child),
                 Err(e) => eprintln!("metadata client respawn failed: {e}"),
             }
@@ -433,6 +708,7 @@ fn run_http_api(
     token: Option<String>,
     media_root: Option<PathBuf>,
     now_playing: Arc<Mutex<NowPlaying>>,
+    last_load: Arc<AtomicU64>,
 ) {
     thread::spawn(move || {
         let listener = match TcpListener::bind(HTTP_BIND_ADDR) {
@@ -450,6 +726,7 @@ fn run_http_api(
                     let token = token.clone();
                     let media_root = media_root.clone();
                     let now_playing = Arc::clone(&now_playing);
+                    let last_load = Arc::clone(&last_load);
                     thread::spawn(move || {
                         if let Err(e) = handle_client(
                             stream,
@@ -457,6 +734,7 @@ fn run_http_api(
                             token.as_deref(),
                             media_root.as_deref(),
                             &now_playing,
+                            &last_load,
                         ) {
                             eprintln!("HTTP API request failed: {e}");
                         }
@@ -474,6 +752,7 @@ fn handle_client(
     token: Option<&str>,
     media_root: Option<&Path>,
     now_playing: &Mutex<NowPlaying>,
+    last_load: &AtomicU64,
 ) -> std::io::Result<()> {
     stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
@@ -531,6 +810,7 @@ fn handle_client(
         auth_header.as_deref(),
         media_root,
         now_playing,
+        last_load,
     );
     write_response(&mut stream, status, &body)
 }
@@ -576,6 +856,7 @@ fn route_request(
     auth_header: Option<&str>,
     media_root: Option<&Path>,
     now_playing: &Mutex<NowPlaying>,
+    last_load: &AtomicU64,
 ) -> (&'static str, String) {
     if method == "GET" && path == "/api/health" {
         return (
@@ -597,6 +878,8 @@ fn route_request(
                 "state": snapshot.state,
                 "title": snapshot.title,
                 "path": snapshot.path,
+                "position": snapshot.position,
+                "duration": snapshot.duration,
             })
             .to_string(),
         );
@@ -644,6 +927,7 @@ fn route_request(
                 json!({"path": resolved.to_string_lossy()}),
             );
             if result.0 == "200 OK" {
+                last_load.store(now_millis(), Ordering::Relaxed);
                 let title = resolved
                     .file_stem()
                     .map(|stem| stem.to_string_lossy().into_owned())
@@ -711,6 +995,8 @@ fn set_now_playing(now_playing: &Mutex<NowPlaying>, state: &str, title: &str, pa
         guard.state = state.to_string();
         guard.title = title.to_string();
         guard.path = path.to_string();
+        guard.position = None;
+        guard.duration = None;
     }
 }
 
@@ -835,4 +1121,84 @@ fn url_decode(value: &str) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fake mpv IPC endpoint: answers every get_property, but writes the
+    /// replies back out of order so reply matching by request_id is covered.
+    fn fake_mpv(socket_path: &Path) -> thread::JoinHandle<()> {
+        let listener =
+            std::os::unix::net::UnixListener::bind(socket_path).expect("bind fake mpv socket");
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept fake mpv client");
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            while buf.iter().filter(|byte| **byte == b'\n').count() < 5 {
+                let read = stream.read(&mut chunk).expect("read commands");
+                assert!(read > 0, "client closed early");
+                buf.extend_from_slice(&chunk[..read]);
+            }
+            let mut replies = Vec::new();
+            for line in buf.split(|byte| *byte == b'\n') {
+                if line.is_empty() {
+                    continue;
+                }
+                let value: Value = serde_json::from_slice(line).expect("command json");
+                let name = value["command"][1].as_str().expect("property name");
+                let request_id = value["request_id"].as_u64().expect("request id");
+                let data = match name {
+                    "idle-active" => json!(true),
+                    "filename" => json!("/media/movie.mkv"),
+                    "time-pos" => json!(42.5),
+                    "duration" => json!(120.0),
+                    "eof-reached" => json!(false),
+                    other => panic!("unexpected property {other}"),
+                };
+                replies.push(json!({"request_id": request_id, "data": data}).to_string() + "\n");
+            }
+            for reply in replies.into_iter().rev() {
+                stream.write_all(reply.as_bytes()).expect("write reply");
+            }
+        })
+    }
+
+    #[test]
+    fn query_properties_returns_data_per_requested_property() {
+        let socket_path =
+            env::temp_dir().join(format!("theater_thin_ipc_test_{}.sock", std::process::id()));
+        let _ = fs::remove_file(&socket_path);
+        let server = fake_mpv(&socket_path);
+        let controller = MpvController {
+            child: Mutex::new(None),
+            socket_path: socket_path.clone(),
+        };
+        let replies = controller.query_properties(&[
+            "idle-active",
+            "filename",
+            "time-pos",
+            "duration",
+            "eof-reached",
+        ]);
+        server.join().expect("fake mpv thread");
+        assert_eq!(replies[0].as_ref().and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            replies[1].as_ref().and_then(Value::as_str),
+            Some("/media/movie.mkv")
+        );
+        assert_eq!(replies[2].as_ref().and_then(Value::as_f64), Some(42.5));
+        assert_eq!(replies[3].as_ref().and_then(Value::as_f64), Some(120.0));
+        assert_eq!(replies[4].as_ref().and_then(Value::as_bool), Some(false));
+        let _ = fs::remove_file(&socket_path);
+    }
+
+    #[test]
+    fn finite_number_rejects_non_numeric_and_infinite_values() {
+        assert_eq!(finite_number(Some(&json!(12.5))), Some(12.5));
+        assert_eq!(finite_number(Some(&json!(null))), None);
+        assert_eq!(finite_number(Some(&json!("42"))), None);
+        assert_eq!(finite_number(None), None);
+    }
 }

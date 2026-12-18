@@ -1,4 +1,8 @@
 [workspace]
+# v1 unified fltk-bundled (declared by the other FLTK members) into every
+# member's resolve, so theater_thin_meta's per-arch feature split never took
+# effect; v2/v3 scope features per target
+resolver = "3"
 
 members = [
     "brother_print_label",
@@ -7,7 +11,7 @@ members = [
     "pi_voice",
     "theater_controller_pi",
     "theater_full",
-    "theater_thin_pi",
+    "theater_thin",
     "theater_thin_meta",
 ]
 

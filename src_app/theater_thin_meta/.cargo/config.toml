@@ -1,0 +1,18 @@
+# fltk-sys source build (aarch64/LibreELEC): headless theater sysroots have
+# no X11, so build FLTK's wayland backend only. The bundled prebuilt libs
+# ignore this variable.
+[env]
+CFLTK_WAYLAND_ONLY = "1"
+
+# fltk-sys' no-pango link set omits libpango/libcairo, but FLTK 1.4.5's
+# wayland driver and its bundled libdecor reference cairo_*, pango_*,
+# pango_cairo_* and g_object_* symbols unconditionally. Link exactly those;
+# fltk-sys' full set would also demand pangoxft-1.0, which LE's headless
+# pango (built without libXft) does not provide.
+[target.aarch64-libreelec-linux-gnu]
+rustflags = [
+  "-l", "dylib=pango-1.0",
+  "-l", "dylib=pangocairo-1.0",
+  "-l", "dylib=cairo",
+  "-l", "dylib=gobject-2.0",
+]

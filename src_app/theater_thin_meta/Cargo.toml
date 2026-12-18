@@ -17,6 +17,20 @@ debug = true
 opt-level = 2
 
 [dependencies]
-crossbeam-channel = "0.5.16"
-fltk = { version = "1.5.23", features = ["fltk-bundled", "use-wayland"] }
-serde_json = "1.0.151"
+crossbeam-channel = "0.5.17"
+serde_json = "1.0.157"
+
+# fltk-bundled downloads prebuilt FLTK static libs per target triple from
+# cfltk's GitHub releases; the aarch64 targets used here (LibreELEC's custom
+# *-libreelec-linux-gnu triple among them) have no release asset (404), so
+# aarch64 drops it and lets fltk-sys cmake-build FLTK from the sources
+# bundled in the crate, using the CMAKE/CMAKE_TOOLCHAIN_FILE/CC/CXX the LE
+# package exports. Host/dev targets keep the prebuilt bundle.
+[target.'cfg(not(target_arch = "aarch64"))'.dependencies]
+fltk = { version = "1.5.24", features = ["fltk-bundled", "use-wayland"] }
+
+# headless theater sysroots have no X11: wayland backend only (fltk-sys
+# reads CFLTK_WAYLAND_ONLY; set via .cargo/config.toml since cargo 1.100
+# ignores an [env] table in Cargo.toml)
+[target.'cfg(target_arch = "aarch64")'.dependencies]
+fltk = { version = "1.5.24", features = ["use-wayland", "no-pango"] }

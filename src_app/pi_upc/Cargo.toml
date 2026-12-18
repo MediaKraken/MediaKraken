@@ -17,5 +17,5 @@ debug = true
 opt-level = 2
 
 [dependencies]
-fltk = { version = "1.5.23", features = ["fltk-bundled"] }
-sqlite = "0.37.0"
+fltk = { version = "1.5.24", features = ["fltk-bundled"] }
+sqlite = "0.37.4"

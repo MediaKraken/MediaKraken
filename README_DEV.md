@@ -116,6 +116,8 @@ External applications
     theater_roku
         Roku SceneGraph channel (BrightScript) to browse the mediakraken catalog by category from a roku device
     theater_thin
-        Headless thin TV playback client: supervises a cage Wayland kiosk (GBM/DRM) running mpv (ipc over unix socket) that plays whatever the controller tells it to
+        Headless thin TV playback client: supervises sway (Wayland kiosk) running mpv (ipc over unix socket) that plays whatever the controller tells it to; shows K3.png on both panels when idle and serves now-playing metadata (with position/duration) over its localhost http api. K3.png is compiled in from src/art; a K3.png beside the binary or THEATER_THIN_IDLE_IMAGE overrides it
+    theater_thin_meta
+        FLTK metadata client theater_thin spawns for the 7" DSI ribbon-cable panel: shows K3.png when idle, and title/status/progress bar for whatever is playing
     theater_tizen
         Tizen TV web app (html/js): mediakraken audio/video streaming client for tizen televisions

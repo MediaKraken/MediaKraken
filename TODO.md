@@ -13,6 +13,10 @@ mkwebaxum
     cctv page, show up to 9 onvif camera streams in a grid pattern
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
 
+theater_tizen
+    rust app that compiles to webassembly
+    target tizen 5.5 and newer
+
 ********** don't do below this line**********
 determine how/when to regen any materialized views
 
