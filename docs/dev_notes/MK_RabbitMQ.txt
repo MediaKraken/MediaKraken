@@ -22,6 +22,10 @@ mksharescanner
     "Data": "192.168.1"
 }
 
+{"Type": "Share Scan", "Data": "192.168.1"}
+
+
+
 mkopenlibrarynetfetchbulk
 {
     "Type": "ratings"

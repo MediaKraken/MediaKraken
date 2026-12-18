@@ -6,6 +6,9 @@ use tokio::signal;
 // Data-version marker stored on newly discovered shares when inserting them.
 const NETWORK_SHARE_VERSION: i16 = 1;
 
+// Cap on how much of a malformed payload gets logged.
+const MAX_PAYLOAD_PREVIEW: usize = 256;
+
 async fn shutdown_signal() {
     let ctrl_c = async {
         if signal::ctrl_c().await.is_err() {
@@ -30,10 +33,9 @@ async fn shutdown_signal() {
 }
 
 async fn process_message(
-    payload: &[u8],
+    json_message: &Value,
     sqlx_pool_rw: &sqlx::PgPool,
 ) -> Result<(), Box<dyn Error>> {
-    let json_message: Value = serde_json::from_slice(payload)?;
     let Some(scan_target) = json_message.get("Data").and_then(Value::as_str) else {
         return Ok(());
     };
@@ -100,16 +102,40 @@ async fn main() -> Result<(), Box<dyn Error>> {
     // Spawn the message processing task
     let handle = tokio::spawn(async move {
         while let Some(msg) = rabbit_consumer.recv().await {
-            if let Some(payload) = msg.content.as_deref()
-                && let Err(err) = process_message(payload, &sqlx_pool_rw).await
-            {
-                eprintln!("failed to process mksharescanner message: {err}");
-                // Do not ack the message on error to allow for retry
-                continue;
+            // Whether the message reached a terminal state and can be acked:
+            // it was processed successfully, or its payload can never be
+            // processed (malformed JSON, or empty). Transient processing
+            // errors skip the ack so the broker can redeliver.
+            let mut terminal = msg.content.is_none();
+
+            if let Some(payload) = msg.content.as_deref() {
+                match serde_json::from_slice::<Value>(payload) {
+                    Ok(json_message) => {
+                        if let Err(err) = process_message(&json_message, &sqlx_pool_rw).await {
+                            eprintln!("failed to process mksharescanner message: {err}");
+                            // Do not ack the message on error to allow for retry
+                            continue;
+                        }
+                        terminal = true;
+                    }
+                    Err(err) => {
+                        // A malformed payload never becomes valid on
+                        // redelivery: log it (truncated) and ack so it does
+                        // not sit unacked on the channel forever.
+                        let preview = &payload[..payload.len().min(MAX_PAYLOAD_PREVIEW)];
+                        eprintln!(
+                            "mksharescanner: malformed message payload ({err}): {}",
+                            String::from_utf8_lossy(preview)
+                        );
+                        terminal = true;
+                    }
+                }
             }
 
-            // Acknowledge message on successful processing
-            if let Some(deliver) = msg.deliver
+            // Acknowledge the message once it has been processed, or once it
+            // has been determined to be unprocessable.
+            if terminal
+                && let Some(deliver) = msg.deliver
                 && let Err(err) = mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_ack(
                     &rabbit_channel,
                     deliver.delivery_tag(),

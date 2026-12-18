@@ -12,6 +12,8 @@ mkwebaxum
     metadata tv list - allow filter by genres
     cctv page, show up to 9 onvif camera streams in a grid pattern
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
+    admin library page - allow specification of subnet to scan for shares
+    admin library page - allow delete of a share
 
 theater_tizen
     rust app that compiles to webassembly
