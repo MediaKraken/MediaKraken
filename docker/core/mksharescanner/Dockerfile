@@ -41,7 +41,7 @@ ADD alpine-minirootfs-x86_64.tar.gz /
 # deps has full /usr/lib/x86_64-linux-gnu path.....hence copy to /
 COPY --from=cargo-build-mksharescanner /mediakraken/deps/* /
 
-RUN apk update && apk add --no-cache nmap nmap-scripts \
+RUN apk update && apk add --no-cache nmap nmap-scripts samba-client \
   && apk add --no-cache rustscan --repository=https://dl-cdn.alpinelinux.org/alpine/edge/testing \
   && rm -rf /var/cache/apk/*
 

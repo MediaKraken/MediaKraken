@@ -20,7 +20,7 @@ opt-level = 2
 [dependencies]
 mk_lib_database = { version = "0.0.355", registry = "kellnr" }
 mk_lib_logging = { version = "0.0.313", registry = "kellnr" }
-mk_lib_network = { version = "0.0.314", registry = "kellnr" }
+mk_lib_network = { version = "0.0.316", registry = "kellnr" }
 mk_lib_rabbitmq = { version = "0.0.317", registry = "kellnr" }
 
 chrono = { version = "0.4.45", features = ["serde"] }

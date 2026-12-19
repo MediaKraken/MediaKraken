@@ -52,3 +52,11 @@ content_type    application/json
 {
     "Type": "Initial"
 }
+
+
+
+mkmediascanner
+content_type    application/json
+{
+    "Type": "Initial"
+}

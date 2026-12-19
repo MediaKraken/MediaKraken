@@ -7,12 +7,16 @@ use std::fs::File;
 use std::io::{BufReader, prelude::*};
 use std::process::Stdio;
 
-// nmap -sU -sS -p U:137,T:139 --script smb-enum-shares 192.168.1.122 -oX scan.xml 1>/dev/null 2>/dev/null
-// By default, the script uses guest permissions to list only publicly available shares
-// - private shares will be left out as they are not accessible with guest permissions.
+// SMB shares are enumerated with `smbclient -L //host -N -g`. The client
+// offers NT1 plus the SMB2/3 dialects, so both SMB1-only and SMB2/3-only
+// hosts are enumerated (the server picks the highest common dialect).
+// nmap's smb-enum-shares script was used previously, but it only negotiates
+// SMBv1, so it returns nothing against modern Samba/Windows hosts with SMB1
+// disabled (nmap/nmap#3021). As before, guest (-N) permissions list only
+// publicly available shares - private shares will be left out as they are not
+// accessible with guest permissions.
 
 // nmap -sS -sV -p 111,2049 --script nfs-showmount 192.168.1.122 -oX scan.xml 1>/dev/null 2>/dev/null
-// nmap -p 445 --script smb-enum-shares 192.168.1.122 -Pn -n -oX scan.xml
 
 /*]
 0 - smb1
@@ -109,44 +113,52 @@ pub async fn mk_network_share_scan_port(
 pub async fn mk_network_share_smb_detail(
     ip_addr: std::net::IpAddr,
 ) -> Result<Vec<NMAPShareList>, Box<dyn std::error::Error>> {
-    let conf = Config::new_with_defaults();
     let mut vec_share = Vec::new();
-    std::process::Command::new("nmap")
-        .arg("-sU")
-        .arg("-sS")
-        .arg("-p")
-        .arg("U:137,T:139")
-        .arg("--script")
-        .arg("smb-enum-shares")
-        .arg(format!("{:?}", ip_addr))
-        .arg("-oX")
-        .arg("scan.xml")
+    // `-g` prints one pipe-delimited `type|name|comment` line per share and
+    // suppresses the human-readable header. Unlike the old nmap
+    // smb-enum-shares approach, this negotiates SMB2/3, so it also works
+    // against servers with SMB1 disabled.
+    let smb_output = std::process::Command::new("smbclient")
+        .arg("-L")
+        .arg(format!("//{ip_addr}"))
+        .arg("-N")
+        .arg("-g")
+        // Offer the SMB1 dialect as well so SMB1-only hosts are enumerated
+        // too; SMB2/3-only servers still negotiate their highest common
+        // dialect. Without this, the default client minimum (SMB2) would
+        // skip SMB1-only hosts entirely.
+        .arg("--option=client min protocol=NT1")
         .output()
-        .map_err(|e| format!("nmap smb scan failed: {e}"))?;
-    let file_data = mk_lib_file::mk_read_file_data("scan.xml").await?;
-    if !file_data.contains("(0 hosts up)") && file_data.contains("table key=") {
-        let nmap_json = xml_string_to_json(file_data.to_string(), &conf)?;
-        for val in nmap_json["nmaprun"]["host"]["hostscript"]["script"]
-            .as_object()
-            .ok_or("no nmaprun host script object")?
-        {
-            let (key, v) = val;
-            if key == "table" {
-                let shares = v.as_array().ok_or("no array in script table")?;
-                for share_entry in shares.iter() {
-                    if share_entry["@key"].to_string().contains("$") {
-                    } else if share_entry["elem"].as_array().map(|a| a.len()).unwrap_or(0) >= 2 {
-                        let share_data = NMAPShareList {
-                            mm_share_type: 1, // smb2
-                            mm_share_ip: format!("{:?}", ip_addr).parse()?,
-                            mm_share_path: share_entry["@key"].clone(),
-                            mm_share_comment: share_entry["elem"][1]["#text"].clone(),
-                        };
-                        vec_share.push(share_data);
-                    }
-                }
-            }
+        .map_err(|e| format!("smbclient share enumeration failed: {e}"))?;
+    for line in String::from_utf8_lossy(&smb_output.stdout).lines() {
+        // Skip anything without a full `type|name|comment` row, such as the
+        // trailing "SMB1 disabled -- no workgroup available" note. A comment
+        // containing '|' stays intact in the third field.
+        let mut fields = line.splitn(3, '|');
+        let (Some(share_type), Some(share_name), Some(share_comment)) =
+            (fields.next(), fields.next(), fields.next())
+        else {
+            continue;
+        };
+        // SMB1-capable hosts also print `workgroup|server|comment` rows from
+        // the workgroup listing; real share rows carry one of the fixed type
+        // labels (empty for unusual share types), so filter on those to keep
+        // the workgroup rows out.
+        if !matches!(share_type, "" | "Disk" | "Printer" | "Device" | "IPC") {
+            continue;
         }
+        // Keep the previous behavior of skipping administrative/hidden
+        // shares (ADMIN$, C$, IPC$).
+        if share_name.contains('$') {
+            continue;
+        }
+        let share_data = NMAPShareList {
+            mm_share_type: 1, // smb2
+            mm_share_ip: ip_addr,
+            mm_share_path: serde_json::Value::String(share_name.to_string()),
+            mm_share_comment: serde_json::Value::String(share_comment.to_string()),
+        };
+        vec_share.push(share_data);
     }
     Ok(vec_share)
 }

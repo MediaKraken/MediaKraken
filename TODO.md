@@ -14,6 +14,8 @@ mkwebaxum
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
     admin library page - allow specification of subnet to scan for shares
     admin library page - allow delete of a share
+    https://mk.mediakraken.media/user/media/new/1 - 2026-12-19T01:20:59.871086390Z 2026-12-19T01:20:59.870537Z ERROR mkwebapp::user_media::bp_media_new: media new read query failed error=error occurred while decoding column "mm_media_class_enum": mismatched types; Rust type `i16` (as SQL type `INT2`) is not compatible with SQL type `INT4`
+
 
 theater_tizen
     rust app that compiles to webassembly
