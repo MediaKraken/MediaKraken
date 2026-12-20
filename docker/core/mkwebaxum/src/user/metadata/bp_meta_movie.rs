@@ -197,6 +197,7 @@ pub fn build_movie_pagination(
     );
 
     let suffix = build_filter_query_suffix(starts_with, genre, primary_language, status_filter);
+    let page_size = pagination_count.max(1);
 
     if total_pages == 1 {
         write!(
@@ -204,55 +205,65 @@ pub fn build_movie_pagination(
             r#"<li><a href="{base_path}/1{suffix}"
 class="px-3 py-2 rounded-md bg-indigo-600 text-white font-semibold border border-indigo-600">1</a></li>"#,
         )?;
-        pagination_html.push_str("</ul></nav>");
-        return Ok(pagination_html);
-    }
+    } else {
+        let paginator = Paginator::builder(total_pages as usize)
+            .current_page(page.max(1) as usize)
+            .build_paginator()
+            .map_err(|_| std::fmt::Error)?;
 
-    let paginator = Paginator::builder(total_pages as usize)
-        .current_page(page.max(1) as usize)
-        .build_paginator()
-        .map_err(|_| std::fmt::Error)?;
-
-    for item in paginator.paginate() {
-        match item {
-            PageItem::Prev(p) => {
-                write!(
-                    pagination_html,
-                    r#"<li><a href="{base_path}/{p}{suffix}"
+        for item in paginator.paginate() {
+            match item {
+                PageItem::Prev(p) => {
+                    write!(
+                        pagination_html,
+                        r#"<li><a href="{base_path}/{p}{suffix}"
 class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-200"
 aria-label="Previous">&laquo;</a></li>"#,
-                )?;
-            }
-            PageItem::Page(p) => {
-                write!(
-                    pagination_html,
-                    r#"<li><a href="{base_path}/{p}{suffix}"
+                    )?;
+                }
+                PageItem::Page(p) => {
+                    write!(
+                        pagination_html,
+                        r#"<li><a href="{base_path}/{p}{suffix}"
 class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-200">{p}</a></li>"#,
-                )?;
-            }
-            PageItem::CurrentPage(p) => {
-                write!(
-                    pagination_html,
-                    r#"<li><a href="{base_path}/{p}{suffix}"
+                    )?;
+                }
+                PageItem::CurrentPage(p) => {
+                    write!(
+                        pagination_html,
+                        r#"<li><a href="{base_path}/{p}{suffix}"
 class="px-3 py-2 rounded-md bg-indigo-600 text-white font-semibold border border-indigo-600"
 aria-current="page">{p}</a></li>"#,
-                )?;
-            }
-            PageItem::Ignore => {
-                pagination_html
-                    .push_str(r#"<li><span class="px-3 py-2 text-gray-400">…</span></li>"#);
-            }
-            PageItem::Next(p) => {
-                write!(
-                    pagination_html,
-                    r#"<li><a href="{base_path}/{p}{suffix}"
+                    )?;
+                }
+                PageItem::Ignore => {
+                    pagination_html
+                        .push_str(r#"<li><span class="px-3 py-2 text-gray-400">…</span></li>"#);
+                }
+                PageItem::Next(p) => {
+                    write!(
+                        pagination_html,
+                        r#"<li><a href="{base_path}/{p}{suffix}"
 class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-200"
 aria-label="Next">&raquo;</a></li>"#,
-                )?;
+                    )?;
+                }
+                _ => {}
             }
-            _ => {}
         }
     }
+
+    // "Showing X - Y of Z" range indicator: the last item in the bar.
+    let current_page = page.max(1).min(total_pages);
+    let first_item = (current_page - 1) * page_size + 1;
+    let last_item = (current_page * page_size).min(total_items);
+    write!(
+        pagination_html,
+        r#"<li><span class="px-3 py-2 text-gray-500">Showing {first} - {last} of {total}</span></li>"#,
+        first = first_item,
+        last = last_item,
+        total = total_items,
+    )?;
 
     pagination_html.push_str("</ul></nav>");
     Ok(pagination_html)

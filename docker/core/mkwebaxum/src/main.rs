@@ -833,6 +833,10 @@ async fn main() {
             "/admin/report_unmatched_media/match",
             post(admin::bp_reports::admin_report_unmatched_media_match),
         )
+        .route_with_tsr(
+            "/admin/report_unmatched_media/match_id",
+            post(admin::bp_reports::admin_report_unmatched_media_match_id),
+        )
         .route_with_tsr("/admin/torrent", get(admin::bp_torrent::admin_torrent))
         .route_with_tsr(
             "/admin/upc",

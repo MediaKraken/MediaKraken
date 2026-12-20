@@ -122,6 +122,20 @@ aria-label="Next">&raquo;</a></li>"#,
             }
         }
 
+        // "Showing X - Y of Z" range indicator: the last item in the bar.
+        let current_page = page.max(1).min(total_pages);
+        let first_item = (current_page - 1) * page_size + 1;
+        let last_item = (current_page * page_size).min(total_items);
+        write!(
+            pagination_html,
+            r#"<li><span class="px-3 py-2 text-gray-500">Showing {first} - {last} of {total}</span></li>"#,
+            first =
+                mk_lib_common_internationalization_number_format_locale(first_item, locale_name),
+            last = mk_lib_common_internationalization_number_format_locale(last_item, locale_name),
+            total =
+                mk_lib_common_internationalization_number_format_locale(total_items, locale_name),
+        )?;
+
         pagination_html.push_str("</ul></nav>");
     }
 

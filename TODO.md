@@ -14,7 +14,7 @@ mkwebaxum
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
 
 mkmetadata
-    improve media lookup for stuff that starts with "the" in the media or the metadata title
+    improve media lookup for stuff that starts with "the" in the media or the metadata title and better handling of special characters such as '
 
 theater_tizen
     rust app that compiles to webassembly

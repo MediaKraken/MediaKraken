@@ -19,9 +19,10 @@
         Media files that have no metadata attached yet, with the results of
         running each file name through <code class="font-mono text-xs">parse_torrent_title</code>
         and a local movie metadata lookup (trigram similarity against
-        <code class="font-mono text-xs">mm_metadata_movie</code>, top five hits,
-        limited to release years within ten years of the parsed year when the
-        file name carries one).
+        <code class="font-mono text-xs">mm_metadata_movie</code>, up to
+        twenty-five hits, limited to release years within ten years of the
+        parsed year when the file name carries one). One file is shown per
+        page.
         Pick a hit with <span class="font-semibold">Match</span> to attach that
         metadata to the file.
       </p>
@@ -46,6 +47,26 @@
                 {% if row_data.parse_episode != "" %}<span>Episode: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_episode }}</span></span>{% endif %}
                 {% if row_data.parse_resolution != "" %}<span>Resolution: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_resolution }}</span></span>{% endif %}
               </div>
+              <form action="/admin/report_unmatched_media/match_id" method="post"
+                    class="mt-2 flex flex-wrap items-center gap-2">
+                <input type="hidden" name="media_guid" value="{{ row_data.mm_media_guid }}">
+                <input type="hidden" name="page" value="{{ page }}">
+                <label for="metadata-id-input"
+                       class="text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                  Metadata ID
+                </label>
+                <input id="metadata-id-input"
+                       type="text"
+                       name="metadata_id"
+                       placeholder="TMDB id or metadata GUID"
+                       aria-label="Metadata id to match this file to"
+                       class="w-56 rounded border border-zinc-300 bg-white px-2 py-1 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100">
+                <button type="submit"
+                        aria-label="Match this file to the given metadata id"
+                        class="rounded-md bg-zinc-700 px-2 py-1 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-700 dark:hover:bg-zinc-600">
+                  Match ID
+                </button>
+              </form>
             </div>
             <div class="text-xs text-zinc-500 dark:text-zinc-400">#{{ row_data.row_number }}</div>
           </div>

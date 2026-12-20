@@ -180,6 +180,18 @@ aria-label="Next">&raquo;</a></li>"#,
         }
     }
 
+    // "Showing X - Y of Z" range indicator: the last item in the bar.
+    let page_size = pagination_count.max(1);
+    let first_item = (current_page as i64 - 1) * page_size + 1;
+    let last_item = ((current_page as i64) * page_size).min(total_items);
+    write!(
+        pagination_html,
+        r#"<li><span class="px-3 py-2 text-gray-500">Showing {first} - {last} of {total}</span></li>"#,
+        first = first_item,
+        last = last_item,
+        total = total_items,
+    )?;
+
     pagination_html.push_str("</ul></nav>");
     Ok(pagination_html)
 }

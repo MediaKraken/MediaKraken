@@ -113,8 +113,15 @@ pub async fn admin_report_known_media(
     }
 }
 
-/// Number of lookup hits offered per unmatched file.
-const MATCH_HIT_LIMIT: i64 = 5;
+/// Number of lookup hits offered per unmatched file. The report pages one
+/// file at a time (see [`REPORT_PAGE_SIZE`]), so a single page has room
+/// for a much larger candidate set than the grid layouts use.
+const MATCH_HIT_LIMIT: i64 = 25;
+
+/// Items per page for the unmatched media report: one file at a time, so
+/// each page is dedicated to a single file's match candidates instead of
+/// the user's grid pagination count.
+const REPORT_PAGE_SIZE: i64 = 1;
 
 /// One local movie metadata record offered as a match for an unmatched
 /// file (the "match" button links the media row to its guid).
@@ -238,10 +245,10 @@ pub async fn admin_report_unmatched_media(
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
-        let pagination_count =
-            user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
-                .await
-                .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
+        // One file per page regardless of the user's grid pagination
+        // preference: this report is about giving each file the full
+        // match-candidate set, not about grid density.
+        let pagination_count = REPORT_PAGE_SIZE;
         let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let total_pages: i64 =
             mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_unmatched_count(
@@ -303,10 +310,10 @@ pub async fn admin_report_unmatched_media(
             })
             .collect();
         // Attempt a local movie lookup for every row (trigram similarity
-        // search against mm_metadata_movie, top five hits each, narrowed
-        // to a ±10-year release window when the file name carries a
-        // year). Rows run in parallel; each one degrades to a note
-        // instead of failing the whole page.
+        // search against mm_metadata_movie, up to MATCH_HIT_LIMIT hits
+        // each, narrowed to a ±10-year release window when the file name
+        // carries a year). Rows run in parallel; each one degrades to a
+        // note instead of failing the whole page.
         let lookups = futures::future::join_all(parsed_report.iter().map(|row| async {
             let title = row.parse_title.trim();
             if title.is_empty() {
@@ -440,6 +447,133 @@ pub async fn admin_report_unmatched_media_match(
                 ?error,
                 %input_data.media_guid,
                 "unmatched media match failed"
+            );
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to save the match right now.",
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UnmatchedMediaMatchIdForm {
+    pub media_guid: uuid::Uuid,
+    /// Local metadata GUID (uuid) or TMDB id (integer): the handler
+    /// resolves whichever form is entered to a local metadata record.
+    pub metadata_id: String,
+    /// Report page to return to after the match.
+    pub page: i64,
+}
+
+/// Admin action: match an unmatched file to a metadata record identified
+/// by a manually entered id — either the local metadata GUID itself, or a
+/// TMDB id resolved through `mm_metadata_movie_media_id`. Same verification
+/// and linking steps as [`admin_report_unmatched_media_match`].
+pub async fn admin_report_unmatched_media_match_id(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Form(input_data): Form<UnmatchedMediaMatchIdForm>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("Admin::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return Redirect::to("/error/403?admin=true").into_response();
+    }
+    let metadata_id = input_data.metadata_id.trim();
+    // Resolve the entered id: a uuid is the local metadata guid itself;
+    // an integer is a TMDB id, resolved to the local record carrying it.
+    // Anything else (or a TMDB id with no local record) is an error.
+    let metadata_guid = if let Ok(guid) = uuid::Uuid::parse_str(metadata_id) {
+        Some(guid)
+    } else if let Ok(tmdb_id) = metadata_id.parse::<i32>() {
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_movie::mk_lib_database_metadata_movie_guid_by_tmdb(
+            &state.sqlx_pool_ro,
+            tmdb_id,
+        )
+        .await
+        {
+            Ok(guid) => guid,
+            Err(error) => {
+                tracing::error!(?error, tmdb_id, "unmatched media match_id: TMDB lookup failed");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to look up the metadata id right now.",
+                )
+                    .into_response();
+            }
+        }
+    } else {
+        None
+    };
+    let Some(metadata_guid) = metadata_guid else {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Enter a metadata GUID or a TMDB id.",
+        )
+            .into_response();
+    };
+    // Never trust the client guid: only titles that exist in the metadata
+    // catalog can be matched (same pattern as the movie request endpoint).
+    let metadata_exists: (bool,) = match sqlx::query_as(
+        r#"select exists(select 1 from mm_metadata_movie where mm_metadata_movie_guid = $1)"#,
+    )
+    .bind(metadata_guid)
+    .fetch_one(&state.sqlx_pool_ro)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                %metadata_guid,
+                "unmatched media match_id: existence check failed"
+            );
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to verify the movie right now.",
+            )
+                .into_response();
+        }
+    };
+    if !metadata_exists.0 {
+        return (StatusCode::NOT_FOUND, "Movie not found.").into_response();
+    }
+    match mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_update_metadata_guid(
+        &state.sqlx_pool_rw,
+        input_data.media_guid,
+        metadata_guid,
+        &uuid::Uuid::nil(),
+    )
+    .await
+    {
+        Ok(()) => {
+            tracing::info!(
+                media_guid = %input_data.media_guid,
+                %metadata_guid,
+                "admin matched unmatched media by metadata id"
+            );
+            // `Redirect::to` takes a `&str` (it copies into an owned
+            // String), so point it at the temporary path below.
+            Redirect::to(&format!(
+                "/admin/report_unmatched_media/{}",
+                input_data.page.max(1)
+            ))
+            .into_response()
+        }
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                %input_data.media_guid,
+                "unmatched media match_id failed"
             );
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
