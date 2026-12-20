@@ -63,26 +63,32 @@ pub async fn mk_lib_database_metadata_genre_count(
 
 /// Lookup a movie metadata guid by name (and release year, when given).
 ///
-/// With a year, matches on `name` or `original_title` against the
-/// `release_date` year plus/minus 3 years. Returns the first match.
+/// Name matching goes through `mediakraken.mm_title_normalize` on both
+/// sides (version 99 generated columns): case, a leading "the", accents,
+/// quotes/apostrophes, hyphens and "&"/"and" differences all fold away
+/// before the comparison, so "The Matrix" matches "Matrix" and
+/// "Schindler’s List" matches "Schindlers List". With a year, matches on
+/// `name` or `original_title` against the `release_date` year plus/minus
+/// 3 years. Returns the first match.
 pub async fn mk_lib_database_metadata_find_guid(
     sqlx_pool: &sqlx::PgPool,
     media_name: &str,
     media_release_year: Option<i32>,
 ) -> Result<Option<uuid::Uuid>, sqlx::Error> {
-    let name = media_name.to_lowercase();
+    // The bound name needs no pre-lowercasing: mm_title_normalize does
+    // the case folding (and more) itself, from the single SQL-side
+    // definition both the stored columns and this query share.
     let row: Option<(uuid::Uuid,)> = match media_release_year {
         Some(year) => {
             // for the year and -3/+3 year as well
             sqlx::query_as(
                 r#"select mm_metadata_movie_guid from mm_metadata_movie
-                where (LOWER(mm_metadata_movie_name) = $1
-                or LOWER(mm_metadata_movie_json->>'original_title') = $2)
+                where (mm_metadata_movie_name_normalized_gen = mediakraken.mm_title_normalize($1)
+                or mm_metadata_movie_original_title_normalized_gen = mediakraken.mm_title_normalize($1))
                 and substring(mm_metadata_movie_json->>'release_date' from 0 for 5)
-                in ($3,$4,$5,$6,$7,$8,$9)"#,
+                in ($2,$3,$4,$5,$6,$7,$8)"#,
             )
-            .bind(&name)
-            .bind(&name)
+            .bind(media_name)
             .bind(year.to_string())
             .bind((year + 1).to_string())
             .bind((year + 2).to_string())
@@ -96,11 +102,10 @@ pub async fn mk_lib_database_metadata_find_guid(
         None => {
             sqlx::query_as(
                 r#"select mm_metadata_movie_guid from mm_metadata_movie
-                where (LOWER(mm_metadata_movie_name) = $1
-                or LOWER(mm_metadata_movie_json->>'original_title') = $2)"#,
+                where (mm_metadata_movie_name_normalized_gen = mediakraken.mm_title_normalize($1)
+                or mm_metadata_movie_original_title_normalized_gen = mediakraken.mm_title_normalize($1))"#,
             )
-            .bind(&name)
-            .bind(&name)
+            .bind(media_name)
             .fetch_optional(sqlx_pool)
             .await?
         }

@@ -13,6 +13,7 @@ members = [
     "theater_full",
     "theater_thin",
     "theater_thin_meta",
+    "theater_tizen",
 ]
 
 exclude = ["pi_audio"]

@@ -482,6 +482,14 @@ async fn require_same_origin(req: Request, next: Next) -> Response {
         })
     };
 
+    // A literal "*" entry accepts any origin. The theater_tizen widget is
+    // served by the TV's webview from a local origin whose port varies per
+    // install, so a fixed list cannot name it; deployments that enable the
+    // widget opt in explicitly (see MKWEBAPP_CORS_ORIGINS).
+    if allowed.contains(&"*") {
+        return next.run(req).await;
+    }
+
     let origin_ok = headers
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok())
@@ -500,6 +508,81 @@ async fn require_same_origin(req: Request, next: Next) -> Response {
     }
 
     next.run(req).await
+}
+
+// CORS for browser-context clients (the theater_tizen WASM widget). The
+// widget runs on the TV's local webview origin (http://127.0.0.1:<port>,
+// port varies per install) and talks to this server cross-origin with
+// credentials, so matching origins get Access-Control-Allow-* headers and
+// their OPTIONS preflights are answered here (before routing: a widget
+// POST with a JSON content type would otherwise 405 on the missing OPTIONS
+// route). MKWEBAPP_CORS_ORIGINS is a comma-separated list with the same
+// exact-or-path-prefix matching as MKWEBAPP_ALLOWED_ORIGINS, plus a literal
+// "*" that echoes whatever origin asks (required for credentials: the
+// wildcard ACAO value is ignored by browsers when cookies are sent).
+// Origins that do not match are untouched, so same-origin web traffic pays
+// nothing.
+async fn cors_widget_origins(req: Request, next: Next) -> Response {
+    let allowed_raw = std::env::var("MKWEBAPP_CORS_ORIGINS").unwrap_or_default();
+    let allowed: Vec<&str> = allowed_raw
+        .split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    let origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let Some(origin) = origin else {
+        return next.run(req).await;
+    };
+    let matches = allowed.contains(&"*")
+        || allowed.iter().any(|a| {
+            origin == *a
+                || origin
+                    .strip_prefix(*a)
+                    .map(|rest| rest.starts_with('/') || rest.is_empty())
+                    .unwrap_or(false)
+        });
+    if !matches {
+        return next.run(req).await;
+    }
+    let Ok(allow_origin) = header::HeaderValue::from_str(&origin) else {
+        return next.run(req).await;
+    };
+    if req.method() == Method::OPTIONS {
+        // Preflight: answer here so no route is required.
+        return (
+            StatusCode::NO_CONTENT,
+            [
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin),
+                (
+                    header::ACCESS_CONTROL_ALLOW_METHODS,
+                    header::HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+                ),
+                (
+                    header::ACCESS_CONTROL_ALLOW_HEADERS,
+                    header::HeaderValue::from_static("Content-Type, Accept"),
+                ),
+                (
+                    header::ACCESS_CONTROL_MAX_AGE,
+                    header::HeaderValue::from_static("600"),
+                ),
+                (header::VARY, header::HeaderValue::from_static("Origin")),
+            ],
+        )
+            .into_response();
+    }
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, allow_origin);
+    headers.insert(
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        header::HeaderValue::from_static("true"),
+    );
+    headers.insert(header::VARY, header::HeaderValue::from_static("Origin"));
+    response
 }
 
 /// Rate-limiting middleware for login and registration endpoints.
@@ -630,12 +713,25 @@ async fn main() {
     // - secure_cookies: sent only over HTTPS (nginx ingress handles TLS).
     // - http_only: not accessible via JavaScript (mitigates XSS cookie theft).
     // - same_site: Lax allows same-site navigations but blocks cross-site POST.
+    //   MKWEBAPP_SESSION_COOKIE_SAME_SITE=None switches to None, which the
+    //   theater_tizen widget needs (its webview origin is a different site,
+    //   so browsers would otherwise withhold the cookie on its cross-site
+    //   fetches; None requires Secure, which with_secure(true) above sets).
+    //   The default stays Lax so existing deployments are unchanged.
     // - lifetime/max_age: session and cookie expire after 1 hour without activity.
+    let cookie_same_site = match std::env::var("MKWEBAPP_SESSION_COOKIE_SAME_SITE")
+        .ok()
+        .as_deref()
+    {
+        Some(value) if value.eq_ignore_ascii_case("none") => SameSite::None,
+        Some(value) if value.eq_ignore_ascii_case("strict") => SameSite::Strict,
+        _ => SameSite::Lax,
+    };
     let session_config = SessionConfig::default()
         .with_table_name("mm_session")
         .with_secure(true)
         .with_http_only(true)
-        .with_cookie_same_site(SameSite::Lax)
+        .with_cookie_same_site(cookie_same_site)
         // Inactivity timeout for stored sessions (sliding on activity).
         .with_lifetime(chrono::TimeDelta::seconds(3600))
         // Cookie Max-Age matches the session window; None would make it a browser-close cookie.
@@ -1314,6 +1410,9 @@ async fn main() {
             rate_limit_auth,
         ))
         .layer(middleware::from_fn(require_same_origin))
+        // CORS sits outside the CSRF middleware so widget preflights are
+        // answered before routing and CORS headers also wrap the CSRF 403s.
+        .layer(middleware::from_fn(cors_widget_origins))
         // Push every 5xx response to Loki with request context; the
         // LokiErrorLayer captures the underlying cause where handlers log it.
         .layer(middleware::from_fn(loki_errors::capture_server_errors))

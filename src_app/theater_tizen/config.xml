@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://mediakraken.org/theater_tizen"
+        version="0.1.0"
+        viewmodes="maximized">
+    <name>MediaKraken</name>
+    <description>MediaKraken streaming client for Tizen 5.5+ TVs (WebAssembly, based on theater_roku)</description>
+    <icon>images/icon.png</icon>
+    <content src="index.html"/>
+    <tizen:profile name="tv"/>
+    <tizen:setting screen-orientation="landscape" contextmenu="disable" lock-screen-orientation="disable"/>
+</widget>

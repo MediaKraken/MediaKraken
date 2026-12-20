@@ -12,13 +12,11 @@ mkwebaxum
     metadata tv list - allow filter by genres
     cctv page, show up to 9 onvif camera streams in a grid pattern
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
+    on all movie media, tv media - add an "invalid match" icon to the far right of the good,bad,trash icons
+        when a user clicks on this....it sends a notifications to the admins of an invlalid metadata match for said media
 
-mkmetadata
-    improve media lookup for stuff that starts with "the" in the media or the metadata title and better handling of special characters such as '
-
-theater_tizen
-    rust app that compiles to webassembly
-    target tizen 5.5 and newer
+theater_roku
+    10-15 minutes of playback before "no valid bitrate" error
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

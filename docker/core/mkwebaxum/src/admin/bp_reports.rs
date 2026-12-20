@@ -168,9 +168,13 @@ fn lookup_reference_year(parse_year: &str) -> Option<i32> {
 }
 
 /// Top [`MATCH_HIT_LIMIT`] local movie metadata rows for `title`, best
-/// trigram similarity first — the same `mm_metadata_movie` search the
-/// user-facing search page runs, capped for the report. When `year` is
-/// known, candidates whose release year is more than 10 years away are
+/// trigram similarity first, capped for the report. The comparison runs
+/// on the version 99 normalized-title columns (`mm_title_normalize`
+/// folds case, a leading "the", accents, quotes, hyphens and "&"/"and"
+/// away), so "The Matrix" ranks the stored "Matrix" at 100% and
+/// punctuation noise no longer buries real matches; both `name` and
+/// `original_title` are searched, like the metadata lookup. When `year`
+/// is known, candidates whose release year is more than 10 years away are
 /// dropped; records without a usable release date are kept (the year is
 /// best-effort evidence, not proof of a mismatch).
 async fn local_movie_lookup(
@@ -182,10 +186,12 @@ async fn local_movie_lookup(
         r#"select mm_metadata_movie_guid,
                   mm_metadata_movie_name,
                   mm_metadata_movie_json->>'release_date' as release_date,
-                  similarity(mm_metadata_movie_name, $1)::float8 as sml,
+                  greatest(similarity(mm_metadata_movie_name_normalized_gen, mediakraken.mm_title_normalize($1)),
+                           similarity(mm_metadata_movie_original_title_normalized_gen, mediakraken.mm_title_normalize($1)))::float8 as sml,
                   coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as poster
              from mm_metadata_movie
-            where mm_metadata_movie_name % $1
+            where (mm_metadata_movie_name_normalized_gen % mediakraken.mm_title_normalize($1)
+                or mm_metadata_movie_original_title_normalized_gen % mediakraken.mm_title_normalize($1))
               and ($2::int is null
                    or substring(mm_metadata_movie_json->>'release_date' from '^[0-9]{4}') is null
                    or abs(substring(mm_metadata_movie_json->>'release_date' from '^[0-9]{4}')::int - $2::int) <= 10)
@@ -309,11 +315,12 @@ pub async fn admin_report_unmatched_media(
                 }
             })
             .collect();
-        // Attempt a local movie lookup for every row (trigram similarity
-        // search against mm_metadata_movie, up to MATCH_HIT_LIMIT hits
-        // each, narrowed to a ±10-year release window when the file name
-        // carries a year). Rows run in parallel; each one degrades to a
-        // note instead of failing the whole page.
+        // Attempt a local movie lookup for every row (normalized-title
+        // trigram similarity search against mm_metadata_movie, up to
+        // MATCH_HIT_LIMIT hits each, narrowed to a ±10-year release
+        // window when the file name carries a year). Rows run in
+        // parallel; each one degrades to a note instead of failing the
+        // whole page.
         let lookups = futures::future::join_all(parsed_report.iter().map(|row| async {
             let title = row.parse_title.trim();
             if title.is_empty() {

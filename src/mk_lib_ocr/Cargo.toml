@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_ocr"
-version = "0.0.96"
+version = "0.0.100"
 edition = "2024"
 
 [profile.release]

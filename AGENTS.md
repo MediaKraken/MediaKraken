@@ -85,7 +85,11 @@ musicbrainz musicbrainz.db_schema.txt
 #### Theater System (`src_app/theater_*`)
 - `theater_controller_pi` / `theater_full`: FLTK GUI on Pi, uses `mk_lib_network` from kellnr.
 - `theater_thin`: headless daemon (no UI framework): supervises `cage` (Wayland kiosk on GBM/DRM) running mpv via `--vo=dmabuf-wayland`, serves the localhost HTTP API for `theater_controller_pi`.
-- `theater_roku` / `theater_tizen`: non-Rust TV clients (no Cargo.toml).
+- `theater_roku`: non-Rust TV client (BrightScript channel, no Cargo.toml).
+- `theater_tizen`: Rust -> WebAssembly TV client (Tizen 5.5+ web widget,
+  based on theater_roku). Builds with
+  `cargo build --release --target wasm32-unknown-unknown`; the JS boundary
+  is hand-rolled (no wasm-bindgen toolchain), see its README.
 - Network communication between components must be versioned and backward-compatible.
 
 #### Shared Libraries (`src/mk_lib_*`)

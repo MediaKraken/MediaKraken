@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MediaKraken</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Playback surface: kept outside #stage so Rust re-renders (dialogs,
+       the chapter overlay) never destroy the playing video element. -->
+  <video id="player" playsinline webkit-playsinline></video>
+  <div id="stage"></div>
+  <script src="shim.js"></script>
+</body>
+</html>

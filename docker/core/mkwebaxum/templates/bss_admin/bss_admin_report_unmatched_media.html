@@ -18,7 +18,9 @@
       <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">
         Media files that have no metadata attached yet, with the results of
         running each file name through <code class="font-mono text-xs">parse_torrent_title</code>
-        and a local movie metadata lookup (trigram similarity against
+        and a local movie metadata lookup (trigram similarity over
+        normalized titles — case, a leading "the", accents, quotes and
+        punctuation differences are folded away — against
         <code class="font-mono text-xs">mm_metadata_movie</code>, up to
         twenty-five hits, limited to release years within ten years of the
         parsed year when the file name carries one). One file is shown per

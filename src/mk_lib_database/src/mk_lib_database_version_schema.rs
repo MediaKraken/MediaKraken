@@ -1870,6 +1870,114 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 98).await?;
     }
 
+    if version_no < 99 {
+        // Local metadata lookup normalization: the mkmetadata movie
+        // name/year match compared LOWER(title) for exact equality, so
+        // "The Matrix" never matched "Matrix" and any single punctuation
+        // difference — curly vs straight apostrophe, hyphen, accent,
+        // "&" vs "and" — broke the match and sent the file off to a
+        // remote search. mm_title_normalize folds all of that away:
+        // lowercase, strip accents (through the immutable_unaccent
+        // wrapper mk_lib_database_version_schema_admin_setup installs),
+        // turn "&" into "and", drop quote and dash characters (joining
+        // the words around them), collapse any other punctuation to a
+        // single space, and drop a leading "the " when something remains
+        // after it. The two lookup columns (name, json original_title)
+        // become STORED generated columns over it with btree indexes, so
+        // the lookup stays an index scan (the column add rewrites the
+        // table once, same as the version 93 genre column). LANGUAGE sql
+        // so the application role can create the function itself.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE OR REPLACE FUNCTION mediakraken.mm_title_normalize(title_in text)
+               RETURNS text
+               LANGUAGE sql
+               IMMUTABLE
+               STRICT
+               PARALLEL SAFE
+               AS $mkfn$
+                   select case
+                              when cleaned = '' then lower(btrim(title_in))
+                              when cleaned like 'the %' then substring(cleaned from 5)
+                              else cleaned
+                          end
+                   from (select btrim(regexp_replace(
+                                   regexp_replace(
+                                       regexp_replace(
+                                           regexp_replace(
+                                               lower(public.immutable_unaccent('unaccent'::regdictionary, title_in)),
+                                               '&', ' and ', 'g'),
+                                           $re$['‘’‛′´`ʼ']$re$, '', 'g'),
+                                       $re$[-‐‑‒–—―−]$re$, '', 'g'),
+                                   $re$[^a-z0-9]+$re$, ' ', 'g')) as cleaned
+                         ) normalized;
+               $mkfn$;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_metadata_movie
+                   ADD COLUMN IF NOT EXISTS mm_metadata_movie_name_normalized_gen text
+                   GENERATED ALWAYS AS (
+                       mediakraken.mm_title_normalize(mm_metadata_movie_name)
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_metadata_movie
+                   ADD COLUMN IF NOT EXISTS mm_metadata_movie_original_title_normalized_gen text
+                   GENERATED ALWAYS AS (
+                       mediakraken.mm_title_normalize(mm_metadata_movie_json ->> 'original_title')
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_name_normalized_gen_ndx
+                   ON mediakraken.mm_metadata_movie (mm_metadata_movie_name_normalized_gen);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_original_title_normalized_gen_ndx
+                   ON mediakraken.mm_metadata_movie (mm_metadata_movie_original_title_normalized_gen);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 99).await?;
+    }
+
+    if version_no < 100 {
+        // Trigram indexes over the version 99 title-normalization
+        // columns: the admin unmatched-media report ranks candidates with
+        // pg_trgm's % similarity operator, and it now compares the
+        // normalized titles (so "The Matrix" ranks the stored "Matrix"
+        // at 100% and apostrophe/accent/punctuation noise disappears).
+        // The % operator only stays an index scan when the indexed side
+        // has a trigram opclass index of its own — the version 99 btree
+        // indexes serve exact normalized equality (the metadata lookup),
+        // not similarity — so each normalized column gets a GiST
+        // trigram index, mirroring the raw-name index the table already
+        // carried.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_name_normalized_gen_trgm
+                   ON mediakraken.mm_metadata_movie USING gist (mm_metadata_movie_name_normalized_gen public.gist_trgm_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_movie_original_title_normalized_gen_trgm
+                   ON mediakraken.mm_metadata_movie USING gist (mm_metadata_movie_original_title_normalized_gen public.gist_trgm_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 100).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)
