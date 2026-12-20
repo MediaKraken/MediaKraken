@@ -187,8 +187,12 @@ pub fn build_movie_pagination(
         return Ok(String::new());
     }
 
+    // `mb-6` matches mk_lib_common_paginate: without it the top bar sits
+    // flush against the poster grid below (zero gap — the cards' shadows
+    // bleed into the buttons). The bottom bar's `mt-6` already provided
+    // the gap above it, which is why only the top looked covered.
     let mut pagination_html = String::from(
-        r#"<nav class="mt-6 flex justify-center" aria-label="Pagination">
+        r#"<nav class="mt-6 mb-6 flex justify-center" aria-label="Pagination">
 <ul class="flex items-center gap-1 whitespace-nowrap text-sm">"#,
     );
 

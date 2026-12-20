@@ -18,12 +18,14 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.312", registry = "kellnr" }
-mk_lib_database = { version = "0.0.355", registry = "kellnr" }
-mk_lib_hash = { version = "0.0.315", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.313", registry = "kellnr" }
-mk_lib_rabbitmq = { version = "0.0.317", registry = "kellnr" }
-mk_lib_share = { version = "0.0.321", registry = "kellnr" }
+mk_lib_common = { version = "0.0.317", registry = "kellnr" }
+mk_lib_database = { version = "0.0.361", registry = "kellnr" }
+# Temporarily disabled together with the blake3 hash block in
+# src/main.rs; uncomment with it to re-enable.
+# mk_lib_hash = { version = "0.0.315", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.318", registry = "kellnr" }
+mk_lib_rabbitmq = { version = "0.0.322", registry = "kellnr" }
+mk_lib_share = { version = "0.0.326", registry = "kellnr" }
 
 amqprs = "2.1.3"
 chrono = { version = "0.4.45", features = ["serde"] }

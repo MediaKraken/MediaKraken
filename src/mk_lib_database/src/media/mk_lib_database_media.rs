@@ -28,12 +28,20 @@ pub async fn mk_lib_database_media_update_metadata_guid(
     Ok(())
 }
 
+/// Media rows with no metadata attached, excluding subtitle and theme
+/// files (`.srt`, `.sub`, `theme.mp3`, `theme.mp4`), which carry no
+/// movie metadata of their own, and files under `trailer`/`trailers`
+/// or `extras` directories (extras, not the movie itself). Keep in
+/// sync with [`mk_lib_database_media_unmatched_read`] — the count
+/// drives the report's pagination.
 pub async fn mk_lib_database_media_unmatched_count(
     sqlx_pool: &sqlx::PgPool,
 ) -> Result<i64, sqlx::Error> {
     let row: (i64,) = sqlx::query_as(
         r#"select count(*) from mm_media
-        where mm_media_metadata_guid is NULL"#,
+        where mm_media_metadata_guid is NULL
+        and lower(coalesce(mm_media_path, '')) !~ '(\.srt|\.sub|theme\.mp3|theme\.mp4)$'
+        and lower(coalesce(mm_media_path, '')) !~ '(^|/)(trailers?|extras)/'"#,
     )
     .fetch_one(sqlx_pool)
     .await?;
@@ -46,6 +54,9 @@ pub struct DBMediaUnmatchedList {
     pub mm_media_path: String,
 }
 
+/// Unmatched media rows, paginated. Applies the same subtitle/theme and
+/// trailer/extras-directory skips as
+/// [`mk_lib_database_media_unmatched_count`].
 pub async fn mk_lib_database_media_unmatched_read(
     sqlx_pool: &sqlx::PgPool,
     offset: i64,
@@ -56,6 +67,8 @@ pub async fn mk_lib_database_media_unmatched_read(
         coalesce(mm_media_path, '') as mm_media_path
         from mm_media
         where mm_media_metadata_guid is NULL
+        and lower(coalesce(mm_media_path, '')) !~ '(\.srt|\.sub|theme\.mp3|theme\.mp4)$'
+        and lower(coalesce(mm_media_path, '')) !~ '(^|/)(trailers?|extras)/'
         order by mm_media_path offset $1 limit $2"#,
     )
     .bind(offset)
@@ -652,7 +665,9 @@ pub async fn mk_lib_database_media_new_all_read(
         r#"select mm_media_guid,
            mm_media_metadata_guid,
            coalesce(mm_media_path, '') as mm_media_path,
-           coalesce(mm_media_class_enum, 0) as mm_media_class_enum,
+           -- the bare 0 literal is integer, which would widen coalesce's
+           -- result to INT4 and break the i16 (INT2) row decode; cast back
+           coalesce(mm_media_class_enum, 0)::smallint as mm_media_class_enum,
            coalesce(mm_media_json->>'Added', '') as date_added
            from mm_media
            where mm_media_json->>'Added' >= $1

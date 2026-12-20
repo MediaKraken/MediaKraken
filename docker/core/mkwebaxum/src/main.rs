@@ -806,6 +806,10 @@ async fn main() {
             get(admin::bp_library::admin_library_share_directories),
         )
         .route_with_tsr(
+            "/admin/library/share_delete/{share_guid}",
+            post(admin::bp_library::admin_library_share_delete),
+        )
+        .route_with_tsr(
             "/admin/server_links",
             get(admin::bp_server_links::admin_server_links)
                 .post(admin::bp_server_links::admin_server_links_post),
@@ -822,6 +826,12 @@ async fn main() {
         .route_with_tsr(
             "/admin/report_unmatched_media/{page}",
             get(admin::bp_reports::admin_report_unmatched_media),
+        )
+        // Static "match" segment next to the "{page}" dynamic route:
+        // matchit gives static routes precedence, so no conflict.
+        .route_with_tsr(
+            "/admin/report_unmatched_media/match",
+            post(admin::bp_reports::admin_report_unmatched_media_match),
         )
         .route_with_tsr("/admin/torrent", get(admin::bp_torrent::admin_torrent))
         .route_with_tsr(

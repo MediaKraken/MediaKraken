@@ -17,7 +17,13 @@
 
       <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">
         Media files that have no metadata attached yet, with the results of
-        running each file name through <code class="font-mono text-xs">parse_torrent_title</code>.
+        running each file name through <code class="font-mono text-xs">parse_torrent_title</code>
+        and a local movie metadata lookup (trigram similarity against
+        <code class="font-mono text-xs">mm_metadata_movie</code>, top five hits,
+        limited to release years within ten years of the parsed year when the
+        file name carries one).
+        Pick a hit with <span class="font-semibold">Match</span> to attach that
+        metadata to the file.
       </p>
 
       {% if pagination_bar != "" %}
@@ -27,33 +33,74 @@
       {% endif %}
 
       {% if template_data_exists %}
-      <div class="overflow-x-auto">
-        <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
-          <thead class="bg-zinc-50 dark:bg-zinc-800 font-semibold text-left">
-            <tr class="text-zinc-700 dark:text-zinc-200">
-              <th class="px-3 py-2 w-12">#</th>
-              <th class="px-3 py-2">File Path</th>
-              <th class="px-3 py-2">Parsed Title</th>
-              <th class="px-3 py-2">Year</th>
-              <th class="px-3 py-2">Season</th>
-              <th class="px-3 py-2">Episode</th>
-              <th class="px-3 py-2">Resolution</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
-            {% for row_data in template_data %}
-            <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ loop.index + (page - 1) * 30 }}</td>
-              <td class="px-3 py-2 break-all font-mono">{{ row_data.mm_media_path }}</td>
-              <td class="px-3 py-2">{{ row_data.parse_title }}</td>
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_year }}</td>
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_season }}</td>
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_episode }}</td>
-              <td class="px-3 py-2 text-zinc-500 dark:text-zinc-400">{{ row_data.parse_resolution }}</td>
-            </tr>
+      <div class="space-y-4">
+        {% for row_data in template_data %}
+        <div class="rounded-xl border border-zinc-200 dark:border-zinc-800 p-4">
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="min-w-0">
+              <div class="break-all font-mono text-sm text-zinc-900 dark:text-zinc-100">{{ row_data.mm_media_path }}</div>
+              <div class="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+                {% if row_data.parse_title != "" %}<span>Title: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_title }}</span></span>{% endif %}
+                {% if row_data.parse_year != "" %}<span>Year: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_year }}</span></span>{% endif %}
+                {% if row_data.parse_season != "" %}<span>Season: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_season }}</span></span>{% endif %}
+                {% if row_data.parse_episode != "" %}<span>Episode: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_episode }}</span></span>{% endif %}
+                {% if row_data.parse_resolution != "" %}<span>Resolution: <span class="text-zinc-700 dark:text-zinc-300">{{ row_data.parse_resolution }}</span></span>{% endif %}
+              </div>
+            </div>
+            <div class="text-xs text-zinc-500 dark:text-zinc-400">#{{ row_data.row_number }}</div>
+          </div>
+
+          {% if row_data.match_note != "" %}
+          <p class="mt-3 text-sm text-zinc-500 dark:text-zinc-400">{{ row_data.match_note }}</p>
+          {% endif %}
+
+          {% if !row_data.match_hits.is_empty() %}
+          <ul role="list" class="mt-3 grid gap-3 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+            {% for hit in row_data.match_hits %}
+            <li class="flex flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+              <div class="aspect-[2/3] overflow-hidden bg-zinc-200 dark:bg-zinc-800">
+                {% if hit.poster == "" %}
+                <img src="/static/image/Movie-icon.png"
+                     alt="No poster for {{ hit.name }}"
+                     loading="lazy" decoding="async"
+                     width="200" height="300"
+                     class="h-full w-full object-contain p-4" />
+                {% else if hit.poster.starts_with("http") %}
+                <img src="{{ hit.poster }}"
+                     alt="Poster for {{ hit.name }}"
+                     loading="lazy" decoding="async"
+                     width="200" height="300"
+                     class="h-full w-full object-cover" />
+                {% else %}
+                <img src="/metadata{{ hit.poster }}"
+                     alt="Poster for {{ hit.name }}"
+                     loading="lazy" decoding="async"
+                     width="200" height="300"
+                     class="h-full w-full object-cover" />
+                {% endif %}
+              </div>
+              <div class="flex flex-1 flex-col gap-2 p-2">
+                <div class="text-xs font-semibold leading-tight text-zinc-900 line-clamp-2 dark:text-zinc-100">
+                  {{ hit.name }}{{ hit.release_date|year_suffix }}
+                  <span class="ml-1 rounded bg-zinc-100 px-1 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">{{ hit.similarity }}</span>
+                </div>
+                <form method="post" action="/admin/report_unmatched_media/match" class="mt-auto">
+                  <input type="hidden" name="media_guid" value="{{ row_data.mm_media_guid }}">
+                  <input type="hidden" name="metadata_guid" value="{{ hit.metadata_guid }}">
+                  <input type="hidden" name="page" value="{{ page }}">
+                  <button type="submit"
+                          aria-label="Match {{ row_data.mm_media_path }} to {{ hit.name }}"
+                          class="w-full rounded-md bg-indigo-600 px-2 py-1.5 text-xs font-medium text-white transition-colors hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500">
+                    Match
+                  </button>
+                </form>
+              </div>
+            </li>
             {% endfor %}
-          </tbody>
-        </table>
+          </ul>
+          {% endif %}
+        </div>
+        {% endfor %}
       </div>
       {% else %}
       <p class="text-zinc-500 dark:text-zinc-400">No unmatched media found.</p>

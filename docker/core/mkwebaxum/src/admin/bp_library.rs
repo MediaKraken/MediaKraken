@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use crate::AppState;
 use crate::mk_lib_database;
 use askama::Template;
-use axum::extract::{Form, State};
+use axum::extract::{Form, Path, State};
 use axum::{
     Json,
     extract::Query,
@@ -353,9 +353,16 @@ pub async fn admin_library_share_add(
     }
 }
 
+#[derive(Deserialize)]
+pub struct ShareScanInput {
+    /// Three-octet subnet prefix to scan for shares (e.g. `192.168.1`).
+    pub subnet: String,
+}
+
 pub async fn admin_library_share_scan(
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Form(input_data): Form<ShareScanInput>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
     // POST route (the library page triggers it via fetch): queueing a scan
@@ -369,6 +376,19 @@ pub async fn admin_library_share_scan(
     .await
     {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
+    }
+    let subnet = input_data.subnet.trim().to_string();
+    // The scanner appends ".0/24" to the prefix it is handed
+    // (mk_network_share_scan_port_rustscan), so require exactly three
+    // octets here instead of letting rustscan choke on e.g.
+    // "192.168.1.0.0/24".
+    let octets: Vec<&str> = subnet.split('.').collect();
+    if octets.len() != 3 || !octets.iter().all(|octet| octet.parse::<u8>().is_ok()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            "Subnet must be three octets (e.g. 192.168.1).",
+        )
+            .into_response();
     }
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
@@ -387,7 +407,7 @@ pub async fn admin_library_share_scan(
         mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
             &rabbit_connection,
             "mksharescanner",
-            json!({"Type": "Share Scan", "Data": "192.168.1"}).to_string(),
+            json!({"Type": "Share Scan", "Data": subnet}).to_string(),
         )
         .await,
         Ok(())
@@ -403,6 +423,48 @@ pub async fn admin_library_share_scan(
     }
     // The library page reloads on success.
     StatusCode::NO_CONTENT.into_response()
+}
+
+/// Admin action: remove a discovered network share. Library rows that
+/// pointed at it are kept — `mm_library_dir` has no foreign key to
+/// `mm_network_shares`, and the library table already renders a missing
+/// share path as "Unknown". Redirects back to the library page.
+pub async fn admin_library_share_delete(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Path(share_guid): Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("Admin::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return Redirect::to("/error/403?admin=true").into_response();
+    }
+    match mk_lib_database::mk_lib_database_network_share::mk_lib_database_network_share_delete(
+        &state.sqlx_pool_rw,
+        share_guid,
+    )
+    .await
+    {
+        Ok(()) => {
+            tracing::info!(%share_guid, "admin deleted network share");
+            Redirect::to("/admin/library").into_response()
+        }
+        Err(error) => {
+            tracing::error!(?error, %share_guid, "admin share delete failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to delete the share.",
+            )
+                .into_response()
+        }
+    }
 }
 
 pub async fn admin_library_share_directories(

@@ -2,18 +2,20 @@ use std::borrow::Cow;
 
 use crate::AppState;
 use crate::admin::bp_library::media_class_description;
+use crate::axum_custom_filters::filters;
 use crate::mk_lib_database;
 use crate::user_preferences;
 use askama::Template;
 use axum::extract::State;
 use axum::{
-    extract::Path,
+    extract::{Form, Path},
     http::{Method, StatusCode},
-    response::{Html, IntoResponse},
+    response::{Html, IntoResponse, Redirect},
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use mk_lib_common::mk_lib_common_pagination;
+use serde::Deserialize;
 use sqlx::postgres::PgPool;
 
 #[derive(Template)]
@@ -111,16 +113,95 @@ pub async fn admin_report_known_media(
     }
 }
 
+/// Number of lookup hits offered per unmatched file.
+const MATCH_HIT_LIMIT: i64 = 5;
+
+/// One local movie metadata record offered as a match for an unmatched
+/// file (the "match" button links the media row to its guid).
+struct UnmatchedMediaMatchHit {
+    metadata_guid: uuid::Uuid,
+    name: String,
+    /// TMDB `release_date` (e.g. `"2010-07-16"`), empty when unknown; the
+    /// template renders it through the `year_suffix` filter.
+    release_date: String,
+    similarity: String,
+    /// Stored local-image poster path (served under `/metadata`); empty
+    /// when the record has no poster.
+    poster: String,
+}
+
 /// One row of the unmatched media report: the file path plus the fields
 /// `parse_torrent_title` extracted from it, so an admin can see what the
-/// parser identifies for each file.
+/// parser identifies for each file, together with the local movie lookup
+/// hits offered for it.
 struct UnmatchedMediaParsedRow {
+    mm_media_guid: uuid::Uuid,
     mm_media_path: String,
     parse_title: String,
     parse_year: String,
     parse_season: String,
     parse_episode: String,
     parse_resolution: String,
+    /// 1-based position in the full (unpaginated) report.
+    row_number: i64,
+    match_hits: Vec<UnmatchedMediaMatchHit>,
+    /// Why no hits are offered ("No local movie matches.", ...); empty
+    /// when hits render instead.
+    match_note: String,
+}
+
+/// Best-effort reference year for the lookup's ±10-year window: the
+/// parsed year is either a single year ("2010") or a range such as
+/// "2010-2012"; use the first four-digit run, if any.
+fn lookup_reference_year(parse_year: &str) -> Option<i32> {
+    parse_year
+        .split(|c: char| !c.is_ascii_digit())
+        .find(|run| run.len() == 4)
+        .and_then(|run| run.parse::<i32>().ok())
+}
+
+/// Top [`MATCH_HIT_LIMIT`] local movie metadata rows for `title`, best
+/// trigram similarity first — the same `mm_metadata_movie` search the
+/// user-facing search page runs, capped for the report. When `year` is
+/// known, candidates whose release year is more than 10 years away are
+/// dropped; records without a usable release date are kept (the year is
+/// best-effort evidence, not proof of a mismatch).
+async fn local_movie_lookup(
+    sqlx_pool: &PgPool,
+    title: &str,
+    year: Option<i32>,
+) -> Result<Vec<UnmatchedMediaMatchHit>, sqlx::Error> {
+    let rows: Vec<(uuid::Uuid, String, Option<String>, f64, String)> = sqlx::query_as(
+        r#"select mm_metadata_movie_guid,
+                  mm_metadata_movie_name,
+                  mm_metadata_movie_json->>'release_date' as release_date,
+                  similarity(mm_metadata_movie_name, $1)::float8 as sml,
+                  coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as poster
+             from mm_metadata_movie
+            where mm_metadata_movie_name % $1
+              and ($2::int is null
+                   or substring(mm_metadata_movie_json->>'release_date' from '^[0-9]{4}') is null
+                   or abs(substring(mm_metadata_movie_json->>'release_date' from '^[0-9]{4}')::int - $2::int) <= 10)
+            order by sml desc, lower(mm_metadata_movie_name)
+            limit $3"#,
+    )
+    .bind(title)
+    .bind(year)
+    .bind(MATCH_HIT_LIMIT)
+    .fetch_all(sqlx_pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(metadata_guid, name, release_date, sml, poster)| UnmatchedMediaMatchHit {
+                metadata_guid,
+                name,
+                release_date: release_date.unwrap_or_default(),
+                similarity: format!("{:.0}%", sml * 100.0),
+                poster,
+            },
+        )
+        .collect())
 }
 
 #[derive(Template)]
@@ -185,9 +266,10 @@ pub async fn admin_report_unmatched_media(
             )
             .await
             .unwrap();
-        let parsed_report: Vec<UnmatchedMediaParsedRow> = report_list
+        let mut parsed_report: Vec<UnmatchedMediaParsedRow> = report_list
             .into_iter()
-            .map(|entry| {
+            .enumerate()
+            .map(|(index, entry)| {
                 // The parser works on file names (see metadata_guessit);
                 // feed it the path's last component so directory names do
                 // not leak into the parsed fields.
@@ -197,6 +279,7 @@ pub async fn admin_report_unmatched_media(
                     .unwrap_or(&entry.mm_media_path);
                 let parsed = parse_torrent_title::parse(file_name);
                 UnmatchedMediaParsedRow {
+                    mm_media_guid: entry.mm_media_guid,
                     mm_media_path: entry.mm_media_path,
                     parse_title: parsed.title().to_string(),
                     // `year` is either a single year (Int) or a range such as
@@ -213,9 +296,48 @@ pub async fn admin_report_unmatched_media(
                         .episode()
                         .map_or(String::new(), |value| value.to_string()),
                     parse_resolution: parsed.resolution().unwrap_or_default().to_string(),
+                    row_number: db_offset + index as i64 + 1,
+                    match_hits: Vec::new(),
+                    match_note: String::new(),
                 }
             })
             .collect();
+        // Attempt a local movie lookup for every row (trigram similarity
+        // search against mm_metadata_movie, top five hits each, narrowed
+        // to a ±10-year release window when the file name carries a
+        // year). Rows run in parallel; each one degrades to a note
+        // instead of failing the whole page.
+        let lookups = futures::future::join_all(parsed_report.iter().map(|row| async {
+            let title = row.parse_title.trim();
+            if title.is_empty() {
+                return Ok(Vec::new());
+            }
+            let year = lookup_reference_year(&row.parse_year);
+            local_movie_lookup(&state.sqlx_pool_ro, title, year).await
+        }))
+        .await;
+        for (row, lookup) in parsed_report.iter_mut().zip(lookups) {
+            match lookup {
+                Ok(hits) => {
+                    if hits.is_empty() {
+                        row.match_note = if row.parse_title.trim().is_empty() {
+                            "No parsed title to search.".to_string()
+                        } else {
+                            "No local movie matches.".to_string()
+                        };
+                    }
+                    row.match_hits = hits;
+                }
+                Err(error) => {
+                    tracing::error!(
+                        ?error,
+                        path = %row.mm_media_path,
+                        "unmatched media movie lookup failed"
+                    );
+                    row.match_note = "Local movie lookup failed.".to_string();
+                }
+            }
+        }
         let mut report_data: bool = false;
         if !parsed_report.is_empty() {
             report_data = true;
@@ -231,5 +353,125 @@ pub async fn admin_report_unmatched_media(
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
+    }
+}
+
+#[derive(Deserialize)]
+pub struct UnmatchedMediaMatchForm {
+    pub media_guid: uuid::Uuid,
+    pub metadata_guid: uuid::Uuid,
+    /// Report page to return to after the match.
+    pub page: i64,
+}
+
+/// Admin action: point an unmatched media file at the selected local
+/// movie metadata record. The metadata guid is verified against
+/// `mm_metadata_movie` (never trust the client guid); the link itself is
+/// the single media update used by the metadata pipeline (the nil download
+/// guid means there is no queue row to clean up). Redirects back to the
+/// report page, where the matched file drops off the list.
+pub async fn admin_report_unmatched_media_match(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Form(input_data): Form<UnmatchedMediaMatchForm>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("Admin::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return Redirect::to("/error/403?admin=true").into_response();
+    }
+    // Never trust the client guid: only titles that exist in the metadata
+    // catalog can be matched (same pattern as the movie request endpoint).
+    let metadata_exists: (bool,) = match sqlx::query_as(
+        r#"select exists(select 1 from mm_metadata_movie where mm_metadata_movie_guid = $1)"#,
+    )
+    .bind(input_data.metadata_guid)
+    .fetch_one(&state.sqlx_pool_ro)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                %input_data.metadata_guid,
+                "unmatched media match: metadata existence check failed"
+            );
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to verify the movie right now.",
+            )
+                .into_response();
+        }
+    };
+    if !metadata_exists.0 {
+        return (StatusCode::NOT_FOUND, "Movie not found.").into_response();
+    }
+    match mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_update_metadata_guid(
+        &state.sqlx_pool_rw,
+        input_data.media_guid,
+        input_data.metadata_guid,
+        &uuid::Uuid::nil(),
+    )
+    .await
+    {
+        Ok(()) => {
+            tracing::info!(
+                media_guid = %input_data.media_guid,
+                metadata_guid = %input_data.metadata_guid,
+                "admin matched unmatched media to movie metadata"
+            );
+            // `Redirect::to` takes a `&str` (it copies into an owned
+            // String), so point it at the temporary path below.
+            Redirect::to(&format!(
+                "/admin/report_unmatched_media/{}",
+                input_data.page.max(1)
+            ))
+            .into_response()
+        }
+        Err(error) => {
+            tracing::error!(
+                ?error,
+                %input_data.media_guid,
+                "unmatched media match failed"
+            );
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to save the match right now.",
+            )
+                .into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::lookup_reference_year;
+
+    #[test]
+    fn single_year_is_used_directly() {
+        assert_eq!(lookup_reference_year("2010"), Some(2010));
+    }
+
+    #[test]
+    fn year_range_uses_its_first_year() {
+        assert_eq!(lookup_reference_year("2010-2012"), Some(2010));
+        assert_eq!(lookup_reference_year("1999 / 2001"), Some(1999));
+    }
+
+    #[test]
+    fn missing_or_malformed_years_disable_the_window() {
+        // No year at all: the lookup runs unfiltered.
+        assert_eq!(lookup_reference_year(""), None);
+        assert_eq!(lookup_reference_year("unknown"), None);
+        // Digit runs that are not a four-digit year do not count.
+        assert_eq!(lookup_reference_year("210"), None);
+        assert_eq!(lookup_reference_year("20101"), None);
     }
 }

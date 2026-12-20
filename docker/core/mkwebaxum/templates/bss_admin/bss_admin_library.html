@@ -16,9 +16,20 @@
     <section class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded shadow p-6 mb-6">
       <h2 class="text-xl font-semibold mb-4 text-zinc-900 dark:text-zinc-100">Media Library Setup</h2>
 
-      <div class="flex flex-wrap gap-3">
+      <div class="flex flex-wrap items-center gap-3">
+        <label for="share-scan-subnet"
+               class="text-sm font-medium text-zinc-700 dark:text-zinc-200">
+          Share scan subnet
+        </label>
+        <input
+          id="share-scan-subnet"
+          type="text"
+          value="192.168.1"
+          placeholder="192.168.1"
+          aria-label="Subnet prefix to scan for shares, three octets"
+          class="border border-zinc-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 rounded px-2 py-1 w-40">
         <button type="button"
-                onclick="runScan('/admin/library_share_scan')"
+                onclick="runScan('/admin/library_share_scan', { subnet: document.getElementById('share-scan-subnet').value })"
            class="bg-indigo-600 text-white px-4 py-2 rounded hover:bg-indigo-700">
           Submit Share Scan
         </button>
@@ -45,6 +56,7 @@
               <th class="px-3 py-2">Auth User</th>
               <th class="px-3 py-2">Type</th>
               <th class="px-3 py-2">Add Directory as Library</th>
+              <th class="px-3 py-2 text-center">Delete</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
@@ -113,6 +125,19 @@
                     aria-label="Add share directory as library"
                     class="bg-indigo-600 text-white px-3 py-1 rounded hover:bg-indigo-700">
                     Add
+                  </button>
+                </form>
+              </td>
+              <td class="px-3 py-2 text-center">
+                <form
+                  action="/admin/library/share_delete/{{ row_data.mm_network_share_guid }}"
+                  method="post"
+                  onsubmit="return confirm('Delete share {{ row_data.mm_network_share_path }}?')">
+                  <button
+                    type="submit"
+                    aria-label="Delete share {{ row_data.mm_network_share_path }}"
+                    class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300">
+                    {% include "icons/trash.svg" %}
                   </button>
                 </form>
               </td>
@@ -310,10 +335,18 @@ function libraryPage() {
     editClass: '',
 
     // Scan endpoints mutate state (they publish to the message queue), so
-    // they are POST routes behind the same-origin CSRF check.
-    async runScan(url) {
+    // they are POST routes behind the same-origin CSRF check. Endpoints
+    // that need parameters (the share scan subnet) take them as a body
+    // object, form-encoded to match the server-side Form extractor; a
+    // server-side validation error is alerted as plain text.
+    async runScan(url, body) {
       try {
-        const response = await fetch(url, { method: 'POST' })
+        const options = { method: 'POST' }
+        if (body) {
+          options.headers = { 'Content-Type': 'application/x-www-form-urlencoded' }
+          options.body = new URLSearchParams(body)
+        }
+        const response = await fetch(url, options)
         if (!response.ok) {
           window.alert(await response.text() || 'Unable to queue the scan.')
         }

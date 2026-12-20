@@ -15,7 +15,9 @@ use mk_lib_common::mk_lib_common_media_extension::{
     GAME_EXTENSION, MEDIA_EXTENSION, MEDIA_EXTENSION_SKIP_FFMPEG, SUBTITLE_EXTENSION,
 };
 use mk_lib_database::mk_lib_database_network_share::{DBShareList, parse_share_name};
-use mk_lib_hash::mk_lib_hash_blake3::mk_file_hash_blake3;
+// Temporarily disabled together with the blake3 hash block in the scan
+// loop (per-file network downloads dominate scan time on large shares):
+// use mk_lib_hash::mk_lib_hash_blake3::mk_file_hash_blake3;
 use mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push;
 use mk_lib_share::mk_lib_smb_pavao::FileMetadata;
 use mk_lib_share::mk_lib_smb_smbclient::is_smb_ls_date;
@@ -53,10 +55,21 @@ const RABBIT_PREFETCH_COUNT: u16 = 1;
 const SMB_PROBE_TIMEOUT: Duration = Duration::from_secs(60);
 const SMB_TREE_TIMEOUT: Duration = Duration::from_secs(1800);
 const NFS_TREE_TIMEOUT: Duration = Duration::from_secs(1800);
+// Temporarily disabled together with the blake3 hash block in the scan
+// loop; uncomment with the block and its call site to re-enable.
 // Per-file download bound for blake3 hashing. Same order as the tree
 // listing timeouts; a file that cannot be pulled within this window is
 // left with mm_media_blake3 NULL rather than stalling the scan.
-const HASH_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+// const HASH_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(1800);
+
+// Retry bounds for the recursive walk: a mid-walk connection drop turns
+// every directory still queued behind it into one `NT_STATUS_* listing`
+// line (smbclient does not reconnect inside `do_list`), silently losing
+// their files. Those directories are retried in bounded rounds, a few at a
+// time, until they list or the round cap is hit; whatever is still missing
+// afterwards is reported to loki.
+const SMB_RETRY_CONCURRENCY: usize = 4;
+const SMB_RETRY_MAX_ROUNDS: usize = 2;
 
 fn mk_nfs_uri(share_info: &DBShareList, uri: &str) -> String {
     let share_path = share_info.mm_network_share_path.trim_start_matches('/');
@@ -190,6 +203,11 @@ fn smb_path_is_safe(cleaned: &str) -> bool {
     !cleaned.contains([';', '"', '\n', '\r', '\\'])
 }
 
+// Temporarily disabled: both helpers exist solely for the per-file blake3
+// hashing block in the scan loop (commented out there for now). Uncomment
+// this block, the HASH_DOWNLOAD_TIMEOUT const, the mk_lib_hash import and
+// the call site together to re-enable.
+/*
 // Runs a subprocess to completion under a bounded wait, killing the child
 // on timeout. Wrapping `output()` in `tokio::time::timeout` would drop the
 // child without killing it, leaving an orphaned smbclient writing into the
@@ -254,6 +272,7 @@ async fn mk_media_blake3_hash(
     }
     mk_file_hash_blake3(local_path.to_string_lossy().as_ref()).await
 }
+*/
 
 // The probe returns a plain bool, so without this the reason for `false`
 // (invalid URI, timeout, auth failure, ...) would be invisible.
@@ -469,6 +488,8 @@ fn mk_parse_smb_ls_output(stdout: &str, path_on_share: &str) -> Vec<FileMetadata
 
 // Recursive listing via `recurse ON; cd path; ls`; output parsed by
 // `mk_parse_smb_ls_output` (column form on this image, pipe rows elsewhere).
+// Directories the walk could not list (mid-walk connection drop) are
+// retried in bounded rounds by `mk_smb_tree_retry_dir`.
 async fn mk_smb_tree(
     share_info: &DBShareList,
     path_on_share: &str,
@@ -496,7 +517,7 @@ async fn mk_smb_tree(
     // error if we got nothing — otherwise a single permission glitch would
     // discard every discovery for the share.
     let stdout_data = String::from_utf8(output.stdout)?;
-    let file_list = mk_parse_smb_ls_output(&stdout_data, path_on_share);
+    let mut file_list = mk_parse_smb_ls_output(&stdout_data, path_on_share);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let summary = format!(
@@ -522,7 +543,168 @@ async fn mk_smb_tree(
             eprintln!("mkmediascanner loki push failed ({err})");
         }
     }
+
+    // A mid-walk connection drop turns every directory still queued behind
+    // it into one `NT_STATUS_* listing` line and loses their files; retry
+    // those directories in bounded rounds instead of scanning a partial
+    // tree silently.
+    let mut pending_dirs = mk_parse_smb_listing_failures(&stdout_data);
+    for round in 1..=SMB_RETRY_MAX_ROUNDS {
+        if pending_dirs.is_empty() {
+            break;
+        }
+        pending_dirs.sort();
+        pending_dirs.dedup();
+        let dir_count = pending_dirs.len();
+        if let Err(err) = mk_logging_loki_push(json!({
+            "level": "info",
+            "message": format!("smbclient walk retry round {round}: {dir_count} unlisted directories"),
+            "module": module_path!(),
+            "payload": {"path": path_on_share, "directories": dir_count},
+        }))
+        .await
+        {
+            eprintln!("mkmediascanner loki push failed ({err})");
+        }
+        let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(SMB_RETRY_CONCURRENCY));
+        let mut join_set = tokio::task::JoinSet::new();
+        for dir in pending_dirs.drain(..) {
+            let semaphore = std::sync::Arc::clone(&semaphore);
+            let share_info = share_info.clone();
+            let share_uri = share_uri.clone();
+            join_set.spawn(async move {
+                let _permit = semaphore.acquire().await;
+                mk_smb_tree_retry_dir(&share_info, &share_uri, &dir).await
+            });
+        }
+        let mut next_round: Vec<String> = Vec::new();
+        let mut recovered_dirs = 0usize;
+        let mut recovered_entries = 0usize;
+        while let Some(joined) = join_set.join_next().await {
+            match joined {
+                Ok((entries, failures)) => {
+                    recovered_entries += entries.len();
+                    file_list.extend(entries);
+                    if failures.is_empty() {
+                        recovered_dirs += 1;
+                    }
+                    next_round.extend(failures);
+                }
+                Err(error) => {
+                    if let Err(err) = mk_logging_loki_push(json!({
+                        "level": "error",
+                        "message": "smbclient walk retry task failed",
+                        "module": module_path!(),
+                        "payload": {"path": path_on_share, "error": error.to_string()},
+                    }))
+                    .await
+                    {
+                        eprintln!("mkmediascanner loki push failed ({err})");
+                    }
+                }
+            }
+        }
+        if let Err(err) = mk_logging_loki_push(json!({
+            "level": "info",
+            "message": format!("smbclient walk retry round {round} complete"),
+            "module": module_path!(),
+            "payload": {
+                "path": path_on_share,
+                "recovered_dirs": recovered_dirs,
+                "recovered_entries": recovered_entries,
+                "still_failing": next_round.len(),
+            },
+        }))
+        .await
+        {
+            eprintln!("mkmediascanner loki push failed ({err})");
+        }
+        pending_dirs = next_round;
+    }
+    if !pending_dirs.is_empty() {
+        let sample: Vec<&str> = pending_dirs.iter().take(10).map(String::as_str).collect();
+        if let Err(err) = mk_logging_loki_push(json!({
+            "level": "warn",
+            "message": format!("{} directories still unlisted after retries", pending_dirs.len()),
+            "module": module_path!(),
+            "payload": {"path": path_on_share, "directories": pending_dirs.len(), "sample": sample},
+        }))
+        .await
+        {
+            eprintln!("mkmediascanner loki push failed ({err})");
+        }
+    }
     Ok(file_list)
+}
+
+// smbclient's recursive walk prints one `<NT_STATUS_*> listing \<dir>\*`
+// line per directory it could not list — a mid-walk connection drop turns
+// every directory still queued behind it into one, and the walk exits
+// non-zero. Returns the share-root-relative directory paths
+// ('/'-separated) in output order, for retry.
+fn mk_parse_smb_listing_failures(stdout: &str) -> Vec<String> {
+    let mut dirs = Vec::new();
+    for line in stdout.lines() {
+        let Some(rest) = line.strip_prefix("NT_STATUS_") else {
+            continue;
+        };
+        let Some((_, path)) = rest.split_once(" listing \\") else {
+            continue;
+        };
+        let path = path.strip_suffix("\\*").unwrap_or(path);
+        let path = path.strip_suffix('\\').unwrap_or(path);
+        if path.is_empty() {
+            continue;
+        }
+        dirs.push(path.replace('\\', "/"));
+    }
+    dirs
+}
+
+// True when a retry walk's `cd` failed (smbclient prints
+// `cd \path: NT_STATUS_...`); the listing that follows it belongs to the
+// share root, not the directory being retried.
+fn mk_smb_retry_cd_failed(stdout: &str) -> bool {
+    stdout
+        .lines()
+        .any(|line| line.starts_with("cd ") && line.contains("NT_STATUS_"))
+}
+
+// One retry of a directory the recursive walk could not list. The
+// subprocess starts at the share root, so the relative `cd` resolves from
+// there and the entries are parsed against the directory's own prefix.
+// Returns the entries found and the directories this attempt still could
+// not list (the directory itself when its subprocess or `cd` failed).
+async fn mk_smb_tree_retry_dir(
+    share_info: &DBShareList,
+    share_uri: &str,
+    dir: &str,
+) -> (Vec<FileMetadata>, Vec<String>) {
+    if !smb_path_is_safe(dir) {
+        // Un-retryable path (metacharacters): skip without counting.
+        return (Vec::new(), Vec::new());
+    }
+    let commands: Vec<String> = vec![
+        String::from("recurse ON"),
+        String::from("prompt OFF"),
+        format!("cd \"{dir}\""),
+        String::from("ls"),
+    ];
+    let Ok(mut cmd) = build_smbclient_command(share_info, share_uri, &commands) else {
+        return (Vec::new(), vec![dir.to_string()]);
+    };
+    let prefix = format!("/{dir}");
+    let output = match tokio::time::timeout(SMB_TREE_TIMEOUT, cmd.output()).await {
+        Ok(Ok(output)) => output,
+        _ => return (Vec::new(), vec![dir.to_string()]),
+    };
+    let stdout_data = String::from_utf8_lossy(&output.stdout).to_string();
+    if mk_smb_retry_cd_failed(&stdout_data) {
+        return (Vec::new(), vec![dir.to_string()]);
+    }
+    let entries = mk_parse_smb_ls_output(&stdout_data, &prefix);
+    let failures = mk_parse_smb_listing_failures(&stdout_data);
+    (entries, failures)
 }
 
 fn is_stacked_non_first(base_name: &str) -> bool {
@@ -949,7 +1131,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let mut total_files: u64 = 0;
             let mut already_known_count: u64 = 0;
             let mut filtered_count: u64 = 0;
-            let mut hashed_count: u64 = 0;
+            // Temporarily disabled with the blake3 hash block below.
+            // let mut hashed_count: u64 = 0;
             let original_media_class = row_data.mm_media_dir_class_enum;
             // "Media Path" in the messages below is published with this
             // connection header prefixed; `file_metadata.name` is
@@ -1132,6 +1315,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     eprintln!("mkmediascanner loki push failed ({err})");
                 }
 
+                // Temporarily disabled: the per-file blake3 download-and-hash
+                // block (commented out with the helpers above). Uncomment
+                // together with run_subprocess_with_kill /
+                // mk_media_blake3_hash, the HASH_DOWNLOAD_TIMEOUT const, the
+                // mk_lib_hash import and the hashed_count counter below.
+                /*
                 // BLAKE3 of the whole file: download to a temp local copy in
                 // the container, hash it, delete it. Failures leave
                 // mm_media_blake3 NULL and move on — path-based dedup means
@@ -1185,6 +1374,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         }
                     }
                 }
+                */
             }
 
             if let Err(err) = mk_logging_loki_push(json!({
@@ -1196,7 +1386,8 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     "added": total_files,
                     "already_known": already_known_count,
                     "filtered": filtered_count,
-                    "hashed": hashed_count,
+                    // Temporarily disabled with the blake3 hash block.
+                    // "hashed": hashed_count,
                 },
             }))
             .await
@@ -1499,6 +1690,52 @@ mod tests {
         );
         let directories: Vec<bool> = entries.iter().map(|e| e.directory).collect();
         assert_eq!(directories, vec![false, true]);
+    }
+
+    // A mid-walk connection drop prints one `NT_STATUS_* listing` line per
+    // directory it could not list; those paths drive the retry rounds.
+    #[test]
+    fn test_mk_parse_smb_listing_failures() {
+        let stdout = concat!(
+            "  Movie_One.mkv                       N        2  Wed Nov 11 04:00:35 2026\n",
+            "\\MediaKraken_Test_Media\\Movie\n",
+            "NT_STATUS_IO_TIMEOUT listing \\Organize\\Media\\ZZ_Organize_Me\\Music_Video_To_Org\\*\n",
+            "NT_STATUS_CONNECTION_DISCONNECTED listing \\Programming\\Retro\\Disc 2\\*\n",
+            "NT_STATUS_CONNECTION_DISCONNECTED listing \\Programming\\Retro\\Disc 2\\*\n",
+            "\t\t3275929728 blocks of size 1024. 1475094292 blocks available\n",
+        );
+        let dirs = mk_parse_smb_listing_failures(stdout);
+        assert_eq!(
+            dirs,
+            vec![
+                "Organize/Media/ZZ_Organize_Me/Music_Video_To_Org",
+                "Programming/Retro/Disc 2",
+                "Programming/Retro/Disc 2",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_mk_parse_smb_listing_failures_none() {
+        let stdout = concat!(
+            "  Movie_One.mkv                       N        2  Wed Nov 11 04:00:35 2026\n",
+            "\\MediaKraken_Test_Media\\Movie\n",
+            "Anonymous login successful\n",
+        );
+        assert!(mk_parse_smb_listing_failures(stdout).is_empty());
+    }
+
+    // A failed retry `cd` leaves the session at the share root, so the
+    // following listing belongs to the wrong directory.
+    #[test]
+    fn test_mk_smb_retry_cd_failed() {
+        assert!(mk_smb_retry_cd_failed(
+            "cd \\Gone\\Missing: NT_STATUS_OBJECT_NAME_NOT_FOUND\n  .  \
+             D        0  Wed Nov 11 04:00:35 2026\n"
+        ));
+        assert!(!mk_smb_retry_cd_failed(
+            "  Movie_One.mkv                       N        2  Wed Nov 11 04:00:35 2026\n"
+        ));
     }
 
     #[test]
