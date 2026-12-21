@@ -111,6 +111,12 @@
                 <button @click="toggle('trash')" :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
                     {% include "icons/trash.svg" %}
                 </button>
+                <button @click="reportInvalidMatch()" aria-label="Report invalid metadata match"
+                    :class="invalidMatchSent ? 'text-orange-500' : 'text-zinc-400 hover:text-orange-400'"
+                    :disabled="invalidMatchSent"
+                    class="transition-transform active:scale-125">
+                    {% include "icons/alert_triangle.svg" %}
+                </button>
             </div>
             {% if row_data.template_metadata_availability != "available" %}
             <button type="button" @click="requestToggle"

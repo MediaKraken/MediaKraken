@@ -30,8 +30,12 @@ pub async fn mk_lib_database_notification_insert(
     mm_notification_text: String,
     mm_notification_dismissable: bool,
 ) -> Result<(), sqlx::Error> {
+    // NOTE: the time column used to sit in the value list as
+    // `mm_notification_time = NOW()`, which Postgres rejects as a syntax
+    // error in the insert column list — every insert failed (callers
+    // ignored the error). NOW() belongs in the value list.
     sqlx::query(
-        r#"insert into mm_notification (mm_notification_guid, mm_notification_text, mm_notification_time = NOW(), mm_notification_dismissible) values ($1, $2, $3)"#,
+        r#"insert into mm_notification (mm_notification_guid, mm_notification_text, mm_notification_time, mm_notification_dismissible) values ($1, $2, NOW(), $3)"#,
     )
     .bind(Uuid::now_v7())
     .bind(mm_notification_text)

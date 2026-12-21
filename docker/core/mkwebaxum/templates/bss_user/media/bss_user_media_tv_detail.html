@@ -21,7 +21,8 @@
 #}
 
 {% block content %}
-<section class="max-w-6xl mx-auto px-4 py-6 sm:px-6" x-data="mediaTVDetailPage()">
+<section class="max-w-6xl mx-auto px-4 py-6 sm:px-6"
+    x-data="mediaTVDetailPage({ guid: '{{ template_metadata_guid }}' })">
 
     <a href="/user/media/tv/1"
         class="mb-4 inline-flex items-center gap-2 text-sm font-medium text-indigo-600 transition-colors hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">
@@ -89,6 +90,13 @@
                         class="rounded-md p-1 transition-transform active:scale-110"
                         :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
                         {% include "icons/trash.svg" %}
+                    </button>
+                    <button @click="reportInvalidMatch()" aria-label="Report invalid metadata match"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="invalidMatchSent ? 'text-orange-500' : 'text-zinc-400 hover:text-orange-400'"
+                        :disabled="invalidMatchSent"
+                        :title="invalidMatchSent ? 'Invalid match reported' : 'Report invalid metadata match'">
+                        {% include "icons/alert_triangle.svg" %}
                     </button>
                 </div>
                 {% if let Some(overview) = template_data["mm_metadata_json"]["overview"].as_str() %}
@@ -160,13 +168,35 @@
 </section>
 
 <script>
-    function mediaTVDetailPage() {
+    function mediaTVDetailPage(initial) {
         return {
+            ...initial,
             favorite: false,
             trash: false,
+            // Whether an "invalid metadata match" report has been sent;
+            // the alert button disables itself once reported.
+            invalidMatchSent: false,
 
             toggle(stateName) {
                 this[stateName] = !this[stateName]
+            },
+
+            // One-shot "invalid metadata match" report to the admin feed;
+            // the server resolves the title from the guid and ignores
+            // duplicates.
+            async reportInvalidMatch() {
+                if (this.invalidMatchSent) return;
+                try {
+                    const response = await fetch('/user/user_metadata_invalid_match', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ guid: this.guid, kind: 'tv' })
+                    });
+                    if (!response.ok) throw new Error('report failed');
+                    this.invalidMatchSent = true;
+                } catch (_error) {
+                    window.alert('Unable to report the invalid match.');
+                }
             }
         }
     }

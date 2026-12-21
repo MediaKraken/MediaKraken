@@ -66,7 +66,7 @@ pub async fn api_title_search(
         .await
         .unwrap();
         let tv_metadata = mk_lib_database::database_metadata::mk_lib_database_metadata_tv::mk_lib_database_metadata_tv_read(
-        &state.sqlx_pool_ro, title.clone(), 0, 100
+        &state.sqlx_pool_ro, title.clone(), String::new(), 0, 100
     )
     .await
     .unwrap();

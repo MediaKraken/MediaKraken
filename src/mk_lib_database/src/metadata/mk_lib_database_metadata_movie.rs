@@ -40,15 +40,16 @@ pub struct DBMetaMovieList {
 /// the `@>` containment filter keeps the old case-insensitive semantics
 /// for the ASCII genre names TMDB uses — without the collation-dependent
 /// `lower()`, which cannot be immutable in a generated column.
-fn ascii_lower(value: &str) -> String {
+pub(crate) fn ascii_lower(value: &str) -> String {
     value.chars().map(|c| c.to_ascii_lowercase()).collect()
 }
 
 /// The jsonb right-hand side of the genre containment filter:
 /// `[{"name": <ascii_lower(genre)>}]`. Bound as a single jsonb parameter
 /// so the GIN index condition is a constant per query instead of being
-/// built per row.
-fn genre_containment(genre_name: &str) -> sqlx::types::Json<serde_json::Value> {
+/// built per row. Shared with the TV genre filter (version 101), which
+/// indexes the same TMDB genre shape.
+pub(crate) fn genre_containment(genre_name: &str) -> sqlx::types::Json<serde_json::Value> {
     sqlx::types::Json(serde_json::json!([{ "name": ascii_lower(genre_name) }]))
 }
 

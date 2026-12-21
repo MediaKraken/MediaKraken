@@ -89,10 +89,30 @@
             // (mm_media_user_requests). Cards without a request UI simply
             // never call requestToggle(); the default keeps them valid.
             requested: false,
+            // Whether an "invalid metadata match" report has been sent for
+            // this title; the alert button disables itself once reported.
+            invalidMatchSent: false,
             ...initial,
             toggle(key) {
                 this[key] = !this[key];
                 this.save();
+            },
+            // One-shot "invalid metadata match" report to the admin feed.
+            // The server resolves the title from the guid and ignores
+            // duplicates, so this only needs a fire-and-forget POST.
+            async reportInvalidMatch() {
+                if (this.invalidMatchSent) return;
+                try {
+                    const response = await fetch('/user/user_metadata_invalid_match', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ guid: this.guid, kind: 'movie' })
+                    });
+                    if (!response.ok) throw new Error('report failed');
+                    this.invalidMatchSent = true;
+                } catch (_error) {
+                    window.alert('Unable to report the invalid match.');
+                }
             },
             // Toggle the per-user request for this title, then reload so
             // the server-rendered badge and button state stay the single

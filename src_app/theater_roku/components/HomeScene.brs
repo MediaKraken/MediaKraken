@@ -78,6 +78,11 @@ sub init()
     m.detailJustOpened = false
     m.playingGuid = ""
     m.pendingDeepLink = ""
+    ' One error-retry per user-started playback (see onPlayerState): a
+    ' mid-playback "no valid bitrate" is usually a transient segment
+    ' fetch failure, and restarting the playback flow resumes from the
+    ' last reported position.
+    m.playbackRetried = false
 
     ' Per-dialog state: each buttonSelected handler records the chosen index
     ' (plus any typed text); each wasClosed handler consumes it. A value of
@@ -484,6 +489,21 @@ sub onMovieSelected()
 end sub
 
 sub startPlayback(guid as string)
+    ' A user-started playback re-arms the one-shot error retry (see
+    ' onPlayerState): the next title gets its retry back.
+    m.playbackRetried = false
+    beginPlayback(guid)
+end sub
+
+' Re-entry into the playback flow after a mid-playback player error:
+' keeps the retry budget spent, so a title that fails again right after
+' the retry lands on the error dialog instead of looping.
+sub retryPlayback(guid as string)
+    m.playbackRetried = true
+    beginPlayback(guid)
+end sub
+
+sub beginPlayback(guid as string)
     m.playingGuid = guid
     m.resumePosition = 0
     m.pendingSeekPosition = 0
@@ -630,6 +650,19 @@ sub onPlayerState()
         ' this the debug console cannot tell a manifest rejection from a
         ' starvation timeout (the no-bitrates hunt).
         print("MK-DBG: player error code=" + code.toStr() + " msg=" + msg)
+        if m.playingGuid <> "" and m.playbackRetried = false
+            ' One automatic retry per playback: a mid-playback "no valid
+            ' bitrates" is usually a transient segment stall (the server's
+            ' grace window covers the write frontier, but a longer encoder
+            ' hiccup or a dead session still starves the player). The
+            ' restart re-fetches the resume position — PositionTask
+            ' reported every 15 s, so playback picks up within seconds of
+            ' where it failed — and hls/start respawns a stale session.
+            ' A title that fails again after the retry shows the dialog.
+            print("MK-DBG: retrying playback once after player error")
+            retryPlayback(m.playingGuid)
+            return
+        end if
         finishPlayback()
         showErrorDialog("Playback error", msg, "back-to-movies")
     end if

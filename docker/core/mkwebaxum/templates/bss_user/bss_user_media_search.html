@@ -145,6 +145,7 @@
                          x-data="searchStatusCard({
                              guid: '{{ hit.guid }}',
                              endpoint: '{{ endpoint }}',
+                             invalid_match_kind: '{{ section.invalid_match_kind.unwrap_or("") }}',
                              favorite: {{ status["favorite"] }},
                              watched: {{ status["watched"] }},
                              good: {{ status["good"] }},
@@ -176,6 +177,18 @@
                             :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
                             {% include "icons/trash.svg" %}
                         </button>
+                        {# One-shot "invalid metadata match" report; only
+                           sections with an invalid_match_kind (movies, TV
+                           shows) render the button. #}
+                        <template x-if="invalid_match_kind">
+                            <button @click="reportInvalidMatch()"
+                                aria-label="Report invalid metadata match for {{ hit.name }}"
+                                class="transition-transform active:scale-125"
+                                :class="invalidMatchSent ? 'text-orange-500' : 'text-zinc-400 hover:text-orange-400'"
+                                :disabled="invalidMatchSent">
+                                {% include "icons/alert_triangle.svg" %}
+                            </button>
+                        </template>
                     </div>
                     {% endif %}
                     {% endif %}
@@ -200,9 +213,29 @@
     function searchStatusCard(initial) {
         return {
             ...initial,
+            // Whether an "invalid metadata match" report has been sent;
+            // the alert button disables itself once reported.
+            invalidMatchSent: false,
             toggle(key) {
                 this[key] = !this[key];
                 this.save();
+            },
+            // One-shot "invalid metadata match" report to the admin feed;
+            // the kind comes from the section (movie / tv) and the server
+            // resolves the title from the guid, ignoring duplicates.
+            async reportInvalidMatch() {
+                if (this.invalidMatchSent || !this.invalid_match_kind) return;
+                try {
+                    const response = await fetch('/user/user_metadata_invalid_match', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ guid: this.guid, kind: this.invalid_match_kind })
+                    });
+                    if (!response.ok) throw new Error('report failed');
+                    this.invalidMatchSent = true;
+                } catch (_error) {
+                    window.alert('Unable to report the invalid match.');
+                }
             },
             save: Alpine.debounce(function () {
                 fetch(this.endpoint, {

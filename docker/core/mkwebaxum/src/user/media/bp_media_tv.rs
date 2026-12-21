@@ -136,6 +136,9 @@ pub async fn user_media_tv(
 struct TemplateMediaTVDetailContext {
     template_data: serde_json::Value,
     template_data_exists: bool,
+    /// Metadata TV-show guid from the route; the template's "invalid
+    /// metadata match" report button posts it back.
+    template_metadata_guid: uuid::Uuid,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -190,6 +193,7 @@ pub async fn user_media_tv_detail(
                 && current_user.permissions.contains("Admin::View"),
             template_data,
             template_data_exists: true,
+            template_metadata_guid: guid,
             page_title: Some("MediaKraken TV Show Detail".to_string()),
         };
         let reply_html = template.render().unwrap();

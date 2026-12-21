@@ -237,3 +237,74 @@ pub async fn mk_lib_database_hardware_device_delete_by_guid(
         .await?;
     Ok(())
 }
+
+/// A saved ONVIF camera: `mm_hardware_device` row with
+/// `{"Type": "Onvif", "Name": ..., "Model": ..., "IP": ..., "StreamURL": ...}`.
+/// `StreamURL` is the browser-playable feed the CCTV grid renders (MJPEG or
+/// HLS endpoint; ONVIF's native RTSP is not playable in a browser).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBOnvifDevice {
+    pub mm_device_guid: uuid::Uuid,
+    pub device_name: String,
+    pub device_model: String,
+    pub device_ip: String,
+    pub device_stream_url: String,
+}
+
+/// Saved ONVIF cameras, for the CCTV grid page and the hardware ONVIF page.
+pub async fn mk_lib_database_hardware_device_onvif_list(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<DBOnvifDevice>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_device_guid,
+           COALESCE(mm_device_json->>'Name', '') as device_name,
+           COALESCE(mm_device_json->>'Model', '') as device_model,
+           COALESCE(mm_device_json->>'IP', '') as device_ip,
+           COALESCE(mm_device_json->>'StreamURL', '') as device_stream_url
+           from mm_hardware_device
+           where mm_device_json->>'Type' = 'Onvif'
+           order by device_name"#,
+    )
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Insert an ONVIF camera row unless one with the same name and IP already
+/// exists (mirrors [`mk_lib_database_hardware_device_chromecast_add`]).
+/// Returns `true` when a new row was inserted.
+pub async fn mk_lib_database_hardware_device_onvif_add(
+    sqlx_pool: &sqlx::PgPool,
+    device_name: String,
+    device_model: String,
+    device_ip: String,
+    device_stream_url: String,
+) -> Result<bool, sqlx::Error> {
+    let existing: (i64,) = sqlx::query_as(
+        r#"select count(*) from mm_hardware_device
+           where mm_device_json->>'Type' = 'Onvif'
+           and mm_device_json->>'Name' = $1
+           and mm_device_json->>'IP' = $2"#,
+    )
+    .bind(&device_name)
+    .bind(&device_ip)
+    .fetch_one(sqlx_pool)
+    .await?;
+    if existing.0 > 0 {
+        return Ok(false);
+    }
+    let device_json = serde_json::json!({
+        "Type": "Onvif",
+        "Name": device_name,
+        "Model": device_model,
+        "IP": device_ip,
+        "StreamURL": device_stream_url,
+    });
+    sqlx::query(
+        r#"insert into mm_hardware_device(mm_device_guid, mm_device_json) values ($1, $2)"#,
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(device_json)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(true)
+}

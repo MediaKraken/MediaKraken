@@ -3,6 +3,8 @@ use serde_json::Value;
 use std::error::Error;
 use std::time::Duration;
 
+mod scrape;
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     // Connect to DB and check version.
@@ -23,6 +25,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
     // Reusable SIGTERM receiver; Ctrl+C is re-registered each loop iteration via the select! below.
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+
+    // Shared HTTP client for the scraped station sources (GitHub asks for
+    // a user agent; 30s covers a slow directory page without stalling the
+    // consumer for long).
+    let http_client = reqwest::Client::builder()
+        .user_agent("MediaKraken/mkiradio")
+        .timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("failed to build HTTP client: {e}"))?;
 
     loop {
         tokio::select! {
@@ -156,6 +167,11 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     "RadioBrowser API calls failed after {MAX_RETRIES} attempts, skipping this message"
                 );
             }
+
+            // The scraped sources run on every trigger too, independent of
+            // the RadioBrowser outcome above: a failed source logs and the
+            // others still add what they found ("don't skip").
+            scrape::scrape_all(&http_client, &sqlx_pool_rw).await;
         }
 
         // Always acknowledge the message

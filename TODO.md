@@ -1,5 +1,5 @@
 mkiradio
-    find/scrape iradio stations and add to db
+    find/scrape iradio stations and add to db - don't skip
         https://mytuner-radio.com/radio
         https://www.internet-radio.com
         icecast list https://dir.xiph.org
@@ -14,6 +14,7 @@ mkwebaxum
     tv metadata, have the viewed be "half lit".....so, you've wathced, but not all episodes
     on all movie media, tv media - add an "invalid match" icon to the far right of the good,bad,trash icons
         when a user clicks on this....it sends a notifications to the admins of an invlalid metadata match for said media
+    https://mk.mediakraken.media/user/playback/video?media= should size itself to fit
 
 theater_roku
     10-15 minutes of playback before "no valid bitrate" error

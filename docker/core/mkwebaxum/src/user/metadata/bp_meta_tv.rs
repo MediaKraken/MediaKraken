@@ -13,9 +13,9 @@ use axum::{
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
-use mk_lib_common::mk_lib_common_pagination;
 use serde::Deserialize;
 use sqlx::postgres::PgPool;
+use std::collections::HashMap;
 
 #[derive(Template)]
 #[template(path = "bss_error/bss_error_401.html")]
@@ -38,13 +38,28 @@ struct TemplateMetaTVContext<'a> {
     pub genre_filter_query: Option<String>,
     pub primary_language_filter: Option<String>,
     pub status_filter: Option<String>,
+    pub genre_options: &'a Vec<super::bp_meta_movie::FilterOption>,
+    /// Per-show episode progress for the "half lit" watched badge; shows
+    /// without local episode media are absent.
+    pub template_watched_badges: &'a HashMap<uuid::Uuid, TVWatchedBadge>,
     pub base_path: String,
     is_admin: bool,
+}
+
+/// Watched-badge state for one show on the metadata TV list: the episode
+/// counts plus the progress ring's arc length (the template's ring is a
+/// 20x20 viewBox with r=8, so the full circumference is 2*pi*8 ~= 50.27).
+#[derive(Debug)]
+struct TVWatchedBadge {
+    watched: i64,
+    total: i64,
+    dash: String,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct FilterQuery {
     pub starts_with: Option<String>,
+    pub genre: Option<String>,
 }
 
 fn normalize_starts_with(raw: Option<&str>) -> Option<String> {
@@ -68,6 +83,7 @@ pub async fn user_metadata_tv(
     Query(params): Query<FilterQuery>,
 ) -> impl IntoResponse {
     let starts_with = normalize_starts_with(params.starts_with.as_deref());
+    let genre = super::bp_meta_movie::normalize_string_filter(params.genre.as_deref());
     let current_user = auth.current_user.clone().unwrap_or_default();
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
         [Method::GET],
@@ -92,21 +108,42 @@ pub async fn user_metadata_tv(
         mk_lib_database::database_metadata::mk_lib_database_metadata_tv::mk_lib_database_metadata_tv_count(
            &state.sqlx_pool_ro,
             starts_with.clone().unwrap_or_default(),
+            genre.clone().unwrap_or_default(),
         )
         .await
         .unwrap();
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+        // The movie module's paginator: same markup as mk_lib_common_paginate
+        // but it carries the genre filter through the page links (the TV list
+        // has no language/status filters, so those pass None).
+        let pagination_html = super::bp_meta_movie::build_movie_pagination(
+            "/user/metadata/tv",
             total_pages,
             page,
-            "/user/metadata/tv".to_string(),
-            starts_with.as_deref(),
             pagination_count,
+            starts_with.as_deref(),
+            genre.as_deref(),
+            None,
+            None,
         )
-        .await
         .unwrap();
+        // The rw pool on purpose: the genre list reads a materialized view
+        // the function rebuilds when its refresh stamp ages (version 101),
+        // and the rebuild writes.
+        let genre_options: Vec<super::bp_meta_movie::FilterOption> =
+            mk_lib_database::database_metadata::mk_lib_database_metadata_tv::
+                mk_lib_database_metadata_tv_genres(&state.sqlx_pool_rw)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|value| super::bp_meta_movie::FilterOption {
+                    label: value.clone(),
+                    query_value: value,
+                })
+                .collect();
         let tv_list = mk_lib_database::database_metadata::mk_lib_database_metadata_tv::mk_lib_database_metadata_tv_read(
            &state.sqlx_pool_ro,
             starts_with.clone().unwrap_or_default(),
+            genre.clone().unwrap_or_default(),
             db_offset,
             pagination_count,
         )
@@ -115,6 +152,37 @@ pub async fn user_metadata_tv(
         let mut template_data_exists = false;
         if !tv_list.is_empty() {
             template_data_exists = true;
+        }
+        // Episode progress for the "half lit" watched badge: one aggregate
+        // query for the whole page. A failed lookup degrades to no badges —
+        // the list still renders.
+        let show_guids: Vec<uuid::Uuid> = tv_list
+            .iter()
+            .map(|row| row.mm_metadata_tvshow_guid)
+            .collect();
+        let progress_rows =
+            mk_lib_database::database_metadata::mk_lib_database_metadata_tv::
+                mk_lib_database_metadata_tv_watched_progress(
+                    &state.sqlx_pool_ro,
+                    current_user.id,
+                    &show_guids,
+                )
+                .await
+                .unwrap_or_default();
+        let mut watched_badges: HashMap<uuid::Uuid, TVWatchedBadge> = HashMap::new();
+        for row in progress_rows {
+            if row.total_episodes <= 0 {
+                continue;
+            }
+            let fraction = row.watched_episodes as f64 / row.total_episodes as f64;
+            watched_badges.insert(
+                row.show_guid,
+                TVWatchedBadge {
+                    watched: row.watched_episodes,
+                    total: row.total_episodes,
+                    dash: format!("{:.2}", fraction * 50.27),
+                },
+            );
         }
         let page_usize = page as usize;
         let template = TemplateMetaTVContext {
@@ -127,10 +195,14 @@ pub async fn user_metadata_tv(
             page: &page_usize,
             page_title: Some("MediaKraken Metadata TV Shows".to_string()),
             current: starts_with,
-            genre_filter: None,
-            genre_filter_query: None,
+            genre_filter: genre.clone(),
+            genre_filter_query: genre
+                .as_ref()
+                .map(|value| urlencoding::encode(value).into_owned()),
             primary_language_filter: None,
             status_filter: None,
+            genre_options: &genre_options,
+            template_watched_badges: &watched_badges,
             base_path: "/user/metadata/tv".to_string(),
         };
         let reply_html = template.render().unwrap();
@@ -143,6 +215,9 @@ pub async fn user_metadata_tv(
 struct TemplateMetaTVDetailContext<'a> {
     template_data: &'a serde_json::Value,
     template_data_media_seasons_exists: &'a bool,
+    /// Metadata TV-show guid from the route; the template's "invalid
+    /// metadata match" report button posts it back.
+    template_metadata_guid: uuid::Uuid,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -198,6 +273,7 @@ pub async fn user_metadata_tv_detail(
                 && current_user.permissions.contains("Admin::View"),
             template_data: &template_data,
             template_data_media_seasons_exists: &seasons_exists,
+            template_metadata_guid: guid,
             page_title: Some("MediaKraken Metadata TV Show Detail".to_string()),
         };
         let reply_html = template.render().unwrap();

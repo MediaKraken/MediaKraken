@@ -1,3 +1,4 @@
+use super::mk_lib_database_metadata_movie::{genre_containment, refresh_mv_if_stale};
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use sqlx::types::Uuid;
@@ -24,9 +25,14 @@ pub struct DBMetaTVShowList {
     pub image_json: Option<String>,
 }
 
+/// One page of the metadata TV show list. `genre_name` is the genre-filter
+/// dropdown selection (empty for "All genres"): it matches the version 101
+/// `mm_metadata_tvshow_genres_lower_gen` column with jsonb containment,
+/// exactly like the movie list's genre filter (version 93's column).
 pub async fn mk_lib_database_metadata_tv_read(
     sqlx_pool: &sqlx::PgPool,
     starts_with: String,
+    genre_name: String,
     offset: i64,
     limit: i64,
 ) -> Result<Vec<DBMetaTVShowList>, sqlx::Error> {
@@ -45,18 +51,26 @@ pub async fn mk_lib_database_metadata_tv_read(
                     OR lower(coalesce(mm_metadata_tvshow_name_alt, '')) LIKE lower($1) || '%'
                 ))
             )
+            AND (
+                $2 = ''
+                OR mm_metadata_tvshow_genres_lower_gen @> $3
+            )
             order by lower(mm_metadata_tvshow_name), mm_metadata_tvshow_json->'first_air_date'
-            offset $2 limit $3"#,
+            offset $4 limit $5"#,
         )
         .bind(&starts_with)
+        .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(offset)
         .bind(limit)
         .fetch_all(sqlx_pool)
         .await
     } else {
         sqlx::query_as(
-            r#"select mm_metadata_tvshow_guid, mm_metadata_tvshow_name, mm_metadata_tvshow_name_alt, mm_metadata_tvshow_json->>'first_air_date' as air_date, mm_metadata_tvshow_localimage_json->>'Poster' as image_json from mm_metadata_tvshow order by LOWER(mm_metadata_tvshow_name), mm_metadata_tvshow_json->'first_air_date' offset $1 limit $2"#,
+            r#"select mm_metadata_tvshow_guid, mm_metadata_tvshow_name, mm_metadata_tvshow_name_alt, mm_metadata_tvshow_json->>'first_air_date' as air_date, mm_metadata_tvshow_localimage_json->>'Poster' as image_json from mm_metadata_tvshow where ($1 = '' OR mm_metadata_tvshow_genres_lower_gen @> $2) order by LOWER(mm_metadata_tvshow_name), mm_metadata_tvshow_json->'first_air_date' offset $3 limit $4"#,
         )
+        .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .bind(offset)
         .bind(limit)
         .fetch_all(sqlx_pool)
@@ -67,6 +81,7 @@ pub async fn mk_lib_database_metadata_tv_read(
 pub async fn mk_lib_database_metadata_tv_count(
     sqlx_pool: &sqlx::PgPool,
     starts_with: String,
+    genre_name: String,
 ) -> Result<i64, sqlx::Error> {
     if !starts_with.is_empty() {
         let row: (i64,) = sqlx::query_as(
@@ -78,18 +93,91 @@ pub async fn mk_lib_database_metadata_tv_count(
                     lower(mm_metadata_tvshow_name) LIKE lower($1) || '%'
                     OR lower(coalesce(mm_metadata_tvshow_name_alt, '')) LIKE lower($1) || '%'
                 ))
+            )
+            AND (
+                $2 = ''
+                OR mm_metadata_tvshow_genres_lower_gen @> $3
             )"#,
         )
         .bind(starts_with)
+        .bind(&genre_name)
+        .bind(genre_containment(&genre_name))
         .fetch_one(sqlx_pool)
         .await?;
         Ok(row.0)
     } else {
-        let row: (i64,) = sqlx::query_as(r#"select count(*) from mm_metadata_tvshow"#)
-            .fetch_one(sqlx_pool)
-            .await?;
+        let row: (i64,) =
+            sqlx::query_as(r#"select count(*) from mm_metadata_tvshow where $1 = '' OR mm_metadata_tvshow_genres_lower_gen @> $2"#)
+                .bind(&genre_name)
+                .bind(genre_containment(&genre_name))
+                .fetch_one(sqlx_pool)
+                .await?;
         Ok(row.0)
     }
+}
+
+/// One show's episode-watched progress: how many of the show's local
+/// episode files the user has marked watched. Episodes are `mm_media` rows
+/// of class TV_EPISODE linked to the show through `mm_media_metadata_guid`;
+/// the per-episode watched flag lives in the media json at
+/// `UserStats[user_id].watched` (set by
+/// [`mk_lib_database_media_rating_update`](super::super::media::mk_lib_database_media::mk_lib_database_media_rating_update)).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaTVWatchedProgress {
+    pub show_guid: uuid::Uuid,
+    pub total_episodes: i64,
+    pub watched_episodes: i64,
+}
+
+/// Per-show episode progress for the TV metadata list's watched badge —
+/// one aggregate query for the whole page. Shows without local episode
+/// media are absent from the result (the badge only renders for shows the
+/// library actually has episodes of).
+pub async fn mk_lib_database_metadata_tv_watched_progress(
+    sqlx_pool: &sqlx::PgPool,
+    user_id: i64,
+    show_guids: &[uuid::Uuid],
+) -> Result<Vec<DBMetaTVWatchedProgress>, sqlx::Error> {
+    if show_guids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<DBMetaTVWatchedProgress> = sqlx::query_as(
+        r#"select mm_media_metadata_guid as show_guid,
+               count(*) as total_episodes,
+               count(*) filter (where coalesce(
+                   ((mm_media_json->'UserStats'->($2::text))->>'watched')::boolean,
+                   false)) as watched_episodes
+        from mm_media
+        where mm_media_class_enum = $3
+        and mm_media_metadata_guid = any($1)
+        group by mm_media_metadata_guid"#,
+    )
+    .bind(show_guids)
+    .bind(user_id.to_string())
+    .bind(mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::TV_EPISODE as i32)
+    .fetch_all(sqlx_pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Distinct TV show genre names for the metadata TV filter dropdown.
+///
+/// Reads the `mm_metadata_tvshow_genres_mv` materialized view (version
+/// 101) instead of expanding every show's jsonb with
+/// `jsonb_array_elements` per request: the view holds the distinct genre
+/// names and is rebuilt when its refresh stamp ages past
+/// [`MV_REFRESH_TTL_SECS`](super::mk_lib_database_metadata_movie::MV_REFRESH_TTL_SECS).
+/// Pass a writable pool — the reader-side refresh writes the view and its
+/// stamp.
+pub async fn mk_lib_database_metadata_tv_genres(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<String>, sqlx::Error> {
+    refresh_mv_if_stale(sqlx_pool, "mm_metadata_tvshow_genres_mv").await?;
+    let rows: Vec<(String,)> =
+        sqlx::query_as(r#"select genre from mm_metadata_tvshow_genres_mv order by genre"#)
+            .fetch_all(sqlx_pool)
+            .await?;
+    Ok(rows.into_iter().map(|(genre,)| genre).collect())
 }
 
 pub async fn mk_lib_database_metadata_tv_insert(

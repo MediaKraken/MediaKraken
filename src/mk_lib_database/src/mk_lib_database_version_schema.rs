@@ -1978,6 +1978,65 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 100).await?;
     }
 
+    if version_no < 101 {
+        // Genre filter for the metadata TV show list, mirroring the movie
+        // genre machinery: a STORED generated column of lower-cased genre
+        // names (version 93's immutable_jsonb_lower_names over the TMDB
+        // `genres` array) with a GIN containment index, plus a materialized
+        // view of the distinct genre names for the filter dropdown (version
+        // 96's stale-on-read pattern, keyed in mm_mv_refresh_stamps). The
+        // column add rewrites the table once, same as version 93.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_metadata_tvshow
+                   ADD COLUMN IF NOT EXISTS mm_metadata_tvshow_genres_lower_gen jsonb
+                   GENERATED ALWAYS AS (
+                       public.immutable_jsonb_lower_names(mm_metadata_tvshow_json -> 'genres')
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_tvshow_genres_lower_gen_ndx
+                   ON mediakraken.mm_metadata_tvshow USING gin (mm_metadata_tvshow_genres_lower_gen jsonb_path_ops);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // The jsonb_typeof guard keeps a stray non-array `genres` value
+        // (the generated column tolerates it; jsonb_array_elements does
+        // not) from failing the view build.
+        sqlx::query(
+            r#"CREATE MATERIALIZED VIEW IF NOT EXISTS mediakraken.mm_metadata_tvshow_genres_mv AS
+               SELECT DISTINCT genre->>'name' AS genre
+               FROM mediakraken.mm_metadata_tvshow,
+                    jsonb_array_elements(CASE
+                        WHEN jsonb_typeof(mediakraken.mm_metadata_tvshow.mm_metadata_tvshow_json->'genres') = 'array'
+                        THEN mediakraken.mm_metadata_tvshow.mm_metadata_tvshow_json->'genres'
+                        ELSE '[]'::jsonb
+                    END) AS genre
+               WHERE COALESCE(genre->>'name', '') <> '';"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_metadata_tvshow_genres_mv_genre_unique
+                   ON mediakraken.mm_metadata_tvshow_genres_mv (genre);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        // The view is populated by the CREATE above; stamp it so the first
+        // reader-side rebuild waits out a full TTL.
+        sqlx::query(
+            r#"INSERT INTO mm_mv_refresh_stamps (mm_mv_name, mm_mv_refreshed_at)
+               VALUES ('mm_metadata_tvshow_genres_mv', now())
+               ON CONFLICT (mm_mv_name) DO NOTHING;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 101).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

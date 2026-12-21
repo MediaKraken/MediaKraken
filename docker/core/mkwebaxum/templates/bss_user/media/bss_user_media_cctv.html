@@ -6,20 +6,33 @@
   <h1 id="cctv-grid-heading" class="sr-only">CCTV cameras</h1>
 
   {% if template_data_exists %}
+  {# Up to nine cameras: a 3x3 wall at xl, fewer columns while narrower. #}
   <ul role="list" class="grid gap-4 sm:gap-5
      grid-cols-1
      sm:grid-cols-2
      lg:grid-cols-3
-     xl:grid-cols-4">
+     xl:grid-cols-3">
     {% for camera in template_data %}
     <li class="group relative overflow-hidden rounded-xl bg-white dark:bg-zinc-900
            border border-transparent dark:border-zinc-800
            shadow-sm hover:shadow-md transition-all duration-300">
       <div class="relative aspect-video w-full bg-zinc-200 dark:bg-zinc-800">
+        {% if camera.template_camera_feed.is_empty() %}
+        <div class="flex h-full items-center justify-center">
+          <p class="text-xs text-zinc-500 dark:text-zinc-400">No stream configured</p>
+        </div>
+        {% else %}{% if camera.template_camera_is_mjpeg %}
+        {# MJPEG-over-HTTP: an <img> decodes it natively; <video> would
+           show a single stalled frame. #}
+        <img class="h-full w-full object-cover"
+             src="{{ camera.template_camera_feed }}"
+             alt="Live feed from {{ camera.template_camera_name }}" />
+        {% else %}
         <video class="h-full w-full object-cover"
                src="{{ camera.template_camera_feed }}"
                muted autoplay playsinline preload="metadata"
                aria-label="Live feed from {{ camera.template_camera_name }}"></video>
+        {% endif %}{% endif %}
       </div>
 
       <div class="p-3">
@@ -32,7 +45,9 @@
   </ul>
   {% else %}
   <p class="text-sm text-zinc-500 dark:text-zinc-400">
-    No CCTV cameras found.
+    No CCTV cameras found. Add ONVIF cameras on the
+    <a href="/user/hardware/onvif"
+       class="font-medium text-indigo-600 underline hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">hardware ONVIF page</a>.
   </p>
   {% endif %}
 </section>

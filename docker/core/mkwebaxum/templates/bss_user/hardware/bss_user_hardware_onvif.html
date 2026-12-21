@@ -3,29 +3,147 @@
 {#
   Context (TemplateUserHardwareOnvifContext):
     page_title: Option<String>
+    template_data_saved: &Vec<DBOnvifDevice>
 
-  OnVif camera discovery is not wired up yet: the onvif module is not
-  compiled into the published hardware library, so this page shows that
-  state.
+  Saved ONVIF cameras (mm_hardware_device, Type "Onvif"). Live WS-Discovery
+  runs in mkhardwarescanner; the hardware library's onvif module is not
+  compiled into the published crate, so there is no in-page discovery —
+  cameras are added manually here with the browser-playable stream URL the
+  CCTV grid renders (MJPEG or HLS; ONVIF's native RTSP is not playable in
+  a browser).
 #}
 
 {% block content %}
-<section class="w-full px-0 py-4 text-zinc-900 dark:text-zinc-100">
+<section class="w-full px-0 py-4 text-zinc-900 dark:text-zinc-100"
+    x-data="onvifPage()">
     <div class="rounded-3xl border border-zinc-200/80 bg-gradient-to-br from-white via-white to-zinc-100 p-6 shadow-sm dark:border-zinc-800 dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
         <div class="space-y-2">
             <p class="text-xs font-semibold uppercase tracking-[0.3em] text-indigo-500 dark:text-indigo-300">Hardware</p>
             <h1 class="text-3xl font-bold tracking-tight">OnVif Cameras</h1>
             <p class="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
-                OnVif IP cameras on your network.
+                OnVif IP cameras on your network. Saved cameras appear on the
+                <a href="/user/media/cctv"
+                    class="font-medium text-indigo-600 underline hover:text-indigo-500 dark:text-indigo-400 dark:hover:text-indigo-300">CCTV page</a>
+                (up to nine, in name order).
             </p>
         </div>
     </div>
 
-    <div class="mt-4 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-10 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900/50">
-        <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">OnVif camera discovery is not wired up yet.</p>
-        <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-            Discovered cameras will be listed here once MediaKraken supports them.
+    <!-- ADD A CAMERA -->
+    <div class="mt-6">
+        <h2 class="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Add a camera</h2>
+        <form class="mt-3 grid gap-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-5 dark:border-zinc-800 dark:bg-zinc-900"
+            @submit.prevent="add()">
+            <div class="space-y-1">
+                <label for="onvif-name" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Name</label>
+                <input id="onvif-name" type="text" x-model="form.name" required
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="space-y-1">
+                <label for="onvif-model" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Model</label>
+                <input id="onvif-model" type="text" x-model="form.model"
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="space-y-1">
+                <label for="onvif-ip" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">IP address</label>
+                <input id="onvif-ip" type="text" x-model="form.ip" required placeholder="192.168.1.50"
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="space-y-1">
+                <label for="onvif-stream" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Stream URL</label>
+                <input id="onvif-stream" type="text" x-model="form.stream_url" placeholder="http://192.168.1.50/mjpg/video.mjpg"
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="flex items-end">
+                <button type="submit"
+                    class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 active:bg-indigo-700"
+                    aria-label="Add camera">
+                    Add
+                </button>
+            </div>
+        </form>
+        <p class="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            The stream URL is what the CCTV grid plays: a camera MJPEG endpoint
+            (…/mjpg/video.mjpg) or an HLS playlist. Name + IP must be unique.
         </p>
     </div>
+
+    <!-- SAVED CAMERAS -->
+    <div class="mt-6">
+        <h2 class="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Saved cameras</h2>
+        {% if template_data_saved.is_empty() %}
+        <div class="mt-3 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-10 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900/50">
+            <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">No ONVIF cameras saved yet.</p>
+            <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+                Add a camera above; discovery sweeps run in the hardware scanner.
+            </p>
+        </div>
+        {% else %}
+        <div class="mt-3 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+            <table class="min-w-full text-sm text-zinc-700 dark:text-zinc-300">
+                <thead class="bg-zinc-50 dark:bg-zinc-950/60">
+                    <tr class="text-left text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
+                        <th class="px-4 py-3">Name</th>
+                        <th class="px-4 py-3">Model</th>
+                        <th class="px-4 py-3">IP</th>
+                        <th class="px-4 py-3">Stream URL</th>
+                        <th class="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    {% for device in template_data_saved %}
+                    <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-950/40">
+                        <td class="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">{{ device.device_name }}</td>
+                        <td class="px-4 py-3">{{ device.device_model }}</td>
+                        <td class="px-4 py-3 font-mono text-xs">{{ device.device_ip }}</td>
+                        <td class="max-w-xs truncate px-4 py-3 font-mono text-xs" title="{{ device.device_stream_url }}">
+                            {{ device.device_stream_url }}</td>
+                        <td class="px-4 py-3 text-right">
+                            <button type="button" @click="remove('{{ device.mm_device_guid }}')"
+                                aria-label="Remove {{ device.device_name }}"
+                                class="rounded-md px-2 py-1 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40">
+                                Remove
+                            </button>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+    </div>
 </section>
+
+<script>
+    function onvifPage() {
+        return {
+            form: {
+                name: '',
+                model: '',
+                ip: '',
+                stream_url: ''
+            },
+
+            add() {
+                fetch('/user/hardware/onvif/add', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.form)
+                }).then(function (response) {
+                    if (!response.ok) {
+                        window.alert('Unable to add the camera.');
+                        return;
+                    }
+                    window.location.reload();
+                });
+            },
+
+            remove(guid) {
+                fetch('/user/hardware/onvif/delete/' + guid, {
+                    method: 'POST'
+                }).then(function () { window.location.reload(); });
+            }
+        }
+    }
+</script>
 {% endblock %}

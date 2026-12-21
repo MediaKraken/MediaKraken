@@ -199,7 +199,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_hash"
-version = "0.0.325"
+version = "0.0.326"
 dependencies = [
  "blake3",
  "crc32fast",

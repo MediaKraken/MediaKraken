@@ -897,6 +897,119 @@ pub async fn user_metadata_movie_request_delete(
     }
 }
 
+/// Body of an "invalid metadata match" report: the metadata guid plus the
+/// kind of metadata it points at ("movie" or "tv").
+#[derive(serde::Deserialize)]
+pub struct InvalidMatchReportPayload {
+    pub guid: uuid::Uuid,
+    pub kind: String,
+}
+
+/// Report an invalid metadata match for a movie or TV show. Inserts a
+/// dismissable admin notification (mm_notification) naming the title and
+/// the reporting user. The title is resolved server-side from the metadata
+/// catalog — the client only supplies the guid — and a report is ignored
+/// while an identical notification is still present, so hammering the
+/// button cannot spam the admin feed.
+pub async fn user_metadata_invalid_match(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(payload): axum::Json<InvalidMatchReportPayload>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+
+    // Table and label per kind; both name columns are nullable, so a nameless
+    // title falls back to its guid in the notification text.
+    let (label, name) = match payload.kind.as_str() {
+        "movie" => (
+            "movie",
+            sqlx::query_as::<_, (Option<String>,)>(
+                r#"select mm_metadata_movie_name from mm_metadata_movie where mm_metadata_movie_guid = $1"#,
+            )
+            .bind(payload.guid)
+            .fetch_optional(&state.sqlx_pool_ro)
+            .await,
+        ),
+        "tv" => (
+            "tv show",
+            sqlx::query_as::<_, (Option<String>,)>(
+                r#"select mm_metadata_tvshow_name from mm_metadata_tvshow where mm_metadata_tvshow_guid = $1"#,
+            )
+            .bind(payload.guid)
+            .fetch_optional(&state.sqlx_pool_ro)
+            .await,
+        ),
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let title = match name {
+        Ok(Some((title,))) => title.unwrap_or_else(|| payload.guid.to_string()),
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(error) => {
+            tracing::error!(?error, guid = %payload.guid, kind = %payload.kind, "invalid match title lookup failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to verify the title right now.",
+            )
+                .into_response();
+        }
+    };
+
+    let text = format!(
+        "Invalid metadata match reported for {label} \"{title}\" ({}) by {}",
+        payload.guid, current_user.username
+    );
+    // Skip the insert when the same report is already pending.
+    let already_reported: (bool,) = match sqlx::query_as(
+        r#"select exists(select 1 from mm_notification where mm_notification_text = $1)"#,
+    )
+    .bind(&text)
+    .fetch_one(&state.sqlx_pool_ro)
+    .await
+    {
+        Ok(row) => row,
+        Err(error) => {
+            tracing::error!(?error, guid = %payload.guid, "invalid match duplicate check failed");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to save the report right now.",
+            )
+                .into_response();
+        }
+    };
+    if already_reported.0 {
+        return StatusCode::NO_CONTENT.into_response();
+    }
+
+    match mk_lib_database::mk_lib_database_notification::mk_lib_database_notification_insert(
+        &state.sqlx_pool_rw,
+        text,
+        true,
+    )
+    .await
+    {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => {
+            tracing::error!(?error, guid = %payload.guid, "invalid match notification insert failed");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Unable to save the report right now.",
+            )
+                .into_response()
+        }
+    }
+}
+
 /*
 
 @blueprint_user_metadata_movie.route('/user_meta_movie_detail/<guid>')

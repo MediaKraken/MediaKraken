@@ -402,8 +402,15 @@ fn ffmpeg_args(
         // the whole transcoded range.
         "-hls_list_size".to_string(),
         "0".to_string(),
+        // `temp_file` writes every segment and the master playlist to a
+        // `.tmp` file that is renamed into place once closed. The web app
+        // serves the directory over the shared RWX volume, and without the
+        // rename a reader can catch a half-written file (the Roku player
+        // fails a level outright on a broken segment — "no valid bitrates"
+        // — while hls.js retries). The rename makes every visible segment
+        // complete.
         "-hls_flags".to_string(),
-        "independent_segments".to_string(),
+        "independent_segments+temp_file".to_string(),
         "-hls_segment_filename".to_string(),
         dir.join(format!("{label}_seg_%05d.ts"))
             .to_string_lossy()

@@ -1292,6 +1292,14 @@ async fn main() {
             "/user/hardware/onvif",
             get(user::bp_hardware::user_hardware_onvif),
         )
+        .route_with_tsr(
+            "/user/hardware/onvif/add",
+            post(user::bp_hardware::user_hardware_onvif_add),
+        )
+        .route_with_tsr(
+            "/user/hardware/onvif/delete/{uuid}",
+            post(user::bp_hardware::user_hardware_onvif_delete),
+        )
         .route_with_tsr("/user/home", get(user::bp_home::user_home))
         .route_with_tsr("/user/profile", get(user::bp_profile::user_profile))
         .route(
@@ -1348,6 +1356,12 @@ async fn main() {
         .route_with_tsr(
             "/user/user_metadata_tv_status",
             post(user_metadata::bp_meta_tv::user_metadata_tv_status_update),
+        )
+        // "Invalid metadata match" report button (movies, TV shows):
+        // posts {guid, kind} and inserts a dismissable admin notification.
+        .route_with_tsr(
+            "/user/user_metadata_invalid_match",
+            post(user_metadata::bp_meta_movie::user_metadata_invalid_match),
         )
         // POST, not GET: logging out mutates server-side session state, so
         // it belongs behind the same-origin CSRF check (which only inspects

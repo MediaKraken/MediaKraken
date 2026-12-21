@@ -38,10 +38,14 @@
 {% endblock %}
 
 {% block content %}
-<section class="mx-auto max-w-4xl px-4 py-6 sm:px-6">
+{# The page sizes itself to fit the viewport: the section is a flex column
+   exactly one viewport tall (minus the 4rem sticky navbar), and the player
+   box flexes to fill whatever is left. The <video> inside letterboxes
+   itself (object-fit: contain), so any aspect ratio fits. #}
+<section class="flex min-h-[calc(100dvh-4rem)] w-full flex-col px-4 py-6 sm:px-6">
 
     <div
-        class="rounded-3xl border border-zinc-200/80 bg-gradient-to-br from-white via-white to-zinc-100 p-6 shadow-sm dark:border-zinc-800 dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
+        class="shrink-0 rounded-3xl border border-zinc-200/80 bg-gradient-to-br from-white via-white to-zinc-100 p-6 shadow-sm dark:border-zinc-800 dark:from-zinc-950 dark:via-zinc-950 dark:to-zinc-900">
         <p class="text-xs font-semibold uppercase tracking-[0.3em] text-indigo-500 dark:text-indigo-300">Playback</p>
         <h1 class="mt-2 text-3xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Video</h1>
         {% if let Some(name) = media_name %}
@@ -56,7 +60,7 @@
     {% if let Some(source) = media_source %}
         {% if playback_mode.as_deref() == Some("hls") %}
             {% if let Some(guid) = media_guid %}
-    <div class="relative mt-6 aspect-video w-full overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800"
+    <div class="relative mt-6 min-h-64 w-full flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800"
         x-data="{
             state: 'idle',
             message: '',
@@ -274,9 +278,11 @@
     </div>
             {% endif %}
         {% else %}
+    {# video-player is display:contents (static/videojs/global.css), so the
+       skin is the flex item and fills the column's leftover height. #}
     <video-player id="video_player">
         <video-skin
-            class="mt-6 block aspect-video w-full overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800">
+            class="mt-6 block min-h-64 w-full flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800">
             <video class="h-full w-full" preload="auto" playsinline aria-label="Video player">
                 {% if let Some(mime) = media_mime %}
                 <source src="{{ source }}" type="{{ mime }}">
@@ -289,7 +295,7 @@
         {% endif %}
     {% else %}
     <div id="video_player"
-        class="mt-6 aspect-video w-full overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800">
+        class="mt-6 min-h-64 w-full flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-zinc-950 shadow-sm dark:border-zinc-800">
         <div class="flex h-full flex-col items-center justify-center gap-2 text-zinc-400 dark:text-zinc-500">
             <p class="text-sm font-medium">The player will mount here.</p>
             <p class="text-xs">Waiting for /static/videojs/video.js</p>

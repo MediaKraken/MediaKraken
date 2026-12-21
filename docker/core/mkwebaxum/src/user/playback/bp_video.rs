@@ -444,6 +444,18 @@ async fn playlist_session_marker(playlist_path: &str) -> Option<std::time::Syste
 const PLAYLIST_READ_ATTEMPTS: usize = 20;
 const PLAYLIST_READ_RETRY: std::time::Duration = std::time::Duration::from_millis(100);
 
+/// Segment wait budget. A segment can be "not there yet" while the
+/// session is perfectly healthy: the transcode pod is still writing it,
+/// or the shared RWX volume has not made the write visible to this
+/// replica yet. hls.js retries failed fetches on its own; the Roku
+/// player gives up after a few tries and surfaces "no valid bitrate",
+/// so the segment route holds the request open briefly instead of
+/// answering 404 right away. ~10 s covers visibility lag and encoder
+/// jitter; a session further behind than that starves the player's
+/// buffer on its own, and the client recovers by restarting playback.
+const SEGMENT_WAIT_ATTEMPTS: usize = 20;
+const SEGMENT_WAIT_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
+
 /// Reads an HLS playlist the transcode pod may still be writing. ffmpeg
 /// rewrites the whole playlist on every segment close — truncate, then
 /// write — so a reader can land inside that window and see an empty or
@@ -496,6 +508,25 @@ async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
         std::io::ErrorKind::NotFound,
         "playlist mid-rewrite with no same-session cache",
     ))
+}
+
+/// Opens a transcode segment for streaming. "Not visible yet" — the file
+/// missing, or present but still empty (the muxer created it and has not
+/// flushed) — is reported as `NotFound` so the caller's wait loop can
+/// retry. Once the segment exists with a non-zero length its size is
+/// final (the muxer closes it before listing it in the playlist, and
+/// `temp_file` on the transcode side makes that close an atomic
+/// rename), so the length read here is the length served.
+async fn open_hls_segment(path: &str) -> std::io::Result<(u64, MediaFileStream)> {
+    let metadata = tokio::fs::metadata(path).await?;
+    if metadata.len() == 0 {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "segment exists but is empty",
+        ));
+    }
+    let stream = MediaFileStream::open(path, 0, metadata.len()).await?;
+    Ok((metadata.len(), stream))
 }
 
 /// Rewrites every URI in an HLS playlist so a token-authed client can fetch
@@ -1165,18 +1196,42 @@ pub async fn user_playback_hls_segment(
             }
         }
     } else {
-        let file_metadata = match tokio::fs::metadata(&file_path).await {
-            Ok(metadata) => metadata,
-            Err(_) => {
-                return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
-            }
-        };
-        match MediaFileStream::open(&file_path, 0, file_metadata.len()).await {
-            Ok(stream) => (Body::from_stream(stream), file_metadata.len()),
-            Err(_) => {
-                return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+        // Segment grace window: a not-yet-visible segment is the normal
+        // state at the write frontier of a live session, and a bare 404
+        // there is what makes the Roku player give up ("no valid
+        // bitrates"). The first attempt answers immediately when the
+        // segment exists, so a healthy session pays no latency; only the
+        // not-found path waits (see SEGMENT_WAIT_ATTEMPTS).
+        let mut opened = None;
+        for attempt in 0..SEGMENT_WAIT_ATTEMPTS {
+            match open_hls_segment(&file_path).await {
+                Ok(candidate) => {
+                    opened = Some(candidate);
+                    break;
+                }
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && attempt + 1 < SEGMENT_WAIT_ATTEMPTS =>
+                {
+                    tracing::debug!(
+                        path = %file_path,
+                        attempt,
+                        "HLS segment not visible yet; waiting"
+                    );
+                    tokio::time::sleep(SEGMENT_WAIT_RETRY).await;
+                }
+                Err(_) => {
+                    return (StatusCode::NOT_FOUND, Html(String::from("Not found")))
+                        .into_response();
+                }
             }
         }
+        let Some((content_length, stream)) = opened else {
+            // Unreachable: the final attempt either opened the segment or
+            // took the 404 branch above.
+            return (StatusCode::NOT_FOUND, Html(String::from("Not found"))).into_response();
+        };
+        (Body::from_stream(stream), content_length)
     };
 
     let mut response = Response::new(body);

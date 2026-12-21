@@ -443,15 +443,18 @@ pub async fn user_hardware_dlna(
 
 #[derive(Template)]
 #[template(path = "bss_user/hardware/bss_user_hardware_onvif.html")]
-struct TemplateUserHardwareOnvifContext {
+struct TemplateUserHardwareOnvifContext<'a> {
+    template_data_saved: &'a Vec<mk_lib_database::mk_lib_database_hardware_device::DBOnvifDevice>,
     page_title: Option<String>,
     is_admin: bool,
 }
 
-/// OnVif camera discovery is not wired up yet: the library's onvif module is
-/// not compiled in the published crate. The page shows that state honestly.
+/// Saved OnVif cameras, for management. In-page discovery is not wired up:
+/// the library's onvif module is not compiled in the published crate (the
+/// hardware scanner's WS-Discovery sweep stays log-only), so cameras are
+/// added manually with the stream URL the CCTV grid plays.
 pub async fn user_hardware_onvif(
-    State(_state): State<AppState>,
+    State(state): State<AppState>,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
 ) -> impl IntoResponse {
@@ -470,12 +473,103 @@ pub async fn user_hardware_onvif(
         let reply_html = template.render().unwrap();
         (StatusCode::UNAUTHORIZED, Html(reply_html).into_response())
     } else {
+        let saved = mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_onvif_list(&state.sqlx_pool_ro)
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("Saved OnVif read failed: {error}");
+                Vec::new()
+            });
         let template = TemplateUserHardwareOnvifContext {
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
+            template_data_saved: &saved,
             page_title: Some("MediaKraken Hardware - OnVif Cameras".to_string()),
         };
         let reply_html = template.render().unwrap();
         (StatusCode::OK, Html(reply_html).into_response())
+    }
+}
+
+/// Body of the Add request from the OnVif page. `model` and `stream_url`
+/// are optional (the CCTV tile shows "No stream configured" without one).
+#[derive(serde::Deserialize)]
+pub struct OnvifCameraForm {
+    pub name: String,
+    pub model: String,
+    pub ip: String,
+    pub stream_url: String,
+}
+
+/// Save an OnVif camera into mm_hardware_device so the CCTV grid can render
+/// it. Duplicate name+IP rows are ignored.
+pub async fn user_hardware_onvif_add(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::Json(form): axum::Json<OnvifCameraForm>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        let name = form.name.trim().to_string();
+        if name.is_empty() || form.ip.trim().is_empty() {
+            return StatusCode::BAD_REQUEST.into_response();
+        }
+        match mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_onvif_add(
+                &state.sqlx_pool_rw,
+                name,
+                form.model.trim().to_string(),
+                form.ip.trim().to_string(),
+                form.stream_url.trim().to_string(),
+            )
+            .await
+        {
+            Ok(_inserted) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "onvif device add failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
+    }
+}
+
+/// Remove a saved OnVif camera from mm_hardware_device.
+pub async fn user_hardware_onvif_delete(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::extract::Path(guid): axum::extract::Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_delete_by_guid(&state.sqlx_pool_rw, guid)
+            .await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, %guid, "onvif device delete failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
     }
 }
