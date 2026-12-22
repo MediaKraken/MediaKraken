@@ -12,7 +12,7 @@
 //!       "guid": "<mm_media_guid>",
 //!       "title": "The Movie",
 //!       "subtitle": "2020",
-//!       "poster": "/metadata/image/Movie/x.jpg"
+//!       "poster": "/thumbs/512/image/Movie/x.jpg"
 //!     }
 //!   ]
 //! }
@@ -20,7 +20,8 @@
 //!
 //! `guid` is the `mm_media_guid` the playback endpoints take; `poster` is a
 //! server-relative URL the client resolves against its configured server
-//! base (the `/metadata` image mount, or the `/static` placeholder icon).
+//! base — a device-sized variant under the `/thumbs` resize mount (see
+//! [`super::bp_api_image`]), or the `/static` placeholder icon.
 //!
 //! v1 supports only `movie`: TV and music have no media-level read that
 //! returns the media guids the player needs, so any other category answers
@@ -42,6 +43,7 @@
 //! and the server marks the movie watched for the session user (see
 //! [`api_catalog_movie_watched`]).
 
+use super::bp_api_image::{BACKDROP_THUMB_WIDTH, POSTER_THUMB_WIDTH};
 use crate::AppState;
 use crate::mk_lib_database;
 use axum::extract::{Path, State};
@@ -133,13 +135,14 @@ pub async fn api_catalog(
     let items: Vec<Value> = rows
         .iter()
         .map(|row| {
-            // The web cards render the stored poster against the /metadata
-            // image mount; mirror that so the client only prepends its
-            // server base. An empty poster falls back to the placeholder.
+            // Hand out the grid-sized resize variant (the Roku grid renders
+            // 240-340px posters; decoding TMDB originals on-device is too
+            // heavy) so the client only prepends its server base. An empty
+            // poster falls back to the placeholder.
             let poster = if row.mm_poster.is_empty() {
                 DEFAULT_MOVIE_POSTER.to_string()
             } else {
-                format!("/metadata{}", row.mm_poster)
+                format!("/thumbs/{}{}", POSTER_THUMB_WIDTH, row.mm_poster)
             };
             json!({
                 "type": "movie",
@@ -176,13 +179,13 @@ pub async fn api_catalog(
 ///   "rating": 7.8,
 ///   "genres": ["Action"],
 ///   "cast": [{"name": "...", "character": "..."}],
-///   "poster": "/metadata/image/Movie/x.jpg",
-///   "backdrop": "/metadata/image/Movie/x.jpg"
+///   "poster": "/thumbs/512/image/Movie/x.jpg",
+///   "backdrop": "/thumbs/1920/image/Movie/x.jpg"
 /// }
 /// ```
 ///
 /// `poster`/`backdrop` follow the catalog's image convention (server-relative
-/// against the `/metadata` mount; `backdrop` stays empty when the movie has
+/// resize variants under `/thumbs`; `backdrop` stays empty when the movie has
 /// none). Same session auth as the catalog.
 pub async fn api_catalog_movie_detail(
     State(state): State<AppState>,
@@ -255,17 +258,19 @@ pub async fn api_catalog_movie_detail(
         }
     };
 
-    // Images follow the catalog convention: the web cards render the stored
-    // poster against the /metadata image mount, and an empty poster falls
-    // back to the placeholder. An empty backdrop stays empty so the client
-    // can hide it.
+    // Images follow the catalog convention: device-sized resize variants
+    // under /thumbs (the detail view renders the poster at 300px and the
+    // backdrop at 1920px), and an empty poster falls back to the
+    // placeholder. An empty backdrop stays empty so the client can hide it.
     let poster = if movie.mm_poster.is_empty() {
         DEFAULT_MOVIE_POSTER.to_string()
     } else {
-        format!("/metadata{}", movie.mm_poster)
+        format!("/thumbs/{}{}", POSTER_THUMB_WIDTH, movie.mm_poster)
     };
     let backdrop = match movie.mm_backrop.as_deref() {
-        Some(backdrop) if !backdrop.is_empty() => format!("/metadata{}", backdrop),
+        Some(backdrop) if !backdrop.is_empty() => {
+            format!("/thumbs/{}{}", BACKDROP_THUMB_WIDTH, backdrop)
+        }
         _ => String::new(),
     };
 

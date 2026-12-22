@@ -1,0 +1,74 @@
+---
+# NetBird self-hosted control plane + operator (LOCAL hosting, not NetBird Cloud).
+#
+#   control plane: oci://ghcr.io/netbirdio/helm-charts/netbird (v2.0.0)
+#                  values in ../config/netbird-values.yml
+#   operator:      oci://ghcr.io/netbirdio/helm-charts/netbird-operator
+#                  resources in ../../netbird.yaml
+#
+# Docs: https://docs.netbird.io/selfhosted/helm
+#       https://docs.netbird.io/use-cases/kubernetes
+#
+# Run order (idempotent — just run it again after each step):
+#   1. Run this playbook: installs the control plane.
+#   2. Route53: A record netbird.mediakraken.media -> 192.168.50.200.
+#   3. Open https://netbird.mediakraken.media, create the owner account,
+#      create a Personal Access Token, save it to ~/netbird-pat.txt here.
+#   4. Dashboard: create the "mk-clients" group and the
+#      k8s.mediakraken.media DNS zone (steps in k8s/netbird.yaml).
+#   5. Re-run this playbook: installs the operator + applies netbird.yaml.
+#   6. Dashboard: add the 192.168.50.202/32 resource and the access policy
+#      (steps in k8s/netbird.yaml). Then:
+#      https://mk.mediakraken.media works from any enrolled peer.
+- name : Setup NetBird on cluster
+  hosts: mkcontrol1
+  tasks:
+    - name: Create namespace
+      shell: kubectl create namespace netbird --dry-run=client -o yaml | kubectl apply -f -
+
+    - name: Create external credentials secret (once; never regenerate afterwards)
+      shell: |
+        kubectl -n netbird get secret netbird-external-credentials >/dev/null 2>&1 && exit 0
+        kubectl -n netbird create secret generic netbird-external-credentials \
+          --from-literal=datastore-encryption-key="$(openssl rand -base64 32)" \
+          --from-literal=idp-session-cookie-encryption-key="$(openssl rand -hex 16)" \
+          --from-literal=relay-auth-secret="$(openssl rand -base64 32)"
+
+    - name: copying values file
+      copy:
+        src: ../config/netbird-values.yml
+        dest: ~/netbird-values.yml
+
+    - name: copying operator resources
+      copy:
+        src: ../../netbird.yaml
+        dest: ~/netbird.yaml
+
+    - name: Install NetBird control plane
+      shell: helm upgrade --install netbird oci://ghcr.io/netbirdio/helm-charts/netbird \
+        --version 2.0.0 \
+        --namespace netbird \
+        --values ~/netbird-values.yml \
+        --wait --timeout 10m
+
+    - name: Check for NetBird PAT file
+      stat:
+        path: ~/netbird-pat.txt
+      register: nb_pat
+
+    - name: Create NetBird API key secret
+      shell: kubectl -n netbird create secret generic netbird-mgmt-api-key \
+        --from-literal=NB_API_KEY="$(cat ~/netbird-pat.txt)" \
+        --dry-run=client -o yaml | kubectl apply -f -
+      when: nb_pat.stat.exists
+
+    - name: Install NetBird operator
+      shell: helm upgrade --install netbird-operator oci://ghcr.io/netbirdio/helm-charts/netbird-operator \
+        --namespace netbird \
+        --set cluster.name=mediakraken \
+        --wait --timeout 5m
+      when: nb_pat.stat.exists
+
+    - name: Apply NetBird network resources
+      shell: kubectl apply -f ~/netbird.yaml
+      when: nb_pat.stat.exists

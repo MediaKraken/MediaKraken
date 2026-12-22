@@ -177,3 +177,12 @@ resource "terraform_data" "alloy" {
     terraform_data.loki
   ]
 }
+
+resource "terraform_data" "netbird" {
+  provisioner "local-exec" {
+    command = "ansible-playbook -b -v -u ${var.vm_user} -i inventory.ini playbooks/netbird.yml"
+  }
+  depends_on = [
+    terraform_data.alloy
+  ]
+}

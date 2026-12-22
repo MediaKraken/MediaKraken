@@ -75,6 +75,7 @@ pub mod admin {
 #[path = "api"]
 pub mod api {
     pub mod bp_api_catalog;
+    pub mod bp_api_image;
     pub mod bp_api_inotify;
     pub mod bp_api_login;
     pub mod bp_api_title_search;
@@ -825,6 +826,18 @@ async fn main() {
         .route_with_tsr(
             "/api/catalog/movie/{guid}/watched",
             post(api::bp_api_catalog::api_catalog_movie_watched),
+        )
+        // On-the-fly resized images for the Roku channel: /thumbs/{width}/
+        // {*path} serves metadata/{path} resized to `width` pixels wide
+        // (aspect preserved), cached on disk. Unauthenticated like the
+        // /metadata mount it sits beside, because roSGNode's Poster fetches
+        // images with its own HTTP client (no session cookie). Plain
+        // `.route` (not `route_with_tsr`): the TSRedirection sibling
+        // `.../{*path}/` conflicts with the catch-all and panics at
+        // startup (same as the torrent download route above).
+        .route(
+            "/thumbs/{width}/{*path}",
+            get(api::bp_api_image::api_image_thumbed),
         )
         .route_with_tsr("/admin", get(admin::bp_home::admin_home))
         .route_with_tsr("/admin/backup/{page}", get(admin::bp_backup::admin_backup))

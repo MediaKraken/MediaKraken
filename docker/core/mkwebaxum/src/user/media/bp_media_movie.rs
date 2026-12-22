@@ -756,8 +756,10 @@ pub async fn user_media_movie_status(
     axum::Json(payload): axum::Json<mk_lib_database::mk_lib_database::MediaStatusUpdatePayload>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
+    // POST route: the auth check has to allow POST or every save answers
+    // 401 (it validated against GET).
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
-        [Method::GET],
+        [Method::POST],
         false,
     )
     .requires(Rights::any([Rights::permission("User::View")]))
@@ -766,12 +768,22 @@ pub async fn user_media_movie_status(
     {
         StatusCode::UNAUTHORIZED.into_response()
     } else {
-        mk_lib_database::database_metadata::mk_lib_database_metadata_movie::mk_lib_database_metadata_movie_status(
-            &state.sqlx_pool_rw, payload, current_user.id
-        )
-        .await
-        .unwrap();
-        StatusCode::OK.into_response()
+        // No unwrap: a failed status write answers 500 instead of
+        // panicking the handler task under the browser's save fetch.
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_movie::
+            mk_lib_database_metadata_movie_status(&state.sqlx_pool_rw, payload, current_user.id)
+            .await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "user_media_movie_status: status update failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to save the status right now.",
+                )
+                    .into_response()
+            }
+        }
     }
 }
 

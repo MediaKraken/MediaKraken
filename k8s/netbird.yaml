@@ -1,0 +1,78 @@
+# NetBird network resources for the mkstack cluster (netbird-operator CRDs).
+#
+# Applied by k8s/cluster/playbooks/netbird.yml after the control plane
+# (k8s/cluster/config/netbird-values.yml) and the netbird-operator are up.
+#
+# ----------------------------------------------------------------------------
+# One-time dashboard steps (https://netbird.mediakraken.media):
+#
+#   0. Initial setup: create the owner account on first visit, then create a
+#      Personal Access Token (Settings) and save it to ~/netbird-pat.txt on
+#      mkcontrol1 so the playbook can install the operator.
+#   1. Access Control -> Groups: create group "mk-clients" (your devices).
+#   2. Networking -> DNS -> Zones -> Add Zone:
+#        domain: k8s.mediakraken.media
+#        distribution groups: mk-clients
+#      The zone must exist BEFORE the NetworkRouter below is applied (the
+#      operator only references existing zones; it requeues until it does).
+#   3. Networking -> Networks -> the network created by the NetworkRouter
+#      below -> Add resource:
+#        192.168.50.202/32
+#      That is the MetalLB VIP of the Cilium gateway serving
+#      mk.mediakraken.media (see k8s/cluster/config/mk-gw-ipvs-boot.sh).
+#   4. Access Control -> Policies: allow
+#        source: mk-clients  ->  destination: 192.168.50.202/32
+#        protocol TCP, ports 443 (and 80 if plain http is wanted).
+#
+# No DNS change is needed: mk.mediakraken.media already resolves (Route53)
+# to 192.168.50.202. NetBird peers resolve it as usual and the routing peers
+# below carry the traffic into the cluster, so the exact URL works unchanged:
+#
+#     https://mk.mediakraken.media
+#
+# (TLS still terminates at the Cilium gateway with the normal Let's Encrypt
+# certificate — the route is IP-level, nothing about the handshake changes.)
+#
+# Clients enroll with a setup key from the dashboard:
+#     netbird up --management-url https://netbird.mediakraken.media \
+#       --setup-key <SETUP KEY>
+#
+# Troubleshooting: the routing peer pods reach 192.168.50.202:443 through
+# node-local Cilium/MetalLB. If a peer pod on some node cannot reach the VIP,
+# pin those pods to nodes with host networking via
+# spec.workloadOverride.podTemplate.
+# ----------------------------------------------------------------------------
+apiVersion: netbird.io/v1alpha1
+kind: NetworkRouter
+metadata:
+  name: mediakraken
+  namespace: netbird
+spec:
+  dnsZoneRef:
+    # Custom DNS zone created in step 2 above. Required by the operator.
+    name: k8s.mediakraken.media
+  # workloadOverride.replicas defaults to 3 and spreads across nodes; the
+  # cluster has 6 nodes, so the default is fine. Raise for more redundancy.
+---
+# Optional: operator-native service exposure (not needed for the VIP route
+# above — kept as a reference). Publishes mkstack-webapp-service as its own
+# NetBird resource with a DNS record
+#   mkstack-webapp-service.mediakraken.k8s.mediakraken.media -> ClusterIP
+# reachable over plain HTTP (TLS is terminated at the gateway, which this
+# path bypasses). Requires the group from step 1 and its own access policy.
+# Note: the operator documents ClusterIP services only; the webapp service
+# is type LoadBalancer, so verify reconciliation before relying on it.
+#
+# apiVersion: netbird.io/v1alpha1
+# kind: NetworkResource
+# metadata:
+#   name: mkstack-webapp-service
+#   namespace: mediakraken
+# spec:
+#   networkRouterRef:
+#     name: mediakraken
+#     namespace: netbird
+#   serviceRef:
+#     name: mkstack-webapp-service
+#   groups:
+#     - name: mk-clients

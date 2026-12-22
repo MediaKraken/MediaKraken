@@ -207,6 +207,10 @@
             // Whether an "invalid metadata match" report has been sent;
             // the alert button disables itself once reported.
             invalidMatchSent: false,
+            // Set while a debounced status save is owed; the pagehide
+            // flush below sends it so navigating away right after a
+            // toggle does not drop the change.
+            savePending: false,
             ...initial,
             reviewsOpen: false,
 
@@ -214,6 +218,7 @@
 
             toggle(stateName) {
                 this[stateName] = !this[stateName]
+                this.savePending = true
                 this.save()
             },
 
@@ -235,10 +240,17 @@
                 }
             },
 
-            save: Alpine.debounce(function () {
+            // Persist the whole flag document. keepalive lets the request
+            // survive page navigation (the pagehide flush relies on it),
+            // and a failed save reloads so the server-rendered state stays
+            // the single source of truth — the optimistic flip must never
+            // silently diverge from the database.
+            flushSave() {
+                this.savePending = false
                 fetch('/user/user_metadata_movie_status', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    keepalive: true,
                     body: JSON.stringify({
                         guid: this.guid,
                         favorite: this.favorite,
@@ -248,7 +260,24 @@
                         trash: this.trash
                     })
                 })
+                .then((response) => {
+                    if (!response.ok) throw new Error('status save failed')
+                })
+                .catch(() => {
+                    window.alert('Unable to save the status change.')
+                    window.location.reload()
+                })
+            },
+
+            save: Alpine.debounce(function () {
+                this.flushSave()
             }, 400),
+
+            init() {
+                window.addEventListener('pagehide', () => {
+                    if (this.savePending) this.flushSave()
+                })
+            },
 
             scroll(ref, dir) {
                 this.$refs[ref].scrollLeft += dir * 300

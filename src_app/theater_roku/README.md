@@ -143,25 +143,27 @@ v1 supports only `movie`; any other category answers 404 JSON.
       "guid": "<mm_media_guid>",
       "title": "The Movie",
       "subtitle": "2020",
-      "poster": "/metadata/image/Movie/x.jpg"
+      "poster": "/thumbs/512/image/Movie/x.jpg"
     }
   ]
 }
 ```
 
 `guid` is what the playback endpoints take; `poster` is a server-relative
-URL the client resolves against its configured server base (or the
-`/static/image/Movie-icon.png` placeholder). One page covers up to 1000
-titles; the grid virtualizes.
+URL the client resolves against its configured server base — a
+device-sized variant under the [`/thumbs`](#get-thumbswidthpath) resize
+mount, or the `/static/image/Movie-icon.png` placeholder. One page covers
+up to 1000 titles; the grid virtualizes.
 
 ### `GET /api/catalog/movie/<guid>`
 
 The detail document of one catalog item, for the detail page (same session
 auth): title, tagline, year, plot, runtime, rating, genres, top-billed cast,
 and the `poster`/`backdrop` image paths. The image paths follow the catalog's
-convention (server-relative against the `/metadata` mount); `backdrop` is
-empty when the movie has none, and the client keeps the placeholder icon /
-hidden backdrop in that case.
+convention (server-relative resize variants under `/thumbs` — posters at
+512px, backdrops at 1920px, the width the detail view renders them at);
+`backdrop` is empty when the movie has none, and the client keeps the
+placeholder icon / hidden backdrop in that case.
 
 ### `GET /api/catalog/movie/<guid>/chapters`
 
@@ -190,6 +192,19 @@ chapters answer an empty list — the channel then ignores the chapter keys.
 Fired when a playback runs to its end: the server marks the movie watched
 for the session user (preserving the other status flags) and resets its
 resume position, so a rewatch starts over.
+
+### `GET /thumbs/<width>/<path>`
+
+Server-side resized image: serves `metadata/<path>` resized to `<width>`
+pixels wide (aspect preserved, JPEG), cached on disk per (path, width) so
+each variant is decoded once. Unauthenticated like the `/metadata` mount —
+the `Poster`/`PosterGrid` nodes fetch images with their own HTTP client,
+without the session cookie. The catalog hands out `/thumbs/512/...` for
+posters (the grid renders 240-340px) and `/thumbs/1920/...` for backdrops
+(the detail view renders 1920x1080); a source already narrower than
+`<width>` is served as-is. Roku devices decode every image they load into
+RAM at full size, which is why the channel uses these instead of the
+original-size `/metadata` files.
 
 ### `GET|POST /user/playback/position`
 

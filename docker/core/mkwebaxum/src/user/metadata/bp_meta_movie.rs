@@ -782,12 +782,23 @@ pub async fn user_metadata_movie_status(
         // let reply_html = template.render().unwrap();
         StatusCode::UNAUTHORIZED.into_response()
     } else {
-        mk_lib_database::database_metadata::mk_lib_database_metadata_movie::mk_lib_database_metadata_movie_status(
-            &state.sqlx_pool_rw, payload, current_user.id
-        )
-        .await
-        .unwrap();
-        StatusCode::OK.into_response()
+        // No unwrap: a failed status write answers 500 JSON-free text
+        // instead of panicking the handler task (which would reset the
+        // connection under the browser's debounced save fetch).
+        match mk_lib_database::database_metadata::mk_lib_database_metadata_movie::
+            mk_lib_database_metadata_movie_status(&state.sqlx_pool_rw, payload, current_user.id)
+            .await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "user_metadata_movie_status: status update failed");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "Unable to save the status right now.",
+                )
+                    .into_response()
+            }
+        }
     }
 }
 

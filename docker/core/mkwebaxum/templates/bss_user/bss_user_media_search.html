@@ -212,12 +212,17 @@
     // media type, so it is part of the component's initial state.
     function searchStatusCard(initial) {
         return {
+            // Set while a debounced status save is owed; the pagehide
+            // flush below sends it so navigating away right after a
+            // toggle does not drop the change.
+            savePending: false,
             ...initial,
             // Whether an "invalid metadata match" report has been sent;
             // the alert button disables itself once reported.
             invalidMatchSent: false,
             toggle(key) {
                 this[key] = !this[key];
+                this.savePending = true;
                 this.save();
             },
             // One-shot "invalid metadata match" report to the admin feed;
@@ -237,10 +242,17 @@
                     window.alert('Unable to report the invalid match.');
                 }
             },
-            save: Alpine.debounce(function () {
+            // Persist the whole flag document. keepalive lets the request
+            // survive page navigation (the pagehide flush relies on it),
+            // and a failed save reloads so the server-rendered state stays
+            // the single source of truth — the optimistic flip must never
+            // silently diverge from the database.
+            flushSave() {
+                this.savePending = false;
                 fetch(this.endpoint, {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
+                    keepalive: true,
                     body: JSON.stringify({
                         guid: this.guid,
                         favorite: this.favorite,
@@ -250,7 +262,22 @@
                         trash: this.trash
                     })
                 })
-            }, 400)
+                .then((response) => {
+                    if (!response.ok) throw new Error('status save failed');
+                })
+                .catch(() => {
+                    window.alert('Unable to save the status change.');
+                    window.location.reload();
+                });
+            },
+            save: Alpine.debounce(function () {
+                this.flushSave();
+            }, 400),
+            init() {
+                window.addEventListener('pagehide', () => {
+                    if (this.savePending) this.flushSave();
+                });
+            }
         }
     }
 </script>

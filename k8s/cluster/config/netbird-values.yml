@@ -1,0 +1,174 @@
+# NetBird self-hosted control plane — LOCAL hosting, not NetBird Cloud.
+#
+# Chart:   oci://ghcr.io/netbirdio/helm-charts/netbird  (v2.0.0, NetBird 0.85.0)
+# Install: k8s/cluster/playbooks/netbird.yml
+# Docs:    https://docs.netbird.io/selfhosted/helm
+#
+# One-time prerequisites:
+#   - Route53 A record: netbird.mediakraken.media -> 192.168.50.200
+#     (the same ingress address the other mk*.mediakraken.media hosts use).
+#   - Secret netbird-external-credentials, created once by the playbook.
+#     Never regenerate its keys later: a new datastore encryption key makes
+#     the stored data unreadable.
+#
+# TLS: one Certificate (netbird-tls, extraManifests below) issued by the
+# letsencrypt-cluster ClusterIssuer via Route53 DNS-01, shared by every
+# ingress on this host (they all reference secretName netbird-tls).
+
+dashboard:
+  config:
+    api:
+      httpEndpoint: https://netbird.mediakraken.media
+      grpcEndpoint: https://netbird.mediakraken.media
+    auth:
+      authority: https://netbird.mediakraken.media/oauth2
+  ingress:
+    enabled: true
+    className: nginx
+    hosts:
+      - host: netbird.mediakraken.media
+        paths:
+          - path: /
+            pathType: ImplementationSpecific
+    tls:
+      - hosts:
+          - netbird.mediakraken.media
+        secretName: netbird-tls
+
+backend:
+  split:
+    management:
+      # Persistence: 1Gi RWO on the cluster default StorageClass (topolvm).
+      # Override persistence.storageClass here if a different one is wanted.
+      config:
+        # Peers reach the relay through the ingress (WebSocket).
+        relay:
+          addresses:
+            - rels://netbird.mediakraken.media:443
+        # gRPC to signal over the ingress (HTTPS).
+        signal:
+          proto: https
+          uri: netbird.mediakraken.media:443
+        # Base64 32-byte key; generated once into the credentials secret.
+        dataStoreEncryptionKeyRef:
+          name: netbird-external-credentials
+          key: datastore-encryption-key
+        reverseProxy:
+          # Addresses management trusts for X-Forwarded-For (the ingress-nginx
+          # pods). Empty = trust every client; acceptable on a LAN-only setup,
+          # set the ingress-nginx pod CIDR here if it ever faces the internet.
+          trustedPeers: []
+        embeddedIdp:
+          issuer: https://netbird.mediakraken.media/oauth2
+          sessionCookieEncryptionKeyRef:
+            name: netbird-external-credentials
+            key: idp-session-cookie-encryption-key
+          dashboardRedirectURIs:
+            - https://netbird.mediakraken.media/nb-auth
+            - https://netbird.mediakraken.media/nb-silent-auth
+          dashboardPostLogoutRedirectURIs:
+            - https://netbird.mediakraken.media/
+          # Owner account: create it on first visit to the dashboard
+          # (initial setup), no owner credentials stored in git.
+      ingress:
+        http:
+          enabled: true
+          className: nginx
+          hosts:
+            - host: netbird.mediakraken.media
+              paths:
+                - path: /api
+                  pathType: ImplementationSpecific
+                - path: /oauth2
+                  pathType: ImplementationSpecific
+                - path: /ws-proxy/management
+                  pathType: ImplementationSpecific
+          tls:
+            - hosts:
+                - netbird.mediakraken.media
+              secretName: netbird-tls
+        grpc:
+          enabled: true
+          className: nginx
+          annotations:
+            nginx.ingress.kubernetes.io/backend-protocol: GRPC
+          hosts:
+            - host: netbird.mediakraken.media
+              paths:
+                - path: /management.ManagementService
+                  pathType: ImplementationSpecific
+                - path: /management.ProxyService
+                  pathType: ImplementationSpecific
+          tls:
+            - hosts:
+                - netbird.mediakraken.media
+              secretName: netbird-tls
+    signal:
+      ingress:
+        grpc:
+          enabled: true
+          className: nginx
+          annotations:
+            nginx.ingress.kubernetes.io/backend-protocol: GRPC
+          hosts:
+            - host: netbird.mediakraken.media
+              paths:
+                - path: /signalexchange.SignalExchange
+                  pathType: ImplementationSpecific
+          tls:
+            - hosts:
+                - netbird.mediakraken.media
+              secretName: netbird-tls
+        # WebSocket fallback for signal.
+        http:
+          enabled: true
+          className: nginx
+          hosts:
+            - host: netbird.mediakraken.media
+              paths:
+                - path: /ws-proxy/signal
+                  pathType: ImplementationSpecific
+          tls:
+            - hosts:
+                - netbird.mediakraken.media
+              secretName: netbird-tls
+    relay:
+      config:
+        exposedAddress: rels://netbird.mediakraken.media:443
+        authSecretRef:
+          name: netbird-external-credentials
+          key: relay-auth-secret
+        # STUN is disabled: every current peer is on the LAN and connects
+        # directly. If NAT'd remote peers are needed later:
+        #   stun: { enabled: true }
+        #   stunService: { enabled: true }   # MetalLB LoadBalancer IP
+        # and add "stun:<stun-service-ip>:3478" to the management `stuns`
+        # list above, then re-run the playbook.
+      ingress:
+        enabled: true
+        className: nginx
+        hosts:
+          - host: netbird.mediakraken.media
+            paths:
+              - path: /relay
+                pathType: ImplementationSpecific
+        tls:
+          - hosts:
+              - netbird.mediakraken.media
+            secretName: netbird-tls
+
+extraManifests:
+  # Single certificate for netbird.mediakraken.media, shared by all ingresses
+  # above (the letsencrypt-cluster ClusterIssuer uses Route53 DNS-01).
+  - apiVersion: cert-manager.io/v1
+    kind: Certificate
+    metadata:
+      name: netbird-tls
+      namespace: netbird
+    spec:
+      secretName: netbird-tls
+      issuerRef:
+        kind: ClusterIssuer
+        name: letsencrypt-cluster
+      dnsNames:
+        - netbird.mediakraken.media

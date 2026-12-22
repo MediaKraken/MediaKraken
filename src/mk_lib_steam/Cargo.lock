@@ -681,7 +681,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_steam"
-version = "0.0.87"
+version = "0.0.89"
 dependencies = [
  "reqwest",
  "rsteam",
