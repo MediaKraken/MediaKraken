@@ -25,7 +25,11 @@
                             Sync
                         </a>
 
-                        <!-- Metadata dropdown -->
+                        <!-- Metadata dropdown. The ?starts_with=%23 links
+                             must stay percent-encoded: a raw # opens a URL
+                             fragment, so the server would see an empty
+                             starts_with and drop the filter (same encoding
+                             as the pagination letter filters). -->
                         <div class="relative group">
                             <button class="px-3 py-2 rounded-md text-sm font-medium flex items-center
                                        text-gray-700 dark:text-zinc-300
@@ -53,16 +57,16 @@
                                             Video
                                         </h3>
                                         <ul class="space-y-2">
-                                            <li><a href="/user/metadata/movie/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/movie/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Movie</a></li>
-                                            <li><a href="/user/metadata/collection/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/collection/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Movie Collection</a></li>
-                                            <li><a href="/user/metadata/tv/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/tv/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     TV Show</a></li>
-                                            <li><a href="/user/metadata/sports/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/sports/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Sports</a></li>
                                         </ul>
@@ -73,22 +77,22 @@
                                             Media & People
                                         </h3>
                                         <ul class="space-y-2">
-                                            <li><a href="/user/metadata/game/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/game/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Game</a></li>
                                             <li><a href="/user/metadata/game_system/1" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Game System</a></li>
-                                            <li><a href="/user/metadata/music/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/music/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Music</a></li>
-                                            <li><a href="/user/metadata/book/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/book/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Periodical</a></li>
                                             <li><a href="/user/metadata/openlibrary/1" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     OpenLibrary</a></li>
-                                            <li><a href="/user/metadata/person/1?starts_with=#" class="text-sm text-gray-600 dark:text-zinc-300
+                                            <li><a href="/user/metadata/person/1?starts_with=%23" class="text-sm text-gray-600 dark:text-zinc-300
                                                           hover:text-indigo-600 dark:hover:text-indigo-400">
                                                     Person</a></li>
                                         </ul>
