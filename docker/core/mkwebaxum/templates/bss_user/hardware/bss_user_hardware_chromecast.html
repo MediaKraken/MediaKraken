@@ -7,8 +7,8 @@
     template_data_note: &String                    (error text, empty on success)
     page_title: Option<String>
 
-  The handler performs a live mDNS scan with a fixed 15 second listen
-  window, so first page load can take up to ~15 seconds.
+  The handler performs a live mDNS scan with a fixed 20 second listen
+  window, so first page load can take up to ~20 seconds.
 #}
 
 {% block content %}
@@ -21,7 +21,7 @@
                 <h1 class="text-3xl font-bold tracking-tight">Chromecast</h1>
                 <p class="max-w-2xl text-sm text-zinc-600 dark:text-zinc-400">
                     This page scans your local network for Chromecast devices.
-                    The scan runs for up to 15 seconds, so the first load may take a moment.
+                    The scan runs for up to 20 seconds, so the first load may take a moment.
                     Reload the page to run the scan again.
                     Add devices you want to cast to; they then appear as Cast targets
                     on movie pages.
@@ -40,13 +40,44 @@
     </div>
     {% endif %}
 
+    <!-- ADD A CHROMECAST -->
+    <div class="mt-6">
+        <h2 class="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Add a Chromecast</h2>
+        <form class="mt-3 grid gap-3 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm sm:grid-cols-2 lg:grid-cols-3 dark:border-zinc-800 dark:bg-zinc-900"
+            @submit.prevent="addManual()">
+            <div class="space-y-1">
+                <label for="chromecast-name" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">Name</label>
+                <input id="chromecast-name" type="text" x-model="form.name" required
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="space-y-1">
+                <label for="chromecast-ip" class="text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">IP address</label>
+                <input id="chromecast-ip" type="text" x-model="form.ip" required placeholder="192.168.1.215"
+                    class="block w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 shadow-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100" />
+            </div>
+            <div class="flex items-end">
+                <button type="submit"
+                    class="w-full rounded-md bg-indigo-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-400 active:bg-indigo-700"
+                    aria-label="Add Chromecast">
+                    Add
+                </button>
+            </div>
+        </form>
+        <p class="mt-2 text-xs text-zinc-500 dark:text-zinc-400">
+            Name + IP must be unique. The scan below only reaches devices on
+            the web app's own network segment — if it found nothing, add the
+            device here with its IP.
+        </p>
+    </div>
+
     <!-- SAVED DEVICES -->
     <div class="mt-6">
         <h2 class="text-lg font-bold tracking-tight text-zinc-900 dark:text-zinc-100">Saved Chromecasts</h2>
         {% if template_data_saved.is_empty() %}
         <div class="mt-3 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900/50">
             <p class="text-sm text-zinc-500 dark:text-zinc-400">
-                No saved Chromecasts yet. Use Add on a discovered device below.
+                No saved Chromecasts yet. Add one above, or use Add on a
+                discovered device below.
             </p>
         </div>
         {% else %}
@@ -86,7 +117,9 @@
         <div class="mt-3 rounded-xl border border-dashed border-zinc-300 bg-white/50 p-10 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-900/50">
             <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">No Chromecast devices found.</p>
             <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
-                Make sure the devices are powered on and on the same network as MediaKraken.
+                Make sure the devices are powered on. The scan only reaches
+                devices on the web app's own network segment — otherwise add
+                one manually above.
             </p>
         </div>
         {% else %}
@@ -125,6 +158,25 @@
 <script>
     function chromecastPage() {
         return {
+            form: {
+                name: '',
+                ip: ''
+            },
+
+            addManual() {
+                fetch('/user/hardware/chromecast/add', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(this.form)
+                }).then(function (response) {
+                    if (!response.ok) {
+                        window.alert('Unable to add the Chromecast.');
+                        return;
+                    }
+                    window.location.reload();
+                });
+            },
+
             add(name, ip) {
                 fetch('/user/hardware/chromecast/add', {
                     method: 'POST',

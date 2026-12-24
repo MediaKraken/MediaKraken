@@ -188,19 +188,28 @@ pub async fn metadata_tv_lookup(
             "Year": parsed_year(&file_name),
         }))
         .await;
-        /*
-        // not ported: no TV show name/year lookup exists in the published
-        // mk_lib_database yet (mk_lib_database_metadata_find_guid is
-        // movie-only). Add a db_metatv_guid_by_tvshow_name equivalent
-        // (match mm_metadata_tvshow_name, year from the json air date).
-        // db lookup by name and year (if available)
-        if "year" in file_name:
-            metadata_uuid = await db_connection.db_metatv_guid_by_tvshow_name(file_name['title'],
-                                                                               file_name['year'])
-        else:
-            metadata_uuid = await db_connection.db_metatv_guid_by_tvshow_name(file_name['title'],
-                                                                               None)
-        */
+        // db lookup by name and year (if available): the TV counterpart
+        // of the movie name/year search — same mm_title_normalize
+        // folding and year±3 window, applied to the json first_air_date.
+        metadata_uuid =
+            mk_lib_database::database_metadata::mk_lib_database_metadata::mk_lib_database_metadata_find_tv_guid(
+                sqlx_pool,
+                file_name.title.as_deref().unwrap_or(""),
+                parsed_year(&file_name),
+            )
+            .await?
+            .unwrap_or(uuid::Uuid::nil());
+        if metadata_uuid != uuid::Uuid::nil() {
+            metadata_debug_log(json!({
+                "Type": "TvLookupDbNameYear",
+                "Module": std::module_path!(),
+                "DL Guid": download_data.mm_download_guid,
+                "Title": file_name.title.as_deref().unwrap_or(""),
+                "Year": parsed_year(&file_name),
+                "MetadataUuid": metadata_uuid,
+            }))
+            .await;
+        }
         if metadata_uuid == uuid::Uuid::nil() {
             metadata_uuid = download_data.mm_download_new_uuid;
             metadata_debug_log(json!({

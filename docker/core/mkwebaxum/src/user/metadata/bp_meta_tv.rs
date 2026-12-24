@@ -214,12 +214,134 @@ pub async fn user_metadata_tv(
 #[template(path = "bss_user/metadata/bss_user_metadata_tv_detail.html")]
 struct TemplateMetaTVDetailContext<'a> {
     template_data: &'a serde_json::Value,
-    template_data_media_seasons_exists: &'a bool,
+    /// The show's local episode files with the current user's status slots,
+    /// serialized as a JSON array for the template's Alpine state (the
+    /// season grouping and toggles happen client-side). `<` is pre-escaped
+    /// as `<` so a file name can never close the script tag.
+    template_episodes_json: &'a str,
+    /// The current user's show-level status document (favorite/watched/
+    /// good/bad/trash booleans) for the header toggle row.
+    template_show_status: &'a serde_json::Value,
     /// Metadata TV-show guid from the route; the template's "invalid
     /// metadata match" report button posts it back.
     template_metadata_guid: uuid::Uuid,
     page_title: Option<String>,
     is_admin: bool,
+}
+
+/// One episode file for the detail page: the parsed season/episode numbers
+/// (None when the file name does not parse), the display label and the
+/// current user's status slots.
+#[derive(Debug, Clone, serde::Serialize)]
+struct TVEpisodeUi {
+    guid: String,
+    file_name: String,
+    label: String,
+    season: Option<i32>,
+    episode: Option<i32>,
+    watched: bool,
+    good: bool,
+    bad: bool,
+}
+
+/// Turn the raw episode rows into template/UI rows: parse season and
+/// episode out of each file path (parse_torrent_title — the same parser the
+/// admin unmatched-media report uses), build the `SxxExx`-style label and
+/// map the stored `Rating` string onto the good/bad flags. Pure so the
+/// parsing and ordering can be unit-tested without a database.
+fn tv_episode_ui_rows(
+    rows: &[mk_lib_database::database_media::mk_lib_database_media_tv::DBMediaTVEpisodeRow],
+) -> Vec<TVEpisodeUi> {
+    let mut episode_rows: Vec<TVEpisodeUi> = rows
+        .iter()
+        .map(|row| {
+            // The parser works on file names (see metadata_guessit): feed
+            // it the path's last component so directory names ("Season 01")
+            // do not leak into the parsed fields.
+            let file_name = std::path::Path::new(&row.mm_media_path)
+                .file_name()
+                .and_then(std::ffi::OsStr::to_str)
+                .unwrap_or(&row.mm_media_path)
+                .to_string();
+            let parsed = parse_torrent_title::parse(&file_name);
+            let season = parsed.season().and_then(|value| i32::try_from(value).ok());
+            let episode = parsed.episode().and_then(|value| i32::try_from(value).ok());
+            let label = match (season, episode) {
+                (Some(season), Some(episode)) => format!("S{season:02}E{episode:02}"),
+                (None, Some(episode)) => format!("E{episode:02}"),
+                _ => std::path::Path::new(&file_name)
+                    .file_stem()
+                    .and_then(std::ffi::OsStr::to_str)
+                    .unwrap_or(&file_name)
+                    .to_string(),
+            };
+            TVEpisodeUi {
+                guid: row.mm_media_guid.to_string(),
+                file_name,
+                label,
+                season,
+                episode,
+                watched: row.watched,
+                good: row.rating.as_deref() == Some("good"),
+                bad: row.rating.as_deref() == Some("bad"),
+            }
+        })
+        .collect();
+    // Season order first (unparsed files last), then episode order within
+    // the season (unparsed last), then path order for stable output.
+    episode_rows.sort_by(|left, right| {
+        left.season
+            .unwrap_or(i32::MAX)
+            .cmp(&right.season.unwrap_or(i32::MAX))
+            .then(
+                left.episode
+                    .unwrap_or(i32::MAX)
+                    .cmp(&right.episode.unwrap_or(i32::MAX)),
+            )
+            .then(left.file_name.cmp(&right.file_name))
+    });
+    episode_rows
+}
+
+/// The show's episode files with the current user's status slots, plus the
+/// user's show-level status document. A failed episode lookup degrades to
+/// an empty list (the page still renders); a failed status read degrades to
+/// the all-false default.
+async fn tv_detail_episode_state(
+    state: &AppState,
+    show_guid: uuid::Uuid,
+    user_id: i64,
+) -> (String, serde_json::Value) {
+    let episodes =
+        mk_lib_database::database_media::mk_lib_database_media_tv::mk_lib_database_media_tv_episodes_by_show(
+            &state.sqlx_pool_ro,
+            show_guid,
+            user_id,
+        )
+        .await
+        .unwrap_or_default();
+    let episode_rows = tv_episode_ui_rows(&episodes);
+    let episodes_json = serde_json::to_string(&episode_rows)
+        .unwrap_or_else(|_| String::from("[]"))
+        .replace('<', "\\u003c");
+    let show_status =
+        mk_lib_database::database_metadata::mk_lib_database_metadata_tv::mk_lib_database_metadata_tv_status_by_guid(
+            &state.sqlx_pool_ro,
+            show_guid,
+            user_id,
+        )
+        .await
+        .unwrap_or_else(|_| {
+            serde_json::json!({
+                "guid": show_guid,
+                "favorite": false,
+                "watched": false,
+                "good": false,
+                "bad": false,
+                "trash": false,
+            })
+        });
+    (episodes_json, show_status)
 }
 
 pub async fn user_metadata_tv_detail(
@@ -267,12 +389,17 @@ pub async fn user_metadata_tv_detail(
                 );
             }
         };
-        let seasons_exists = false;
+        // The show's local episode files with the user's status slots and
+        // the user's show-level status document (one helper so the detail
+        // page and any future caller degrade the same way).
+        let (episodes_json, show_status) =
+            tv_detail_episode_state(&state, guid, current_user.id).await;
         let template = TemplateMetaTVDetailContext {
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data: &template_data,
-            template_data_media_seasons_exists: &seasons_exists,
+            template_episodes_json: &episodes_json,
+            template_show_status: &show_status,
             template_metadata_guid: guid,
             page_title: Some("MediaKraken Metadata TV Show Detail".to_string()),
         };
@@ -356,6 +483,88 @@ pub async fn user_metadata_tv_status_update(
                 tracing::error!(?error, "tv show status update failed");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
             }
+        }
+    }
+}
+
+/// Episode status write payload: one or more of the show's episode file
+/// guids plus the status action to apply to all of them. A single-episode
+/// toggle sends one guid; the season/series bulk buttons send every guid
+/// of the scope — one endpoint serves both, and the server validates the
+/// guids against the route's show either way.
+#[derive(Debug, Deserialize)]
+pub struct TVEpisodeStatusPayload {
+    pub guids: Vec<uuid::Uuid>,
+    pub status: String,
+}
+
+/// Per-episode and bulk watched/rating writes for one show's episode
+/// files, stored in each media row's per-user `UserStats` document (the
+/// slots the watched-progress badge reads):
+///
+/// - `watched` / `unwatched` — the boolean watched flag
+/// - `good` / `bad` — the `Rating` string
+/// - `clear` — removes the rating (JSON null)
+///
+/// The guid list is validated against the route's show (episode class,
+/// linked metadata guid) before the bulk set-based write, so a stale or
+/// forged guid list can only ever touch this show's episode files.
+pub async fn user_metadata_tv_episode_status(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    Path(guid): Path<uuid::Uuid>,
+    axum::Json(payload): axum::Json<TVEpisodeStatusPayload>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("User::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    // Map the action onto the UserStats slot it writes.
+    let (status_key, status_value) = match payload.status.as_str() {
+        "watched" => ("watched", serde_json::json!(true)),
+        "unwatched" => ("watched", serde_json::json!(false)),
+        "good" => ("Rating", serde_json::json!("good")),
+        "bad" => ("Rating", serde_json::json!("bad")),
+        "clear" => ("Rating", serde_json::Value::Null),
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    // Only this show's episode files may be written.
+    let valid_guids =
+        match mk_lib_database::database_media::mk_lib_database_media_tv::mk_lib_database_media_tv_episode_guids_for_show(
+            &state.sqlx_pool_ro,
+            guid,
+            &payload.guids,
+        )
+        .await
+        {
+            Ok(valid_guids) if !valid_guids.is_empty() => valid_guids,
+            Ok(_) => return StatusCode::BAD_REQUEST.into_response(),
+            Err(error) => {
+                tracing::error!(?error, "tv episode guid validation failed");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+    match mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_user_status_bulk_set(
+        &state.sqlx_pool_rw,
+        &valid_guids,
+        current_user.id,
+        status_key,
+        &status_value,
+    )
+    .await
+    {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(error) => {
+            tracing::error!(?error, "tv episode status update failed");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
 }
@@ -629,3 +838,91 @@ pub async fn url_bp_user_metadata_tvshow_season_detail(request, guid, season):
     }
 
  */
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mk_lib_database::database_media::mk_lib_database_media_tv::DBMediaTVEpisodeRow;
+
+    fn episode_row(path: &str, watched: bool, rating: Option<&str>) -> DBMediaTVEpisodeRow {
+        DBMediaTVEpisodeRow {
+            mm_media_guid: uuid::Uuid::now_v7(),
+            mm_media_path: path.to_string(),
+            watched,
+            rating: rating.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn test_episode_ui_parses_season_episode_and_label() {
+        let rows = vec![episode_row(
+            "TV/Breaking Bad/Season 01/Breaking.Bad.S01E02.1080p.BluRay.mkv",
+            false,
+            None,
+        )];
+        let parsed = tv_episode_ui_rows(&rows);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].season, Some(1));
+        assert_eq!(parsed[0].episode, Some(2));
+        assert_eq!(parsed[0].label, "S01E02");
+        assert_eq!(parsed[0].file_name, "Breaking.Bad.S01E02.1080p.BluRay.mkv");
+        assert!(!parsed[0].watched);
+        assert!(!parsed[0].good);
+        assert!(!parsed[0].bad);
+    }
+
+    #[test]
+    fn test_episode_ui_maps_rating_slots() {
+        let good = episode_row("S01E01.mkv", true, Some("good"));
+        let bad = episode_row("S01E02.mkv", false, Some("bad"));
+        let none = episode_row("S01E03.mkv", false, None);
+        let parsed = tv_episode_ui_rows(&[good, bad, none]);
+        assert!(parsed.iter().any(|row| row.watched && row.good && !row.bad));
+        assert!(
+            parsed
+                .iter()
+                .any(|row| !row.watched && row.bad && !row.good)
+        );
+        assert!(
+            parsed
+                .iter()
+                .any(|row| !row.watched && !row.good && !row.bad)
+        );
+    }
+
+    #[test]
+    fn test_episode_ui_unparseable_falls_back_to_stem_label() {
+        let rows = vec![episode_row("TV/Show/misc_file.mkv", false, None)];
+        let parsed = tv_episode_ui_rows(&rows);
+        assert_eq!(parsed[0].season, None);
+        assert_eq!(parsed[0].episode, None);
+        assert_eq!(parsed[0].label, "misc_file");
+    }
+
+    #[test]
+    fn test_episode_ui_sorts_seasons_then_episodes() {
+        let rows = vec![
+            episode_row("Show.S02E01.mkv", false, None),
+            episode_row("Show.S01E03.mkv", false, None),
+            episode_row("unknown_file.mkv", false, None),
+            episode_row("Show.S01E01.mkv", false, None),
+            episode_row("Show.S01E02.mkv", false, None),
+            episode_row("Show.S02E02.mkv", false, None),
+        ];
+        let parsed = tv_episode_ui_rows(&rows);
+        let labels: Vec<&str> = parsed.iter().map(|row| row.label.as_str()).collect();
+        // Season 1 episodes first (in episode order), then season 2, with
+        // the unparsed file last.
+        assert_eq!(
+            labels,
+            vec![
+                "S01E01",
+                "S01E02",
+                "S01E03",
+                "S02E01",
+                "S02E02",
+                "unknown_file"
+            ]
+        );
+    }
+}

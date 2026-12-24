@@ -114,6 +114,61 @@ pub async fn mk_lib_database_metadata_find_guid(
     Ok(row.map(|row| row.0))
 }
 
+/// Lookup a TV show metadata guid by name (and first-air year, when given).
+///
+/// The TV counterpart of [`mk_lib_database_metadata_find_guid`], same
+/// method: name matching goes through `mediakraken.mm_title_normalize` on
+/// both sides (version 102 generated columns over `mm_metadata_tvshow_name`
+/// and `mm_metadata_tvshow_name_alt`), so case, a leading "the", accents,
+/// quotes/apostrophes, hyphens and "&"/"and" differences all fold away
+/// before the comparison — "Breaking Bad" matches "the breaking bad" and
+/// foreign shows filed under their original name match the alt column.
+/// With a year, matches against the `first_air_date` year plus/minus 3
+/// years. Returns the first match.
+pub async fn mk_lib_database_metadata_find_tv_guid(
+    sqlx_pool: &sqlx::PgPool,
+    media_name: &str,
+    media_release_year: Option<i32>,
+) -> Result<Option<uuid::Uuid>, sqlx::Error> {
+    // The bound name needs no pre-lowercasing: mm_title_normalize does
+    // the case folding (and more) itself, from the single SQL-side
+    // definition both the stored columns and this query share.
+    let row: Option<(uuid::Uuid,)> = match media_release_year {
+        Some(year) => {
+            // for the year and -3/+3 year as well
+            sqlx::query_as(
+                r#"select mm_metadata_tvshow_guid from mm_metadata_tvshow
+                where (mm_metadata_tvshow_name_normalized_gen = mediakraken.mm_title_normalize($1)
+                or mm_metadata_tvshow_name_alt_normalized_gen = mediakraken.mm_title_normalize($1))
+                and substring(mm_metadata_tvshow_json->>'first_air_date' from 0 for 5)
+                in ($2,$3,$4,$5,$6,$7,$8)"#,
+            )
+            .bind(media_name)
+            .bind(year.to_string())
+            .bind((year + 1).to_string())
+            .bind((year + 2).to_string())
+            .bind((year + 3).to_string())
+            .bind((year - 1).to_string())
+            .bind((year - 2).to_string())
+            .bind((year - 3).to_string())
+            .fetch_optional(sqlx_pool)
+            .await?
+        }
+        None => {
+            sqlx::query_as(
+                r#"select mm_metadata_tvshow_guid from mm_metadata_tvshow
+                where (mm_metadata_tvshow_name_normalized_gen = mediakraken.mm_title_normalize($1)
+                or mm_metadata_tvshow_name_alt_normalized_gen = mediakraken.mm_title_normalize($1))"#,
+            )
+            .bind(media_name)
+            .fetch_optional(sqlx_pool)
+            .await?
+        }
+    };
+    // TODO should probably handle multiple results better. Perhaps a notification?
+    Ok(row.map(|row| row.0))
+}
+
 /*
 // Not ported: the Python original calls `db_meta_fetch_series_media_id_json`,
 // which does not exist anywhere, and its movie-branch fetch

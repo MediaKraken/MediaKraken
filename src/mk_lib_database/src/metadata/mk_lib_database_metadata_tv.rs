@@ -292,6 +292,39 @@ pub async fn mk_lib_database_metadata_tv_status(
     Ok(())
 }
 
+/// The current user's status document for one TV show (the
+/// `MediaStatusUpdatePayload` shape: guid + favorite/watched/good/bad/trash
+/// booleans), read back for the detail page's toggle row. The all-false
+/// default (with the show guid filled in) when the user has no row yet —
+/// [`mk_lib_database_metadata_tv_status`] seeds one, but the read must not
+/// depend on a visit having seeded it.
+pub async fn mk_lib_database_metadata_tv_status_by_guid(
+    sqlx_pool: &sqlx::PgPool,
+    show_guid: Uuid,
+    user_id: i64,
+) -> Result<serde_json::Value, sqlx::Error> {
+    let row: Option<(serde_json::Value,)> = sqlx::query_as(
+        r#"select mm_status_user_json
+           from mm_metadata_user_status
+           where mm_status_type_tvshow = $1
+             and mm_status_user_id = $2"#,
+    )
+    .bind(show_guid)
+    .bind(user_id)
+    .fetch_optional(sqlx_pool)
+    .await?;
+    Ok(row.map(|(status_json,)| status_json).unwrap_or_else(|| {
+        serde_json::json!({
+            "guid": show_guid,
+            "favorite": false,
+            "watched": false,
+            "good": false,
+            "bad": false,
+            "trash": false,
+        })
+    }))
+}
+
 /// TV show detail: the full metadata json, the display name, the poster
 /// cover path and the backdrop image path.
 #[derive(Debug, FromRow, Deserialize, Serialize)]

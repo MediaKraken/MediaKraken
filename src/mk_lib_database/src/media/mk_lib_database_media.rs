@@ -406,6 +406,73 @@ pub async fn mk_lib_database_media_rating_update(
     Ok(())
 }
 
+/// Set one per-user status slot on a batch of media rows in a single
+/// transaction — the set-based bulk twin of
+/// [`mk_lib_database_media_rating_update`] (which is per-row and only
+/// ever writes `watched: true`). Used by the TV metadata episode UI for
+/// whole-season / whole-series marking.
+///
+/// `status_key` is the `UserStats[user]` key to write (`"watched"` with a
+/// boolean value, or `"Rating"` with a string value; JSON null clears a
+/// rating) and `status_value` its jsonb value. The three statements each
+/// run set-based over the guid list: `jsonb_set` only creates the final
+/// key of its path, so `UserStats` and the per-user object are seeded
+/// with empty objects first (preserving whatever is already there), and
+/// only then is the slot written. Rows whose json is NULL or whose
+/// `UserStats`/per-user value is not an object are normalized by the
+/// seed steps. Returns the number of media rows updated.
+pub async fn mk_lib_database_media_user_status_bulk_set(
+    sqlx_pool: &sqlx::PgPool,
+    media_guids: &[Uuid],
+    user_id: i64,
+    status_key: &str,
+    status_value: &serde_json::Value,
+) -> Result<u64, sqlx::Error> {
+    if media_guids.is_empty() {
+        return Ok(0);
+    }
+    let mut transaction = sqlx_pool.begin().await?;
+    // Seed the UserStats object where it is missing or not an object.
+    sqlx::query(
+        r#"update mm_media set mm_media_json =
+           jsonb_set(coalesce(mm_media_json, '{}'::jsonb), '{UserStats}', '{}'::jsonb, true)
+           where mm_media_guid = any($1)
+           and jsonb_typeof(coalesce(mm_media_json->'UserStats', 'null'::jsonb))
+               is distinct from 'object'"#,
+    )
+    .bind(media_guids)
+    .execute(&mut *transaction)
+    .await?;
+    // Seed the per-user object where it is missing or not an object.
+    sqlx::query(
+        r#"update mm_media set mm_media_json =
+           jsonb_set(mm_media_json, array['UserStats', $2::text], '{}'::jsonb, true)
+           where mm_media_guid = any($1)
+           and jsonb_typeof(coalesce(mm_media_json->'UserStats'->($2::text), 'null'::jsonb))
+               is distinct from 'object'"#,
+    )
+    .bind(media_guids)
+    .bind(user_id.to_string())
+    .execute(&mut *transaction)
+    .await?;
+    // Write the status slot itself (the seed steps above guarantee both
+    // parent objects exist, so the final key is created when missing).
+    let result = sqlx::query(
+        r#"update mm_media set mm_media_json =
+           jsonb_set(mm_media_json, array['UserStats', $2::text, $3], $4, true)
+           where mm_media_guid = any($1)"#,
+    )
+    .bind(media_guids)
+    .bind(user_id.to_string())
+    .bind(status_key)
+    .bind(status_value)
+    .execute(&mut *transaction)
+    .await?;
+    let updated = result.rows_affected();
+    transaction.commit().await?;
+    Ok(updated)
+}
+
 /// Set the per-user ffmpeg playback checkpoint for media
 /// (so a user can pick up where they left off).
 ///

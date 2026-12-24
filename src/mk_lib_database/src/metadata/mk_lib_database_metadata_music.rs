@@ -308,6 +308,32 @@ pub async fn mk_lib_database_metadata_music_by_provider_uuid(
     Ok(row.map(|row| row.0))
 }
 
+/// Album guid by provider id (e.g. "Mbrainz" plus the integer MusicBrainz
+/// release id as a string, the key inside `mm_metadata_album_id->'Mbrainz'`).
+///
+/// The provider is embedded in a JSON path in the SQL, so it is restricted to
+/// `[A-Za-z0-9_-]`, same as the song lookup above.
+pub async fn mk_lib_database_metadata_album_by_provider_uuid(
+    sqlx_pool: &sqlx::PgPool,
+    provider: &str,
+    provider_id: &str,
+) -> Result<Option<uuid::Uuid>, sqlx::Error> {
+    if !is_valid_json_path_key(provider) {
+        return Err(sqlx::Error::Configuration(
+            format!("invalid provider: {provider}").into(),
+        ));
+    }
+    let sql = format!(
+        r#"select mm_metadata_album_guid from mm_metadata_album
+        where mm_metadata_album_id->'{provider}' ? $1"#,
+    );
+    let row: Option<(uuid::Uuid,)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(provider_id)
+        .fetch_optional(sqlx_pool)
+        .await?;
+    Ok(row.map(|row| row.0))
+}
+
 /// True when the key is safe to embed in a SQL JSON path.
 fn is_valid_json_path_key(key: &str) -> bool {
     !key.is_empty()

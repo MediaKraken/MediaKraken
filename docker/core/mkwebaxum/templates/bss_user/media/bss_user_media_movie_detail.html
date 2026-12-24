@@ -150,7 +150,9 @@
                             // negative index so no subtitle is mapped.
                             sub: -1,
                             {% if template_chromecast_devices.len() > 0 %}
-                            castDevice: '{{ template_chromecast_devices[0].device_ip }}',
+                            // '' = 'None': Play opens the browser player;
+                            // picking a Chromecast makes Play cast to it.
+                            castDevice: '',
                             cast() {
                                 if (!this.castDevice) {
                                     return;
@@ -213,6 +215,10 @@
                                     <select x-model="castDevice"
                                         aria-label="Chromecast for {{ file.file_name }}"
                                         class="max-w-[9rem] truncate rounded-md border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-800 focus:outline-none focus:ring-1 focus:ring-indigo-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-200">
+                                        <!-- "" = "None": Play opens the browser
+                                             player; a Chromecast selection makes
+                                             Play (and Cast) target it. -->
+                                        <option value="">None</option>
                                         {% for device in template_chromecast_devices %}
                                         <option value="{{ device.device_ip }}">{{ device.device_name }}</option>
                                         {% endfor %}
@@ -226,7 +232,11 @@
                             </td>
                             {% endif %}
                             <td class="px-4 py-3 text-right align-top">
+                                {# With a Chromecast selected, Play casts the file
+                                   to it (same POST as the Cast button); with
+                                   "None" it opens the browser player as usual. #}
                                 <a :href="playUrl()"
+                                    {% if template_chromecast_devices.len() > 0 %}@click="if (castDevice) { $event.preventDefault(); cast(); }"{% endif %}
                                     aria-label="Play {{ file.file_name }}"
                                     class="inline-flex items-center rounded-full bg-indigo-600 px-4 py-1.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400">
                                     Play

@@ -269,6 +269,39 @@ pub async fn mk_lib_database_hardware_device_onvif_list(
     .await
 }
 
+/// One `mm_hardware_device` row, projected from `mm_device_json`. The table
+/// has no type column; the device type lives inside the JSON as
+/// `{"Type": ..., "Name": ..., "Model": ..., "IP": ..., "StreamURL": ...}`.
+/// Fields a given device type doesn't store come back empty.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBHardwareDevice {
+    pub mm_device_guid: uuid::Uuid,
+    pub device_type: String,
+    pub device_name: String,
+    pub device_model: String,
+    pub device_ip: String,
+    pub device_stream_url: String,
+}
+
+/// Every saved device row from `mm_hardware_device`, for the admin hardware
+/// page (unlike the type-specific lists, this is not filtered by type).
+pub async fn mk_lib_database_hardware_device_list_all(
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<Vec<DBHardwareDevice>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_device_guid,
+               COALESCE(mm_device_json->>'Type', '') as device_type,
+               COALESCE(mm_device_json->>'Name', '') as device_name,
+               COALESCE(mm_device_json->>'Model', '') as device_model,
+               COALESCE(mm_device_json->>'IP', '') as device_ip,
+               COALESCE(mm_device_json->>'StreamURL', '') as device_stream_url
+            from mm_hardware_device
+            order by device_type, device_name"#,
+    )
+    .fetch_all(sqlx_pool)
+    .await
+}
+
 /// Insert an ONVIF camera row unless one with the same name and IP already
 /// exists (mirrors [`mk_lib_database_hardware_device_chromecast_add`]).
 /// Returns `true` when a new row was inserted.

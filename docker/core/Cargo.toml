@@ -12,6 +12,7 @@ members = [
     "mkinit",
     "mkinotify",
     "mkiradio",
+    "mkircodes",
     "mkmediascanner",
     "mkmetadata",
     "mkmetadatamame",

@@ -47,18 +47,22 @@
       <h2 class="text-xl font-semibold mb-4 text-zinc-900 dark:text-zinc-100">
         Hardware Devices
       </h2>
+      <p class="mb-4 text-sm text-zinc-600 dark:text-zinc-400">
+        Every saved device row in mm_hardware_device — Chromecasts and ONVIF
+        cameras added from the user pages, plus anything a hardware scan
+        persisted. Fields a device type doesn't store show as empty.
+      </p>
 
       <div class="overflow-x-auto">
         <table class="min-w-full border border-zinc-200 dark:border-zinc-800 text-sm text-zinc-700 dark:text-zinc-300">
           <thead class="bg-zinc-50 dark:bg-zinc-800">
             <tr class="text-left font-semibold text-zinc-700 dark:text-zinc-200">
               <th class="px-3 py-2">#</th>
-              <th class="px-3 py-2">Manufacturer</th>
               <th class="px-3 py-2">Type</th>
+              <th class="px-3 py-2">Name</th>
               <th class="px-3 py-2">Model</th>
-              <th class="px-3 py-2">Version</th>
               <th class="px-3 py-2">IP</th>
-              <th class="px-3 py-2 text-center">JSON</th>
+              <th class="px-3 py-2">Stream URL</th>
               <th class="px-3 py-2 text-center">Delete</th>
             </tr>
           </thead>
@@ -68,32 +72,25 @@
             <tr class="hover:bg-zinc-50 dark:hover:bg-zinc-800">
               <td class="px-3 py-2">{{ loop.index }}</td>
               <td class="px-3 py-2">
-                {{ row_data.mm_hardware_manufacturer }}
+                {{ row_data.device_type }}
               </td>
               <td class="px-3 py-2">
-                {{ row_data.mm_hardware_model_type }}
+                {{ row_data.device_name }}
               </td>
               <td class="px-3 py-2">
-                {{ row_data.mm_hardware_model_name }}
+                {{ row_data.device_model }}
               </td>
-              <td class="px-3 py-2">
-                FAKE
+              <td class="px-3 py-2 font-mono text-xs">
+                {{ row_data.device_ip }}
               </td>
-              <td class="px-3 py-2">
-                FAKE
+              <td class="max-w-xs truncate px-3 py-2 font-mono text-xs" title="{{ row_data.device_stream_url }}">
+                {{ row_data.device_stream_url }}
               </td>
               <td class="px-3 py-2 text-center">
                 <button
-                  class="text-indigo-600 hover:text-indigo-800 dark:text-indigo-400 dark:hover:text-indigo-300"
-                  title="View JSON" aria-label="View hardware JSON">
-                  {% include "icons/code.svg" %}
-                </button>
-              </td>
-              <td class="px-3 py-2 text-center">
-                <button
-                  @click="confirmDelete('{{ row_data.mm_hardware_model_name }}')"
+                  @click="confirmDelete('{{ row_data.mm_device_guid }}', '{{ row_data.device_name }}')"
                   class="text-red-600 hover:text-red-800 dark:text-red-400 dark:hover:text-red-300"
-                  title="Delete" aria-label="Delete hardware device">
+                  title="Delete" aria-label="Delete hardware device {{ row_data.device_name }}">
                   {% include "icons/trash.svg" %}
                 </button>
               </td>
@@ -147,16 +144,24 @@ function hardwarePage() {
   return {
     showDelete: false,
     deleteTarget: null,
+    deleteGuid: null,
 
-    confirmDelete(modelName) {
-      this.deleteTarget = modelName
+    confirmDelete(guid, deviceName) {
+      this.deleteGuid = guid
+      this.deleteTarget = deviceName
       this.showDelete = true
     },
 
     deleteHardware() {
-      console.log('Delete hardware:', this.deleteTarget)
-      // submit delete via fetch() or form
-      this.showDelete = false
+      fetch('/admin/hardware_device_delete/' + this.deleteGuid, {
+        method: 'POST'
+      }).then(function (response) {
+        if (!response.ok) {
+          window.alert('Unable to delete the device.')
+          return
+        }
+        window.location.reload()
+      })
     }
   }
 }

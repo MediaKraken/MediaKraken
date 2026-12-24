@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_hardware"
-version = "0.0.331"
+version = "0.0.336"
 edition = "2024"
 
 [profile.release]
@@ -17,11 +17,14 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_network = { version = "0.0.329", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.326", registry = "kellnr" }
+mk_lib_network = { version = "0.0.330", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.327", registry = "kellnr" }
 
 futures = "0.3.34"
 futures-util = "0.3.34"
+# same version the mdns crate parses responses with; used to build the
+# unicast PTR query and parse the answers in mk_hardware_chromecast_discover_unicast
+dns-parser = "0.8.0"
 huelib = "0.13.2"
 lsdp = "0.3.0"
 mdns = "3.0.0"

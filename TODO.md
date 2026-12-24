@@ -1,6 +1,9 @@
-k8s deployment - netbird.yaml
-    netbird operator for LOCAL hosting, not cloud
-    then a config for accessing the mk.mediakraken.media url for mkstack-webapp-service service in k8s
+mkhardwarescanner
+    needs to save items to mm_hardware_device
+
+mkircodes
+
+mk_lib_ir
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

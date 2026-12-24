@@ -15,6 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
+use sqlx::types::Uuid;
 
 /// One band list row. A band is an `artist_credit` that has at least one
 /// release; `mb_band_release_count` is how many releases are credited to it.
@@ -258,6 +259,174 @@ pub async fn mk_lib_database_metadata_musicbrainz_album_tracks(
            order by m.position, t.position"#,
     )
     .bind(album_id)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// One track matched against the imported MusicBrainz schema by artist and
+/// title tags. The match id stored in the download queue / metadata records
+/// is the integer surrogate `mb_recording_id`; the MBID uuid is `gid` on
+/// every entity (the replicate schema keeps PKs as integers).
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaMusicBrainzTrackMatch {
+    pub mb_recording_id: i32,
+    pub mb_recording_gid: Uuid,
+    pub mb_recording_name: String,
+    pub mb_recording_length_ms: Option<i32>,
+    pub mb_release_id: i32,
+    pub mb_release_gid: Uuid,
+    pub mb_release_name: String,
+    pub mb_artist_credit_id: i32,
+    pub mb_artist_credit_gid: Uuid,
+    pub mb_artist_credit_name: String,
+    pub mb_track_id: i32,
+    pub mb_medium_position: i32,
+    pub mb_track_position: i32,
+    pub mb_track_number: String,
+    pub mb_track_length_ms: Option<i32>,
+}
+
+/// Match a song against the imported MusicBrainz schema: artist_credit by
+/// name, then recordings whose name matches the title under those credits,
+/// then the tracks (with release/medium context) pointing at them. Name
+/// comparisons use the `musicbrainz.musicbrainz` icu collation (the same
+/// one the dump's btree expression indexes are built on), so case and
+/// diacritics differences between the file tags and the dump still match.
+///
+/// Candidates are ordered best-first: releases whose name matches the album
+/// tag, then the closest track length to the file's length (a soft
+/// preference — lengths are only ordered, never required to match), then
+/// track id. The caller takes the first row.
+pub async fn mk_lib_database_metadata_musicbrainz_track_match(
+    sqlx_pool: &sqlx::PgPool,
+    artist: &str,
+    title: &str,
+    album: Option<&str>,
+    file_length_ms: Option<i32>,
+) -> Result<Vec<DBMetaMusicBrainzTrackMatch>, sqlx::Error> {
+    // Artist credits first so the recording lookup stays inside the
+    // artist_credit btree index; duplicate credits for one name are rare
+    // (MB merges them) but ordered by reference count just in case.
+    let artist_credit_rows: Vec<(i32,)> = sqlx::query_as(
+        r#"select id
+           from musicbrainz.artist_credit
+           where name collate musicbrainz.musicbrainz = $1
+           order by ref_count desc, id
+           limit 5"#,
+    )
+    .bind(artist)
+    .fetch_all(sqlx_pool)
+    .await?;
+    let artist_credit_ids: Vec<i32> = artist_credit_rows.into_iter().map(|(id,)| id).collect();
+    if artist_credit_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    sqlx::query_as(
+        r#"select rec.id as mb_recording_id,
+                  rec.gid as mb_recording_gid,
+                  rec.name as mb_recording_name,
+                  rec.length as mb_recording_length_ms,
+                  r.id as mb_release_id,
+                  r.gid as mb_release_gid,
+                  r.name as mb_release_name,
+                  ac.id as mb_artist_credit_id,
+                  ac.gid as mb_artist_credit_gid,
+                  ac.name as mb_artist_credit_name,
+                  t.id as mb_track_id,
+                  m.position as mb_medium_position,
+                  t.position as mb_track_position,
+                  t.number as mb_track_number,
+                  t.length as mb_track_length_ms
+           from musicbrainz.track t
+           join musicbrainz.medium m on m.id = t.medium
+           join musicbrainz.release r on r.id = m.release
+           join musicbrainz.recording rec on rec.id = t.recording
+           join musicbrainz.artist_credit ac on ac.id = rec.artist_credit
+           where rec.artist_credit = any($1)
+             and rec.name collate musicbrainz.musicbrainz = $2
+             and not t.is_data_track
+           order by (case
+                        when $3::text is null
+                          or r.name collate musicbrainz.musicbrainz = $3::text
+                        then 0
+                        else 1
+                    end),
+                    abs(
+                        coalesce(t.length, rec.length, 0)
+                        - coalesce($4::integer, coalesce(t.length, rec.length, 0))
+                    ),
+                    t.id
+           limit 25"#,
+    )
+    .bind(&artist_credit_ids)
+    .bind(title)
+    .bind(album)
+    .bind(file_length_ms)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// One album (release) matched against the imported MusicBrainz schema by
+/// artist and album tags. The match id is the integer surrogate
+/// `mb_release_id`; `mb_release_track_count` is reported so album-level
+/// matches can be sanity-checked even though nothing consumes it yet.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMetaMusicBrainzAlbumMatch {
+    pub mb_release_id: i32,
+    pub mb_release_gid: Uuid,
+    pub mb_release_name: String,
+    pub mb_artist_credit_id: i32,
+    pub mb_artist_credit_gid: Uuid,
+    pub mb_artist_credit_name: String,
+    pub mb_release_track_count: i64,
+}
+
+/// Match an album against the imported MusicBrainz schema: releases under
+/// artist credits matching the artist tag whose name matches the album tag
+/// (same icu collation as [`mk_lib_database_metadata_musicbrainz_track_match`]).
+///
+/// Candidates are ordered best-first: releases whose tracklist contains a
+/// track matching the optional title tag (helps pick the right edition when
+/// an artist has several releases with the same name), then the largest
+/// tracklist, then release id. The caller takes the first row.
+pub async fn mk_lib_database_metadata_musicbrainz_album_match(
+    sqlx_pool: &sqlx::PgPool,
+    artist: &str,
+    album: &str,
+    title: Option<&str>,
+) -> Result<Vec<DBMetaMusicBrainzAlbumMatch>, sqlx::Error> {
+    sqlx::query_as(
+        r#"with candidates as (
+              select r.id, r.gid, r.name, ac.id as ac_id, ac.gid as ac_gid, ac.name as ac_name
+              from musicbrainz.release r
+              join musicbrainz.artist_credit ac on ac.id = r.artist_credit
+              where ac.name collate musicbrainz.musicbrainz = $1
+                and r.name collate musicbrainz.musicbrainz = $2
+           )
+           select c.id as mb_release_id,
+                  c.gid as mb_release_gid,
+                  c.name as mb_release_name,
+                  c.ac_id as mb_artist_credit_id,
+                  c.ac_gid as mb_artist_credit_gid,
+                  c.ac_name as mb_artist_credit_name,
+                  count(t.id) filter (where not t.is_data_track) as mb_release_track_count
+           from candidates c
+           left join musicbrainz.medium m on m.release = c.id
+           left join musicbrainz.track t on t.medium = m.id
+           group by c.id, c.gid, c.name, c.ac_id, c.ac_gid, c.ac_name
+           order by count(t.id) filter (
+                        where not t.is_data_track
+                          and ($3::text is null
+                               or t.name collate musicbrainz.musicbrainz = $3::text)
+                    ) desc,
+                    count(t.id) filter (where not t.is_data_track) desc,
+                    c.id
+           limit 10"#,
+    )
+    .bind(artist)
+    .bind(album)
+    .bind(title)
     .fetch_all(sqlx_pool)
     .await
 }

@@ -863,6 +863,10 @@ async fn main() {
             "/admin/hardware_scan",
             post(admin::bp_hardware::admin_hardware_scan),
         )
+        .route_with_tsr(
+            "/admin/hardware_device_delete/{guid}",
+            post(admin::bp_hardware::admin_hardware_device_delete),
+        )
         .route_with_tsr("/admin/home", get(admin::bp_home::admin_home))
         .route_with_tsr(
             "/admin/housekeeping_run/{script_name}",
@@ -1369,6 +1373,12 @@ async fn main() {
         .route_with_tsr(
             "/user/user_metadata_tv_status",
             post(user_metadata::bp_meta_tv::user_metadata_tv_status_update),
+        )
+        // Per-episode and bulk (season/series) watched/rating writes for
+        // the TV metadata detail page's episode browser.
+        .route_with_tsr(
+            "/user/user_metadata_tv_episode_status/{guid}",
+            post(user_metadata::bp_meta_tv::user_metadata_tv_episode_status),
         )
         // "Invalid metadata match" report button (movies, TV shows):
         // posts {guid, kind} and inserts a dismissable admin notification.

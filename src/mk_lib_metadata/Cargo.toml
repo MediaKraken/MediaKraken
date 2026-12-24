@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_metadata"
-version = "0.0.338"
+version = "0.0.339"
 edition = "2024"
 
 [profile.release]
@@ -17,13 +17,13 @@ debug = true
 opt-level = 2
 
 [dependencies]
-mk_lib_common = { version = "0.0.325", registry = "kellnr" }
-mk_lib_database = { version = "0.0.373", registry = "kellnr" }
-mk_lib_guessit = { version = "0.0.36", registry = "kellnr" }
-mk_lib_hash = { version = "0.0.328", registry = "kellnr" }
-mk_lib_image = { version = "0.0.325", registry = "kellnr" }
-mk_lib_logging = { version = "0.0.326", registry = "kellnr" }
-mk_lib_network = { version = "0.0.329", registry = "kellnr" }
+mk_lib_common = { version = "0.0.326", registry = "kellnr" }
+mk_lib_database = { version = "0.0.374", registry = "kellnr" }
+mk_lib_guessit = { version = "0.0.37", registry = "kellnr" }
+mk_lib_hash = { version = "0.0.329", registry = "kellnr" }
+mk_lib_image = { version = "0.0.326", registry = "kellnr" }
+mk_lib_logging = { version = "0.0.327", registry = "kellnr" }
+mk_lib_network = { version = "0.0.330", registry = "kellnr" }
 
 discid = { version = "0.7.1", optional = true }
 flickr = "0.1.1"

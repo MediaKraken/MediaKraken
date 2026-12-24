@@ -17,6 +17,13 @@ spec:
       labels:
         io.kompose.service: mkstack-hardwarescanner-service
     spec:
+      # Chromecast (mDNS) and the SSDP scanners (Roku/HDHomeRun/Sonos/DLNA)
+      # rely on multicast, which doesn't cross the pod overlay network —
+      # the same reason the ONVIF scan is unicast-only. Run on the host
+      # network so multicast reaches the LAN. ClusterFirstWithHostNet keeps
+      # the cluster DNS needed for the RabbitMQ/Postgres connections.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
       containers:
         - args:
             - sh

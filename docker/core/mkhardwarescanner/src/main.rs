@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use std::collections::HashSet;
 use std::error::Error;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
 use tokio::sync::Notify;
@@ -47,6 +48,15 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut rabbit_consumer =
         mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_consumer("mkhardwarescanner", &rabbit_channel)
             .await?;
+
+    // Saved-device store for scan results (mm_hardware_device). The pool is
+    // lazy, so a briefly unreachable DB fails the save at scan time instead
+    // of startup; POSTGRES_USER/POSTGRES_PASSWORD come from the
+    // db-password secret the deployment injects.
+    let (db_pool_rw, _db_pool_ro) =
+        mk_lib_database::mk_lib_database::mk_lib_database_open_pool(2, 10)
+            .await
+            .map_err(|e| e.to_string())?;
 
     tokio::spawn(async move {
         while let Some(msg) = rabbit_consumer.recv().await {
@@ -105,11 +115,21 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 let mut media_devices: Vec<Value> = Vec::new();
 
-                // chromecast discover (mDNS) — bound to the interface that
-                // serves the requested subnet when one was resolved. The
-                // error is mapped to a String so the result stays Send
-                // (this future crosses later await points inside the
-                // spawned task).
+                // chromecast discover (mDNS), two passes:
+                // 1. multicast, bound to the interface that serves the
+                //    requested subnet when one was resolved — finds devices on
+                //    the node's own L2 segment, including ones that only
+                //    answer multicast probes;
+                // 2. unicast PTR sweep of the requested CIDR — multicast
+                //    doesn't cross routers, and the pod runs on the cluster
+                //    subnet while the devices live on the LAN subnet, so this
+                //    is the pass that actually finds them.
+                // Results merge with (hostname, address) dedupe. The errors
+                // are mapped to a String so the result stays Send (this future
+                // crosses later await points inside the spawned task).
+                println!("Scanning for Chromecast devices (mDNS)...");
+                let mut chromecast_devices = Vec::new();
+                let mut chromecast_seen = HashSet::new();
                 let chromecast_discover = match interface_addr {
                     Some(ip) => {
                         mk_lib_hardware::mk_lib_hardware_chromecast::
@@ -125,16 +145,78 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 };
                 match chromecast_discover {
                     Ok(devices) => {
-                        for device in &devices {
+                        for device in devices {
                             println!(
-                                "Chromecast discovered: {} ({})",
+                                "Chromecast discovered (multicast): {} ({})",
                                 device.hostname, device.address
                             );
+                            if chromecast_seen
+                                .insert((device.hostname.clone(), device.address.clone()))
+                            {
+                                chromecast_devices.push(device);
+                            }
                         }
-                        media_devices.push(json!({ "Chromecast": devices }));
                     }
                     Err(e) => eprintln!("Chromecast discover failed: {}", e),
                 }
+
+                // unicast mDNS sweep — only run when a valid CIDR was given
+                // (the multicast pass above already covered the local subnet
+                // when none was).
+                if is_valid_ipv4_cidr(subnet) {
+                    println!("Scanning for Chromecast devices (unicast sweep of {subnet})...");
+                    match mk_lib_hardware::mk_lib_hardware_chromecast::
+                        mk_hardware_chromecast_discover_unicast(subnet).await
+                    {
+                        Ok(devices) => {
+                            for device in devices {
+                                println!(
+                                    "Chromecast discovered (unicast): {} ({})",
+                                    device.hostname, device.address
+                                );
+                                if chromecast_seen.insert((
+                                    device.hostname.clone(),
+                                    device.address.clone(),
+                                )) {
+                                    chromecast_devices.push(device);
+                                }
+                            }
+                        }
+                        Err(e) => eprintln!("Chromecast unicast sweep failed: {}", e),
+                    }
+                }
+
+                // Persist discovered Chromecasts into mm_hardware_device so
+                // the Cast button and the Chromecast page see them without a
+                // manual add. Saves are idempotent (duplicate name+IP rows
+                // are skipped); the saved name is the device's mDNS friendly
+                // name (TXT `fn=`), which is what a user would type into the
+                // manual-add form, so both paths dedupe against each other.
+                for device in &chromecast_devices {
+                    let ip = device
+                        .address
+                        .split_once(':')
+                        .map_or(device.address.as_str(), |(host, _)| host);
+                    match mk_lib_database::mk_lib_database_hardware_device::
+                        mk_lib_database_hardware_device_chromecast_add(
+                            &db_pool_rw,
+                            device.name.clone(),
+                            ip.to_string(),
+                        )
+                        .await
+                    {
+                        Ok(true) => println!(
+                            "Chromecast saved to mm_hardware_device: {} ({})",
+                            device.name, ip
+                        ),
+                        Ok(false) => {
+                            println!("Chromecast already saved: {} ({})", device.name, ip)
+                        }
+                        Err(e) => eprintln!("Chromecast save failed: {}", e),
+                    }
+                }
+
+                media_devices.push(json!({ "Chromecast": chromecast_devices }));
 
                 // crestron device discover
                 // mk_lib_hardware_crestron has no discovery function yet (the
@@ -145,6 +227,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // dlna renders discover (UPnP)
                 // NOTE: the published mk_lib_network function discards the
                 // discovered renders; it only performs the discovery pass.
+                println!("Scanning for DLNA renders (UPnP)...");
                 if let Err(e) =
                     mk_lib_network::mk_lib_network_dlna::mk_lib_network_dlna_discover().await
                 {
@@ -152,6 +235,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
 
                 // hdhomerun tuner discovery (SSDP)
+                println!("Scanning for HDHomeRun tuners (SSDP)...");
                 let hdhomerun =
                     mk_lib_hardware::mk_lib_hardware_hdhomerun::mk_lib_hardware_hdhomerun_discover(
                     )
@@ -169,13 +253,54 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // requested CIDR with unicast probes instead; unlike the
                 // SSDP scanners there is no best-effort local fallback, so
                 // a missing/invalid CIDR just fails this scan.
-                match onvif_scan::discover_onvif_cameras(subnet).await {
+                println!("Scanning for ONVIF cameras (WS-Discovery)...");
+                // The error is mapped to a String before the match so the
+                // non-Send Box<dyn Error> isn't held across the save awaits
+                // inside the arm (this future must stay Send for tokio::spawn).
+                let onvif_discover = onvif_scan::discover_onvif_cameras(subnet)
+                    .await
+                    .map_err(|e| e.to_string());
+                match onvif_discover {
                     Ok(devices) => {
                         if devices.is_empty() {
                             eprintln!("Onvif: no devices discovered in {subnet}");
                         }
                         for device in &devices {
                             println!("Onvif discovered: {:?} {:?}", device.name, device.urls);
+                        }
+                        // Persist discovered cameras into mm_hardware_device.
+                        // StreamURL stays empty — the CCTV grid shows "No
+                        // stream configured" until the browser-playable feed
+                        // is filled in via the ONVIF page's manual add. The
+                        // IP comes from the first advertised URL (the
+                        // WS-Discovery address reference can be a UUID).
+                        for device in &devices {
+                            let Some(ip) = device.urls.first().and_then(|url| url.host_str())
+                            else {
+                                continue;
+                            };
+                            let name = device
+                                .name
+                                .clone()
+                                .or_else(|| device.hardware.clone())
+                                .unwrap_or_default();
+                            let model = device.hardware.clone().unwrap_or_default();
+                            match mk_lib_database::mk_lib_database_hardware_device::
+                                mk_lib_database_hardware_device_onvif_add(
+                                    &db_pool_rw,
+                                    name.clone(),
+                                    model,
+                                    ip.to_string(),
+                                    String::new(),
+                                )
+                                .await
+                            {
+                                Ok(true) => {
+                                    println!("Onvif saved to mm_hardware_device: {name} ({ip})")
+                                }
+                                Ok(false) => println!("Onvif already saved: {name} ({ip})"),
+                                Err(e) => eprintln!("Onvif save failed: {e}"),
+                            }
                         }
                         let onvif_devices: Vec<Value> = devices
                             .iter()
@@ -196,6 +321,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 
                 // phillips hue hub discover (cloud N-UPnP via
                 // discovery.meethue.com — not subnet-targetable)
+                println!("Scanning for Philips Hue bridges (cloud)...");
                 match mk_lib_hardware::mk_lib_hardware_phue::mk_hardware_phue_bridge_discover()
                     .await
                 {
@@ -209,6 +335,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 }
 
                 // roku discover (SSDP)
+                println!("Scanning for Roku devices (SSDP)...");
                 match mk_lib_hardware::mk_lib_hardware_roku::mk_lib_hardware_roku_discover().await {
                     Ok(rokus) => {
                         let rokus = rokus
@@ -226,8 +353,10 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // sonos discover (the Python "soco" scan is the same
                 // platform); the library function logs the discovered IPs
                 // internally and returns no results.
+                println!("Scanning for Sonos devices...");
                 mk_lib_hardware::mk_lib_hardware_sonos::mk_lib_hardware_sonos_discover().await;
 
+                println!("Hardware scan done");
                 println!(
                     "Hardware scan complete (subnet {}): {}",
                     subnet,

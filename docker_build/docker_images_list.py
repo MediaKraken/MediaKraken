@@ -64,6 +64,9 @@ DOCKER_IMAGES = {
     # get list of iradio stations
     'mkiradio': ('mkiradio', 'core'),
 
+    # get/import ir codes from irdb
+    'mkircodes': ('mkircodes', 'core'),
+
     # scan media directories for new media - run and exit
     'mkmediascanner': ('mkmediascanner', 'core'),
 

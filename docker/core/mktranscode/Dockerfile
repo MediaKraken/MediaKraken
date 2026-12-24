@@ -195,7 +195,7 @@ RUN buildDeps="aom-dev \
 
     # nvenc headers for ffmpeg
     RUN echo "Begin: nvenc" && \    
-      git clone --depth 1 https://git.videolan.org/git/ffmpeg/nv-codec-headers.git && \
+      git clone --depth 1 https://github.com/FFmpeg/nv-codec-headers.git && \
       cd nv-codec-headers && \
       make PREFIX=/usr install
 

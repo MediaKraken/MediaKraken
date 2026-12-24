@@ -1,6 +1,74 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
+/// One local episode file of a show with the current user's status slots.
+///
+/// Season/episode numbers are not stored on the media row — the caller
+/// parses them from `mm_media_path` (parse_torrent_title, the same parser
+/// the admin unmatched-media report uses). The status slots come from the
+/// media json's per-user `UserStats` document: `watched` (boolean) and
+/// `Rating` (string, e.g. "good"/"bad"), the same slots
+/// `mk_lib_database_media_rating_update` writes and
+/// `mk_lib_database_metadata_tv_watched_progress` counts.
+#[derive(Debug, FromRow, Deserialize, Serialize)]
+pub struct DBMediaTVEpisodeRow {
+    pub mm_media_guid: uuid::Uuid,
+    pub mm_media_path: String,
+    pub watched: bool,
+    pub rating: Option<String>,
+}
+
+/// Every local episode file of one show (class `TV_EPISODE`, linked
+/// through `mm_media_metadata_guid`) with the user's watched/rating slots.
+pub async fn mk_lib_database_media_tv_episodes_by_show(
+    sqlx_pool: &sqlx::PgPool,
+    show_guid: uuid::Uuid,
+    user_id: i64,
+) -> Result<Vec<DBMediaTVEpisodeRow>, sqlx::Error> {
+    sqlx::query_as(
+        r#"select mm_media_guid,
+                  coalesce(mm_media_path, '') as mm_media_path,
+                  coalesce(((mm_media_json->'UserStats'->($2::text))->>'watched')::boolean, false) as watched,
+                  mm_media_json->'UserStats'->($2::text)->>'Rating' as rating
+           from mm_media
+           where mm_media_metadata_guid = $1
+             and mm_media_class_enum = $3
+           order by mm_media_path"#,
+    )
+    .bind(show_guid)
+    .bind(user_id.to_string())
+    .bind(mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::TV_EPISODE as i32)
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// The subset of `media_guids` that are episode files of `show_guid` —
+/// the validation step before a bulk status write, so a client-supplied
+/// guid list can only ever touch this show's episodes (never a movie or
+/// another show's files).
+pub async fn mk_lib_database_media_tv_episode_guids_for_show(
+    sqlx_pool: &sqlx::PgPool,
+    show_guid: uuid::Uuid,
+    media_guids: &[uuid::Uuid],
+) -> Result<Vec<uuid::Uuid>, sqlx::Error> {
+    if media_guids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows: Vec<(uuid::Uuid,)> = sqlx::query_as(
+        r#"select mm_media_guid
+           from mm_media
+           where mm_media_guid = any($1)
+             and mm_media_metadata_guid = $2
+             and mm_media_class_enum = $3"#,
+    )
+    .bind(media_guids)
+    .bind(show_guid)
+    .bind(mk_lib_common::mk_lib_common_enum_media_type::DLMediaType::TV_EPISODE as i32)
+    .fetch_all(sqlx_pool)
+    .await?;
+    Ok(rows.into_iter().map(|(guid,)| guid).collect())
+}
+
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBMediaTVShowList {
     pub mm_metadata_tvshow_guid: uuid::Uuid,

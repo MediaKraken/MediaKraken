@@ -21,7 +21,7 @@ struct TemplateError403Context {
 #[derive(Template)]
 #[template(path = "bss_admin/bss_admin_hardware.html")]
 struct AdminHardwareTemplate<'a> {
-    template_data: &'a Vec<mk_lib_database::mk_lib_database_hardware_device::DBDeviceList>,
+    template_data: &'a Vec<mk_lib_database::mk_lib_database_hardware_device::DBHardwareDevice>,
     #[allow(dead_code)]
     template_data_exists: &'a bool,
     page_title: Option<String>,
@@ -49,12 +49,17 @@ pub async fn admin_hardware(
         let reply_html = template.render().unwrap();
         (StatusCode::FORBIDDEN, Html(reply_html).into_response())
     } else {
+        // Every saved device row from mm_hardware_device (Chromecast, Onvif,
+        // anything the scanner or the user pages have persisted), projected
+        // from mm_device_json.
         let hardware_list =
-            mk_lib_database::mk_lib_database_hardware_device::mk_lib_database_hardware_device_read(
-                &state.sqlx_pool_ro,
-            )
-            .await
-            .unwrap();
+            mk_lib_database::mk_lib_database_hardware_device::
+                mk_lib_database_hardware_device_list_all(&state.sqlx_pool_ro)
+                .await
+                .unwrap_or_else(|error| {
+                    eprintln!("Hardware device list read failed: {error}");
+                    Vec::new()
+                });
         let mut hardware_data: bool = false;
         if !hardware_list.is_empty() {
             hardware_data = true;
@@ -139,6 +144,38 @@ pub async fn admin_hardware_scan(
             .into_response();
     }
     Redirect::to("/admin/hardware").into_response()
+}
+
+/// Remove a device row from mm_hardware_device by guid (the admin hardware
+/// page's per-row delete). POST, not GET: the same-origin CSRF middleware
+/// only inspects state-changing methods.
+pub async fn admin_hardware_device_delete(
+    State(state): State<AppState>,
+    method: Method,
+    auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    axum::extract::Path(guid): axum::extract::Path<uuid::Uuid>,
+) -> impl IntoResponse {
+    let current_user = auth.current_user.clone().unwrap_or_default();
+    if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
+        [Method::POST],
+        false,
+    )
+    .requires(Rights::any([Rights::permission("Admin::View")]))
+    .validate(&current_user, &method, None)
+    .await
+    {
+        StatusCode::UNAUTHORIZED.into_response()
+    } else {
+        match mk_lib_database::mk_lib_database_hardware_device::
+            mk_lib_database_hardware_device_delete_by_guid(&state.sqlx_pool_rw, guid).await
+        {
+            Ok(()) => StatusCode::OK.into_response(),
+            Err(error) => {
+                tracing::error!(%error, "hardware device delete failed");
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        }
+    }
 }
 
 /*

@@ -158,6 +158,79 @@ pub async fn metadata_search(
         metadata_uuid = metadata_music::metadata_music_lookup(sqlx_pool, &download_data).await?;
         if metadata_uuid == uuid::Uuid::nil() {
             lookup_halt = true;
+        } else if metadata_uuid != download_data.mm_download_new_uuid {
+            // The lookup created (or found) the metadata record: link the
+            // media row at it and drop the queue row in one transaction.
+            mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_update_metadata_guid(
+                sqlx_pool,
+                download_data.mm_download_new_uuid,
+                metadata_uuid,
+                &download_data.mm_download_guid,
+            )
+            .await?;
+            metadata_debug_log(json!({
+                "Type": "MediaLinked",
+                "Module": std::module_path!(),
+                "Stage": "Search",
+                "Provider": provider_name,
+                "DL Guid": download_data.mm_download_guid,
+                "MediaGuid": download_data.mm_download_new_uuid,
+                "MetadataGuid": metadata_uuid,
+            }))
+            .await;
+        }
+    } else if (provider_name == "Z" || provider_name == "themoviedb")
+        && matches!(
+            download_data.mm_download_que_type,
+            mk_lib_common_enum_media_type::DLMediaType::MUSIC
+                | mk_lib_common_enum_media_type::DLMediaType::MUSIC_SONG
+                | mk_lib_common_enum_media_type::DLMediaType::MUSIC_ALBUM
+        )
+    {
+        // Music rows carry their metadata in ID3 tags, so they match
+        // against the imported MusicBrainz schema (local SQL, no API and
+        // no filename guessing) instead of falling through to the
+        // guessit/TMDB flow below. The lookup creates (or finds) the
+        // metadata record; a match links the media row and removes the
+        // queue row, a miss dead-letters the row so it stops being
+        // re-polled every cycle.
+        metadata_uuid = metadata_music::metadata_music_lookup(sqlx_pool, &download_data).await?;
+        matched_local_db = metadata_uuid != uuid::Uuid::nil()
+            && metadata_uuid != download_data.mm_download_new_uuid;
+        if matched_local_db {
+            mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_update_metadata_guid(
+                sqlx_pool,
+                download_data.mm_download_new_uuid,
+                metadata_uuid,
+                &download_data.mm_download_guid,
+            )
+            .await?;
+            metadata_debug_log(json!({
+                "Type": "MediaLinked",
+                "Module": std::module_path!(),
+                "Stage": "Search",
+                "Provider": provider_name,
+                "DL Guid": download_data.mm_download_guid,
+                "MediaGuid": download_data.mm_download_new_uuid,
+                "MetadataGuid": metadata_uuid,
+            }))
+            .await;
+        } else {
+            mk_lib_database::database_metadata::mk_lib_database_metadata_download_queue::mk_lib_database_metadata_download_queue_update_provider(
+                sqlx_pool,
+                "ZZ".to_string(),
+                download_data.mm_download_guid,
+            )
+            .await?;
+            metadata_debug_log(json!({
+                "Type": "DeadLetter",
+                "Module": std::module_path!(),
+                "Stage": "Search",
+                "Provider": provider_name,
+                "DL Guid": download_data.mm_download_guid,
+                "QueType": download_data.mm_download_que_type,
+            }))
+            .await;
         }
     } else if provider_name == "omdb"
         || provider_name == "openlibrary"

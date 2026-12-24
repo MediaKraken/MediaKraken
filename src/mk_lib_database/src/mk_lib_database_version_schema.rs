@@ -2037,6 +2037,92 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 101).await?;
     }
 
+    if version_no < 102 {
+        // TV show local lookup normalization, mirroring version 99 for
+        // movies: the mkmetadata TV name/year match folds "The Matrix"-
+        // style differences away the same way via
+        // mediakraken.mm_title_normalize, on STORED generated columns
+        // with btree indexes so the lookup stays an index scan. The alt
+        // column covers foreign shows filed under their original name
+        // (the TV counterpart of the movie original_title column). The
+        // column adds rewrite the table once each, same as version 99.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_metadata_tvshow
+                   ADD COLUMN IF NOT EXISTS mm_metadata_tvshow_name_normalized_gen text
+                   GENERATED ALWAYS AS (
+                       mediakraken.mm_title_normalize(mm_metadata_tvshow_name)
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_metadata_tvshow
+                   ADD COLUMN IF NOT EXISTS mm_metadata_tvshow_name_alt_normalized_gen text
+                   GENERATED ALWAYS AS (
+                       mediakraken.mm_title_normalize(mm_metadata_tvshow_name_alt)
+                   ) STORED;"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_tvshow_name_normalized_gen_ndx
+                   ON mediakraken.mm_metadata_tvshow (mm_metadata_tvshow_name_normalized_gen);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE INDEX IF NOT EXISTS mm_metadata_tvshow_name_alt_normalized_gen_ndx
+                   ON mediakraken.mm_metadata_tvshow (mm_metadata_tvshow_name_alt_normalized_gen);"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 102).await?;
+    }
+
+    if version_no < 103 {
+        // Infrared remote control codes imported by mkircodes from the irdb
+        // master branch (https://github.com/probonopd/irdb): one row per
+        // function entry in the repo's
+        // codes/<manufacturer>/<devicetype>/<device>,<subdevice>.csv files.
+        // The unique index is the table's grain: crowd-sourced files repeat
+        // rows and reuse one function number for several function names
+        // (e.g. the Bose files), so only the full tuple is unique. mkircodes
+        // replaces the whole table on every import, so the index never sees
+        // an upsert conflict; it just keeps duplicates out.
+        let mut transaction = sqlx_pool.begin().await?;
+        sqlx::query(
+            r#"CREATE TABLE IF NOT EXISTS mediakraken.mk_ir_codes (
+                mk_ir_code_guid uuid NOT NULL,
+                mk_ir_code_manufacturer text NOT NULL,
+                mk_ir_code_devicetype text NOT NULL,
+                mk_ir_code_protocol text NOT NULL,
+                mk_ir_code_device integer NOT NULL,
+                mk_ir_code_subdevice integer NOT NULL,
+                mk_ir_code_function_name text NOT NULL,
+                mk_ir_code_function integer NOT NULL
+            );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        sqlx::query(
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mk_ir_codes_key_ndx ON mediakraken.mk_ir_codes (
+                mk_ir_code_manufacturer,
+                mk_ir_code_devicetype,
+                mk_ir_code_protocol,
+                mk_ir_code_device,
+                mk_ir_code_subdevice,
+                mk_ir_code_function_name,
+                mk_ir_code_function
+            );"#,
+        )
+        .execute(&mut *transaction)
+        .await?;
+        transaction.commit().await?;
+        mk_lib_database_version_update(sqlx_pool, 103).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

@@ -11,19 +11,35 @@
         "poster": "/path/or/url/to/art",
         "backdrop": "/path/or/url/to/backdrop"
       }
-      "mm_metadata_seasons": [
-        { "name": "Season 1", "poster": "/path/or/url" }
-      ]
-    template_data_media_seasons_exists: &bool
+    template_episodes_json: &str
+      JSON array of the show's local episode files with the current user's
+      status slots, pre-escaped for embedding in the Alpine state:
+      [{ "guid": "...", "file_name": "...", "label": "S01E02",
+         "season": 1|null, "episode": 2|null,
+         "watched": bool, "good": bool, "bad": bool }]
+    template_show_status: &serde_json::Value
+      The user's show-level status document (favorite/watched/good/bad/
+      trash booleans); the header toggles persist the whole document to
+      /user/user_metadata_tv_status.
+    template_metadata_guid: uuid::Uuid
     page_title: Option<String>
 
-  The handler currently passes an empty value with exists=false — the page
-  renders a clean empty state until real data is wired up.
+  Episode status writes go to /user/user_metadata_tv_episode_status/{guid}
+  with {guids, status}; one guid is a per-episode toggle, the full season/
+  series guid lists are the bulk buttons.
 #}
 
 {% block content %}
 <section class="max-w-6xl mx-auto px-4 py-6 sm:px-6"
-    x-data="metaTVDetailPage({ guid: '{{ template_metadata_guid }}' })">
+    x-data="metaTVDetailPage({
+        guid: '{{ template_metadata_guid }}',
+        favorite: {{ template_show_status["favorite"] }},
+        watched: {{ template_show_status["watched"] }},
+        good: {{ template_show_status["good"] }},
+        bad: {{ template_show_status["bad"] }},
+        trash: {{ template_show_status["trash"] }},
+        episodes: {{ template_episodes_json|safe }}
+    })">
 
     <!-- Backdrop (page background) when the TV show has one -->
     {% if let Some(backdrop) = template_data["mm_metadata_json"]["backdrop"].as_str() %}
@@ -93,6 +109,21 @@
                         :class="favorite ? 'text-red-500' : 'text-zinc-400 hover:text-red-400'">
                         {% include "icons/heart.svg" %}
                     </button>
+                    <button @click="toggle('watched')" aria-label="Toggle watched"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="watched ? 'text-green-500' : 'text-zinc-400 hover:text-green-400'">
+                        {% include "icons/check.svg" %}
+                    </button>
+                    <button @click="toggle('good')" aria-label="Toggle thumbs up"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="good ? 'text-blue-500' : 'text-zinc-400 hover:text-blue-400'">
+                        {% include "icons/thumb_up.svg" %}
+                    </button>
+                    <button @click="toggle('bad')" aria-label="Toggle thumbs down"
+                        class="rounded-md p-1 transition-transform active:scale-110"
+                        :class="bad ? 'text-yellow-500' : 'text-zinc-400 hover:text-yellow-400'">
+                        {% include "icons/thumb_down.svg" %}
+                    </button>
                     <button @click="toggle('trash')" aria-label="Toggle trash"
                         class="rounded-md p-1 transition-transform active:scale-110"
                         :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
@@ -119,55 +150,80 @@
         </div>
     </div>
 
-    <!-- SEASONS -->
-    <div class="mt-10">
-        <h2 class="mb-3 text-xl font-semibold text-zinc-900 dark:text-zinc-100">
-            Seasons
-        </h2>
-
-        {% if template_data_media_seasons_exists %}
-        {% if let Some(seasons) = template_data["mm_metadata_seasons"].as_array() %}
-        <div class="grid gap-4 grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {% for season in seasons %}
-            <div
-                class="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
-                <div class="aspect-video overflow-hidden bg-zinc-200 dark:bg-zinc-800">
-                    {% if let Some(season_poster) = season["poster"].as_str() %}
-                    <img src="{{ season_poster }}" alt="Season artwork"
-                        class="h-full w-full object-cover" loading="lazy" decoding="async">
-                    {% else %}
-                    <img src="/static/image/television.png?v=1" alt="Season artwork placeholder"
-                        class="h-full w-full object-contain p-4" loading="lazy" decoding="async">
-                    {% endif %}
-                </div>
-                <div class="p-3">
-                    {% if let Some(season_name) = season["name"].as_str() %}
-                    <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                        {{ season_name }}
-                    </p>
-                    {% else %}
-                    <p class="text-sm font-semibold italic text-zinc-500 dark:text-zinc-400">
-                        Season
-                    </p>
-                    {% endif %}
-                </div>
+    <!-- EPISODES -->
+    <div class="mt-10" x-show="episodes.length > 0">
+        <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 class="text-xl font-semibold text-zinc-900 dark:text-zinc-100">
+                Episodes
+            </h2>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="text-sm text-zinc-500 dark:text-zinc-400"
+                    x-text="seriesWatched() + ' of ' + episodes.length + ' watched'"></span>
+                <button @click="markScope(null, 'watched')" aria-label="Mark all episodes watched"
+                    class="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                    Mark all watched
+                </button>
+                <button @click="markScope(null, 'unwatched')" aria-label="Mark all episodes unwatched"
+                    class="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                    Mark all unwatched
+                </button>
             </div>
-            {% endfor %}
         </div>
-        {% else %}
+
+        <template x-for="group in seasonGroups()" :key="group.season === null ? 'unsorted' : group.season">
+            <div class="mb-6 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 p-3 dark:border-zinc-800">
+                    <div>
+                        <p class="text-sm font-semibold text-zinc-900 dark:text-zinc-100" x-text="group.name"></p>
+                        <p class="text-xs text-zinc-500 dark:text-zinc-400"
+                            x-text="seasonWatched(group) + ' of ' + group.episodes.length + ' watched'"></p>
+                    </div>
+                    <div class="flex items-center gap-2">
+                        <button @click="markScope(group.season, 'watched')" aria-label="Mark season watched"
+                            class="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                            Mark watched
+                        </button>
+                        <button @click="markScope(group.season, 'unwatched')" aria-label="Mark season unwatched"
+                            class="rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-medium text-zinc-700 shadow-sm transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800">
+                            Mark unwatched
+                        </button>
+                    </div>
+                </div>
+                <ul class="divide-y divide-zinc-200 dark:divide-zinc-800">
+                    <template x-for="episode in group.episodes" :key="episode.guid">
+                        <li class="flex items-center gap-3 p-2">
+                            <span class="w-16 shrink-0 font-mono text-xs text-zinc-500 dark:text-zinc-400"
+                                x-text="episode.label"></span>
+                            <span class="flex-1 truncate text-sm text-zinc-800 dark:text-zinc-200"
+                                x-text="episode.file_name" x-bind:title="episode.file_name"></span>
+                            <button @click="toggleEpisodeWatched(episode)" aria-label="Toggle episode watched"
+                                class="rounded-md p-1 transition-transform active:scale-110"
+                                :class="episode.watched ? 'text-green-500' : 'text-zinc-400 hover:text-green-400'">
+                                {% include "icons/check.svg" %}
+                            </button>
+                            <button @click="toggleEpisodeRating(episode, 'good')" aria-label="Toggle episode thumbs up"
+                                class="rounded-md p-1 transition-transform active:scale-110"
+                                :class="episode.good ? 'text-blue-500' : 'text-zinc-400 hover:text-blue-400'">
+                                {% include "icons/thumb_up.svg" %}
+                            </button>
+                            <button @click="toggleEpisodeRating(episode, 'bad')" aria-label="Toggle episode thumbs down"
+                                class="rounded-md p-1 transition-transform active:scale-110"
+                                :class="episode.bad ? 'text-yellow-500' : 'text-zinc-400 hover:text-yellow-400'">
+                                {% include "icons/thumb_down.svg" %}
+                            </button>
+                        </li>
+                    </template>
+                </ul>
+            </div>
+        </template>
+    </div>
+
+    <div class="mt-10" x-show="episodes.length === 0">
         <div
             class="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-500 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
             {% include "icons/tv.svg" %}
-            Season artwork will appear here once seasons are linked to the media library.
+            No episode files are linked to this show yet.
         </div>
-        {% endif %}
-        {% else %}
-        <div
-            class="flex items-center gap-3 rounded-xl border border-zinc-200 bg-white p-6 text-sm text-zinc-500 shadow-sm dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400">
-            {% include "icons/tv.svg" %}
-            No season information has been found yet.
-        </div>
-        {% endif %}
     </div>
 
 </section>
@@ -176,14 +232,152 @@
     function metaTVDetailPage(initial) {
         return {
             ...initial,
-            favorite: false,
-            trash: false,
+            // Set while a debounced show-level status save is owed; the
+            // pagehide flush below sends it so navigating away right after
+            // a toggle does not drop the change.
+            savePending: false,
             // Whether an "invalid metadata match" report has been sent;
             // the alert button disables itself once reported.
             invalidMatchSent: false,
 
+            // ---- show-level status (mm_metadata_user_status document) ----
+
             toggle(stateName) {
                 this[stateName] = !this[stateName]
+                this.savePending = true
+                this.save()
+            },
+
+            // Persist the whole flag document. keepalive lets the request
+            // survive page navigation (the pagehide flush relies on it),
+            // and a failed save reloads so the server-rendered state stays
+            // the single source of truth — the optimistic flip must never
+            // silently diverge from the database.
+            flushSave() {
+                this.savePending = false
+                fetch('/user/user_metadata_tv_status', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    keepalive: true,
+                    body: JSON.stringify({
+                        guid: this.guid,
+                        favorite: this.favorite,
+                        watched: this.watched,
+                        good: this.good,
+                        bad: this.bad,
+                        trash: this.trash
+                    })
+                })
+                    .then((response) => {
+                        if (!response.ok) throw new Error('status save failed')
+                    })
+                    .catch(() => {
+                        window.alert('Unable to save the status change.')
+                        window.location.reload()
+                    })
+            },
+
+            save: Alpine.debounce(function () {
+                this.flushSave()
+            }, 400),
+
+            init() {
+                window.addEventListener('pagehide', () => {
+                    if (this.savePending) this.flushSave()
+                })
+            },
+
+            // ---- episode status (per-file UserStats slots) ----
+
+            // Episodes grouped by parsed season number; unparsed files
+            // collect into a trailing "Unsorted" group.
+            seasonGroups() {
+                const groups = new Map()
+                for (const episode of this.episodes) {
+                    const key = episode.season === null ? 'unsorted' : episode.season
+                    if (!groups.has(key)) {
+                        groups.set(key, {
+                            season: episode.season,
+                            name: episode.season === null ? 'Unsorted' : 'Season ' + episode.season,
+                            episodes: [],
+                        })
+                    }
+                    groups.get(key).episodes.push(episode)
+                }
+                return [...groups.values()].sort((left, right) => {
+                    if (left.season === null) return 1
+                    if (right.season === null) return -1
+                    return left.season - right.season
+                })
+            },
+
+            seasonWatched(group) {
+                return group.episodes.filter((episode) => episode.watched).length
+            },
+
+            seriesWatched() {
+                return this.episodes.filter((episode) => episode.watched).length
+            },
+
+            // One write endpoint for single toggles and bulk scopes: the
+            // guid list is validated against the show server-side. A
+            // failed save reloads so the server-rendered state stays the
+            // single source of truth.
+            async postEpisodeStatus(guids, status) {
+                try {
+                    const response = await fetch('/user/user_metadata_tv_episode_status/' + this.guid, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ guids: guids, status: status }),
+                    })
+                    if (!response.ok) throw new Error('episode status save failed')
+                } catch (_error) {
+                    window.alert('Unable to save the status change.')
+                    window.location.reload()
+                }
+            },
+
+            // Optimistically apply a status action to one episode row so
+            // the icons flip immediately.
+            applyEpisodeStatus(episode, status) {
+                if (status === 'watched' || status === 'unwatched') {
+                    episode.watched = status === 'watched'
+                } else if (status === 'good' || status === 'bad') {
+                    episode.good = status === 'good'
+                    episode.bad = status === 'bad'
+                } else if (status === 'clear') {
+                    episode.good = false
+                    episode.bad = false
+                }
+            },
+
+            toggleEpisodeWatched(episode) {
+                const status = episode.watched ? 'unwatched' : 'watched'
+                this.applyEpisodeStatus(episode, status)
+                this.postEpisodeStatus([episode.guid], status)
+            },
+
+            // good/bad share the single Rating slot: clicking the active
+            // one clears the rating.
+            toggleEpisodeRating(episode, which) {
+                const active = (which === 'good' && episode.good) || (which === 'bad' && episode.bad)
+                const status = active ? 'clear' : which
+                this.applyEpisodeStatus(episode, status)
+                this.postEpisodeStatus([episode.guid], status)
+            },
+
+            // Bulk write for one season (season === null means the whole
+            // series): every episode of the scope gets the status action,
+            // optimistically, in one request.
+            markScope(season, status) {
+                const inScope = (episode) =>
+                    season === null ? true : episode.season === season
+                const guids = this.episodes.filter(inScope).map((episode) => episode.guid)
+                if (guids.length === 0) return
+                for (const episode of this.episodes) {
+                    if (inScope(episode)) this.applyEpisodeStatus(episode, status)
+                }
+                this.postEpisodeStatus(guids, status)
             },
 
             // One-shot "invalid metadata match" report to the admin feed;
