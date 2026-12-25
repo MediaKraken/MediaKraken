@@ -101,7 +101,7 @@ fn sanitize_local_save_path(raw: &str) -> Result<PathBuf, TaskError> {
     Ok(path)
 }
 
-async fn process_message(json_message: Value) -> Result<(), TaskError> {
+async fn process_message(json_message: Value, sqlx_pool: &sqlx::PgPool) -> Result<(), TaskError> {
     let message_type = json_message["Type"]
         .as_str()
         .ok_or("message missing Type")?;
@@ -134,7 +134,7 @@ async fn process_message(json_message: Value) -> Result<(), TaskError> {
                 return Err("Youtube message contains an invalid URL".to_string());
             }
 
-            let mut yt_dlp_command = Command::new("/yt-dlp");
+            let mut yt_dlp_command = Command::new("yt-dlp");
             yt_dlp_command.arg("--no-progress");
 
             if let Some(raw) = json_message["Local Save Path"].as_str() {
@@ -153,6 +153,29 @@ async fn process_message(json_message: Value) -> Result<(), TaskError> {
                 let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
                 return Err(format!("youtube download failed: {stderr}"));
             }
+
+            // Record the URL in mm_downloaded so playlist runs skip it.
+            mk_lib_database::database_metadata::mk_lib_database_metadata_download_url::mk_lib_database_metadata_download_url_insert(
+                sqlx_pool,
+                url.to_string(),
+            )
+            .await
+            .map_err(|e| format!("mm_downloaded insert failed: {e}"))?;
+        }
+        "YoutubePlaylist" => {
+            let url = json_message["URL"]
+                .as_str()
+                .ok_or("YoutubePlaylist message missing URL")?;
+            if !url.validate_url() {
+                return Err("YoutubePlaylist message contains an invalid URL".to_string());
+            }
+
+            let local_save_path = match json_message["Local Save Path"].as_str() {
+                Some(raw) => Some(sanitize_local_save_path(raw)?),
+                None => None,
+            };
+
+            process_youtube_playlist(url, local_save_path.as_deref(), sqlx_pool).await?;
         }
         "Subtitle" => {
             let data = json_message["Data"]
@@ -427,6 +450,95 @@ fn dosage_download_all_strips(output_root: &str) -> Result<(), TaskError> {
     Ok(())
 }
 
+/// Enumerate every video in a YouTube playlist and download the ones not
+/// already recorded in mm_downloaded. Each successful download is inserted
+/// into mm_downloaded so later playlist runs skip it.
+async fn process_youtube_playlist(
+    playlist_url: &str,
+    local_save_path: Option<&Path>,
+    sqlx_pool: &sqlx::PgPool,
+) -> Result<(), TaskError> {
+    let output = Command::new("yt-dlp")
+        .args(["--flat-playlist", "--no-progress", "--print", "webpage_url"])
+        .arg(playlist_url)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()
+        .map_err(|e| format!("youtube playlist enumeration command failed: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        return Err(format!("youtube playlist enumeration failed: {stderr}"));
+    }
+
+    let video_urls = youtube_playlist_parse_video_urls(&String::from_utf8_lossy(&output.stdout));
+    if video_urls.is_empty() {
+        return Err(format!(
+            "youtube playlist contained no videos: {playlist_url}"
+        ));
+    }
+
+    let mut failed_downloads = 0_usize;
+    for video_url in video_urls {
+        let already_downloaded = mk_lib_database::database_metadata::mk_lib_database_metadata_download_url::mk_lib_database_metadata_download_url_exists(
+            sqlx_pool,
+            video_url.clone(),
+        )
+        .await
+        .map_err(|e| format!("mm_downloaded lookup failed for {video_url}: {e}"))?;
+
+        if already_downloaded {
+            eprintln!("youtube playlist: skipping already downloaded video {video_url}");
+            continue;
+        }
+
+        let mut yt_dlp_command = Command::new("yt-dlp");
+        yt_dlp_command.arg("--no-progress");
+
+        if let Some(local_save_path) = local_save_path {
+            yt_dlp_command.args(["-o", &local_save_path.to_string_lossy()]);
+        }
+
+        let output = yt_dlp_command
+            .arg(&video_url)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .output()
+            .map_err(|e| format!("youtube download command failed: {e}"))?;
+
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            eprintln!("youtube playlist: download failed for {video_url}: {stderr}");
+            failed_downloads += 1;
+            continue;
+        }
+
+        mk_lib_database::database_metadata::mk_lib_database_metadata_download_url::mk_lib_database_metadata_download_url_insert(
+            sqlx_pool,
+            video_url,
+        )
+        .await
+        .map_err(|e| format!("mm_downloaded insert failed: {e}"))?;
+    }
+
+    if failed_downloads > 0 {
+        return Err(format!(
+            "youtube playlist finished with {failed_downloads} failed video(s)"
+        ));
+    }
+
+    Ok(())
+}
+
+fn youtube_playlist_parse_video_urls(enumeration_output: &str) -> Vec<String> {
+    enumeration_output
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 async fn hdtrailers_collect_best_links() -> Result<Vec<String>, TaskError> {
     let homepage_html = mk_lib_network::mk_lib_network::mk_data_from_url(
         "https://www.hd-trailers.net/".to_string(),
@@ -655,7 +767,7 @@ fn libretro_latest_stable_version(index_html: &str) -> Option<String> {
 
 #[tokio::main]
 async fn main() -> Result<(), AppError> {
-    let (_sqlx_pool_rw, sqlx_pool_ro) =
+    let (sqlx_pool_rw, sqlx_pool_ro) =
         mk_lib_database::mk_lib_database::mk_lib_database_open_pool(10, 120)
             .await
             .map_err(|e| format!("failed to open database pool: {e}"))?;
@@ -684,6 +796,9 @@ async fn main() -> Result<(), AppError> {
     let consumer_task = tokio::spawn({
         let worker_limit = Arc::clone(&worker_limit);
         let rabbit_channel = Arc::clone(&rabbit_channel);
+        // Message handling can write (mm_downloaded inserts), so it needs the
+        // read-write pool; sqlx_pool_ro is read-only at the transaction level.
+        let sqlx_pool = sqlx_pool_rw.clone();
 
         async move {
             while let Some(msg) = rabbit_consumer.recv().await {
@@ -710,6 +825,7 @@ async fn main() -> Result<(), AppError> {
 
                 let worker_limit = Arc::clone(&worker_limit);
                 let rabbit_channel = Arc::clone(&rabbit_channel);
+                let sqlx_pool = sqlx_pool.clone();
 
                 tokio::spawn(async move {
                     let permit = match worker_limit.acquire_owned().await {
@@ -720,7 +836,7 @@ async fn main() -> Result<(), AppError> {
                         }
                     };
 
-                    if let Err(error) = process_message(json_message).await {
+                    if let Err(error) = process_message(json_message, &sqlx_pool).await {
                         eprintln!("message processing failed: {error}");
                     }
 
@@ -1251,6 +1367,25 @@ mod tests {
             libretro_latest_stable_version(html),
             Some("1.0.0".to_string())
         );
+    }
+
+    #[test]
+    fn youtube_playlist_parse_video_urls_trims_and_filters() {
+        let output = "https://www.youtube.com/watch?v=abc123\n\n  https://www.youtube.com/watch?v=def456  \n";
+        let urls = youtube_playlist_parse_video_urls(output);
+        assert_eq!(
+            urls,
+            vec![
+                "https://www.youtube.com/watch?v=abc123".to_string(),
+                "https://www.youtube.com/watch?v=def456".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn youtube_playlist_parse_video_urls_empty_output() {
+        assert!(youtube_playlist_parse_video_urls("").is_empty());
+        assert!(youtube_playlist_parse_video_urls("\n \n").is_empty());
     }
 
     #[test]

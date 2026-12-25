@@ -1,3 +1,4 @@
+mod cast;
 mod chapter_images;
 mod hls;
 mod roku_bif;
@@ -16,45 +17,7 @@ use tokio::time::{interval, timeout};
 /// directories are swept.
 const HLS_REAP_INTERVAL: Duration = Duration::from_secs(30);
 
-const STREAM2CHROMECAST_PATH: &str = "/mediakraken/stream2chromecast/stream2chromecast.py";
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(60 * 60);
-
-async fn run_cast_command(device_name: &str, command_flag: &str, extra: Option<&str>) {
-    if device_name.is_empty() || device_name.starts_with('-') {
-        eprintln!("mktranscode: cast skipped, invalid device_name '{device_name}'");
-        return;
-    }
-    if let Some(extra_arg) = extra
-        && extra_arg.starts_with('-')
-    {
-        eprintln!("mktranscode: cast skipped, argument '{extra_arg}' looks like a flag");
-        return;
-    }
-
-    let mut process = Command::new("python3");
-    process.args([
-        STREAM2CHROMECAST_PATH,
-        "-devicename",
-        device_name,
-        command_flag,
-    ]);
-    if let Some(extra_arg) = extra {
-        process.arg(extra_arg);
-    }
-
-    match timeout(COMMAND_TIMEOUT, process.status()).await {
-        Ok(Ok(status)) if status.success() => {}
-        Ok(Ok(status)) => {
-            eprintln!("mktranscode: stream2chromecast exited with status {status}");
-        }
-        Ok(Err(error)) => {
-            eprintln!("mktranscode: failed to spawn stream2chromecast ({error})");
-        }
-        Err(_) => {
-            eprintln!("mktranscode: stream2chromecast timed out after {COMMAND_TIMEOUT:?}");
-        }
-    }
-}
 
 fn json_value_to_string(value: &Value) -> Option<String> {
     value
@@ -340,32 +303,59 @@ async fn main() -> Result<(), Box<dyn Error>> {
                         if json_message["Command"] == "Chapter Back"
                             || json_message["Command"] == "Chapter Forward"
                             || json_message["Command"] == "Fast Forward"
+                            || json_message["Command"] == "Rewind"
                         {
                             // unimplemented cast commands
-                        } else if json_message["Command"] == "Mute" {
-                            run_cast_command(device_name, "-mute", None).await;
-                        } else if json_message["Command"] == "Pause" {
-                            run_cast_command(device_name, "-pause", None).await;
                         } else if json_message["Command"] == "Play" {
+                            // HLS cast: the web app publishes the HlsStart
+                            // message (starting/reusing the session) followed
+                            // by this Cast message carrying the token-signed
+                            // master-playlist URL, so Play is a plain load
+                            // against the device's default media receiver.
+                            // File-path targets predate the HLS flow.
                             if let Some((command_flag, stream_target)) =
                                 cast_stream_argument(&json_message)
                             {
-                                run_cast_command(device_name, command_flag, Some(&stream_target))
-                                    .await;
+                                if command_flag == "-playurl" {
+                                    match cast::load_media_url(device_name, &stream_target).await {
+                                        Ok(()) => println!(
+                                            "mktranscode: cast load sent to {device_name}: {stream_target}"
+                                        ),
+                                        Err(error) => eprintln!(
+                                            "mktranscode: cast load failed for {device_name} ({error})"
+                                        ),
+                                    }
+                                } else {
+                                    eprintln!(
+                                        "mktranscode: cast file targets are no longer supported \
+                                         (HLS cast only): {stream_target}"
+                                    );
+                                }
                             }
-                        } else if json_message["Command"] == "Rewind" {
                         } else if json_message["Command"] == "Stop" {
-                            run_cast_command(device_name, "-stop", None).await;
-                        } else if json_message["Command"] == "Volume Down" {
-                            run_cast_command(device_name, "-voldown", None).await;
-                        } else if json_message["Command"] == "Volume Set" {
-                            if let Some(volume) = json_value_to_string(&json_message["Data"]) {
-                                run_cast_command(device_name, "-setvol", Some(&volume)).await;
-                            } else {
-                                eprintln!("mktranscode: Volume Set skipped, missing 'Data'");
+                            match cast::stop_media(device_name).await {
+                                Ok(()) => {
+                                    println!("mktranscode: cast stop sent to {device_name}")
+                                }
+                                Err(error) => eprintln!(
+                                    "mktranscode: cast stop failed for {device_name} ({error})"
+                                ),
                             }
-                        } else if json_message["Command"] == "Volume Up" {
-                            run_cast_command(device_name, "-volup", None).await;
+                        } else if matches!(
+                            json_message["Command"].as_str(),
+                            Some("Mute")
+                                | Some("Pause")
+                                | Some("Volume Down")
+                                | Some("Volume Set")
+                                | Some("Volume Up")
+                        ) {
+                            // Transport controls were stream2chromecast.py
+                            // features; the cast UI does not send them and
+                            // the device's own controls cover them.
+                            eprintln!(
+                                "mktranscode: cast command '{}' not implemented (HLS cast)",
+                                json_message["Command"].as_str().unwrap_or_default()
+                            );
                         }
                     } else if json_message["Subtype"] == "ChapterImage" {
                         // Generate one still per chapter. Storage is

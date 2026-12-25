@@ -38,11 +38,13 @@ ADD alpine-minirootfs-x86_64.tar.gz /
 # deps has full /usr/lib/x86_64-linux-gnu path.....hence copy to /
 COPY --from=cargo-build-mkdownload /mediakraken/deps/* /
 
-ADD https://github.com/yt-dlp/yt-dlp/releases/download/2026.03.17/yt-dlp_linux /yt-dlp
-RUN chmod a+rx /yt-dlp \
- && apk update && apk add --no-cache py3-pip libssl3 libcrypto3 ca-certificates \
+# yt-dlp comes from pip (not the glibc yt-dlp_linux release binary, which
+# can't exec on this musl-based image) so it runs alongside dosage/subliminal.
+# deno is yt-dlp's default JS runtime for YouTube's extraction challenges;
+# ffmpeg lets yt-dlp merge DASH video+audio streams instead of capping at 360p.
+RUN apk update && apk add --no-cache py3-pip libssl3 libcrypto3 ca-certificates deno ffmpeg \
  && rm -rf /var/cache/apk/* \
- && pip3 install --no-cache-dir dosage==3.2 cssselect==1.4.0 subliminal==2.6.0 --break-system-packages
+ && pip3 install --no-cache-dir yt-dlp==2026.03.17 dosage==3.2 cssselect==1.4.0 subliminal==2.6.0 --break-system-packages
  #&& pip3 install --no-cache-dir --trusted-host mksonatype -i http://mksonatype:8081/repository/pypi/simple dosage==3.0 cssselect==1.2.0 subliminal==2.2.1 --break-system-packages
 
 # Import from builder.

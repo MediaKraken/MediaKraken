@@ -282,7 +282,10 @@ fn valid_hls_segment_name(name: &str) -> bool {
 /// segment: `default`, `a<n>`, `s<n>`, or `a<n>s<m>`. The web app is the
 /// single source of this format for the URL; mktranscode keeps its own
 /// copy of it (`hls::selection_label`) and the two must stay in sync.
-fn hls_selection_label(audio: Option<i32>, sub: Option<i32>) -> String {
+/// pub(crate) so the cast handler can name the same session directory the
+/// HlsStart flow creates (the label must match mktranscode's
+/// `selection_label` for identical inputs).
+pub(crate) fn hls_selection_label(audio: Option<i32>, sub: Option<i32>) -> String {
     match (audio, sub) {
         (None, None) => "default".to_string(),
         (Some(audio), None) => format!("a{audio}"),
@@ -562,7 +565,10 @@ fn rewrite_playlist_uris(playlist: &str, token: &str) -> String {
 /// (`mm_media_ffprobe_json`) carries the probed container the playback
 /// routing decides on and the source dimensions the transcode pod plans
 /// from, so neither has to probe the source over the share again.
-async fn resolve_media_path(
+///
+/// pub(crate) so the cast handler publishes the same fully-resolved
+/// (share-headered) path the browser playback flow publishes.
+pub(crate) async fn resolve_media_path(
     state: &AppState,
     media_guid: uuid::Uuid,
 ) -> Result<(String, Option<serde_json::Value>), (StatusCode, Json<serde_json::Value>)> {
@@ -1244,6 +1250,12 @@ pub async fn user_playback_hls_segment(
     );
     headers.insert("content-length", HeaderValue::from(content_length));
     headers.insert("cache-control", HeaderValue::from_static("no-store"));
+    // The Chromecast's default media receiver is a web app hosted on
+    // https://www.gstatic.com: it fetches playlists and segments with CORS
+    // and discards any response without this header (the HTTP 200 arrives
+    // but the player never sees the body — loads fail silently). Apple's
+    // own HLS endpoints send `*` for the same reason.
+    headers.insert("access-control-allow-origin", HeaderValue::from_static("*"));
     response
 }
 

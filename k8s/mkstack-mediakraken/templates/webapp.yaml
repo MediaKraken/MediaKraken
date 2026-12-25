@@ -95,6 +95,14 @@ spec:
                 secretKeyRef:
                   name: secure-key
                   key: secure-key
+            # --- Chromecast cast playlist base URL. Chromecasts resolve
+            # --- hostnames through public DNS, which does not know the
+            # --- LAN-only mk.mediakraken.media, so the cast URL must name an
+            # --- address the device can route to directly: the web app's
+            # --- LoadBalancer. Unset falls back to the request Host header
+            # --- (browsers and Roku). ---
+            - name: MKWEBAPP_CAST_BASE_URL
+              value: "http://192.168.50.201"
             # --- Admin monitoring page sources (optional; these defaults match
             # --- the in-cluster service names) ---
             - name: RABBITMQ_MGMT_URL

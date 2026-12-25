@@ -1,12 +1,13 @@
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 use sqlx::types::Uuid;
+use sqlx::types::chrono::{DateTime, Utc};
 
 #[derive(Debug, FromRow, Deserialize, Serialize)]
 pub struct DBNotificationList {
     pub mm_notification_guid: uuid::Uuid,
     pub mm_notification_text: String,
-    pub mm_notification_time: String,
+    pub mm_notification_time: DateTime<Utc>, // Maps to TIMESTAMPTZ
     pub mm_notification_dismissible: bool,
 }
 

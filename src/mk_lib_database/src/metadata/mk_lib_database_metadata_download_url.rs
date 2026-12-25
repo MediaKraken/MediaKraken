@@ -25,7 +25,7 @@ pub async fn mk_lib_database_metadata_download_url_insert(
     sqlx::query(
         r#"insert into mm_downloaded (
         mm_download_guid,
-        mm_downloaded_url,
+        mm_downloaded_url
         )
         values ($1, $2)"#,
     )

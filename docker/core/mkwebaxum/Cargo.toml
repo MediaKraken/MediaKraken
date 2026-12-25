@@ -19,7 +19,7 @@ opt-level = 2
 
 [dependencies]
 mk_lib_common = { version = "0.0.326", registry = "kellnr" }
-mk_lib_database = { version = "0.0.375", registry = "kellnr" }
+mk_lib_database = { version = "0.0.376", registry = "kellnr" }
 mk_lib_hardware = { version = "0.0.333", registry = "kellnr" }
 mk_lib_image = { version = "0.0.326", registry = "kellnr" }
 mk_lib_k8s = { version = "0.0.56", registry = "kellnr" }

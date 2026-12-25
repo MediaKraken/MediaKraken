@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_database"
-version = "0.0.375"
+version = "0.0.377"
 edition = "2024"
 
 [profile.release]

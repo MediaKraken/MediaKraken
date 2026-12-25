@@ -788,19 +788,47 @@ pub async fn user_media_movie_status(
 }
 
 /// Body of the Cast button request: which media file to cast, and which
-/// saved Chromecast (its IP; stream2chromecast.py accepts an IP for
-/// -devicename) to play it on.
+/// saved Chromecast (its IP; mktranscode dials the device directly over
+/// Castv2) to play it on.
 #[derive(Deserialize)]
 pub struct MediaMovieCastPayload {
     pub media_guid: uuid::Uuid,
     pub device: String,
 }
 
-/// Queues an FFMPEG/Cast Play message for mktranscode, which runs
-/// stream2chromecast.py against the saved Chromecast. The media path is
-/// resolved from the database so the client never supplies a path.
+/// The externally reachable base URL of this request: the scheme the
+/// ingress forwarded plus the Host header the browser used. The cast
+/// device fetches the playlist the same way the browser reaches the web
+/// app, so the URL must be one it can resolve and route to.
+fn request_base_url(headers: &axum::http::HeaderMap) -> Option<String> {
+    let host = headers.get(axum::http::header::HOST)?.to_str().ok()?;
+    let scheme = match headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+    {
+        Some(forwarded)
+            if forwarded
+                .split(',')
+                .next()
+                .is_some_and(|first| first.trim() == "https") =>
+        {
+            "https"
+        }
+        _ => "http",
+    };
+    Some(format!("{scheme}://{host}"))
+}
+
+/// Queues the HLS cast for mktranscode: an `FFMPEG/HlsStart` message
+/// (starting or reusing the transcode session for the media) followed by
+/// an `FFMPEG/Cast` Play message carrying the token-signed master-
+/// playlist URL — the same signed-URL flow the cookie-less Roku players
+/// use, because the Chromecast receiver also fetches with a plain GET.
+/// The media path is resolved from the database so the client never
+/// supplies a path.
 pub async fn user_media_movie_cast(
     State(state): State<AppState>,
+    headers: axum::http::HeaderMap,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     axum::Json(payload): axum::Json<MediaMovieCastPayload>,
@@ -829,23 +857,17 @@ pub async fn user_media_movie_cast(
         )
             .into_response();
     }
-    let media_path =
-        match mk_lib_database::database_media::mk_lib_database_media::mk_lib_database_media_path_by_uuid(
-            &state.sqlx_pool_ro,
-            payload.media_guid,
-        )
-        .await
-        {
-            Ok(path) => path,
-            Err(error) => {
-                tracing::error!(%error, media_guid = ?payload.media_guid, "cast media path lookup failed");
-                return (
-                    StatusCode::NOT_FOUND,
-                    axum::Json(json!({"error": "Media not found"})),
-                )
-                    .into_response();
-            }
-        };
+    // Same share-headered path the browser playback flow publishes — the
+    // raw mm_media_path is share-relative and ffmpeg can't open it.
+    let (media_path, _probe) = match crate::user_playback::bp_video::resolve_media_path(
+        &state,
+        payload.media_guid,
+    )
+    .await
+    {
+        Ok(resolved) => resolved,
+        Err(response) => return response.into_response(),
+    };
     let (rabbit_connection, rabbit_channel) =
         match mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_connect("mkwebapp").await {
             Ok(connection) => connection,
@@ -857,27 +879,83 @@ pub async fn user_media_movie_cast(
                     .into_response();
             }
         };
-    let message = json!({
+    // The playlist URL the device loads. The base is the configured cast
+    // URL when set (Chromecasts resolve hostnames through public DNS, which
+    // does not know the LAN-only name), else the one the browser used. The
+    // token is bound to this exact (media, selection) so the segment handler
+    // accepts the receiver's cookie-less GETs.
+    let base_url = match state.cast_base_url.as_deref() {
+        Some(configured) => configured.to_string(),
+        None => match request_base_url(&headers) {
+            Some(url) => url,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    axum::Json(json!({"error": "Missing Host header"})),
+                )
+                    .into_response();
+            }
+        },
+    };
+    let Some(token_key) = state.hls_token_key.as_ref() else {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"error": "HLS cast playback requires MKWEBAPP_SIGNING_KEY"})),
+        )
+            .into_response();
+    };
+    // Default track selection — the cast UI has no track pickers; the label
+    // names the session directory mktranscode creates for an HlsStart
+    // without track keys.
+    let selection = crate::user_playback::bp_video::hls_selection_label(None, None);
+    let expiry = chrono::Utc::now().timestamp() + state.hls_token_ttl_secs;
+    let token =
+        crate::user_playback::hls_token::sign(token_key, payload.media_guid, &selection, expiry);
+    let playlist_url = format!(
+        "{base_url}/user/playback/hls/{media_guid}/{selection}/master.m3u8?token={token}",
+        media_guid = payload.media_guid,
+    );
+
+    // Two messages, one queue: mktranscode processes them in order, so the
+    // session is on disk (its HlsStart handling awaits the master playlist)
+    // before the device is told to load the URL.
+    let hls_start_message = json!({
+        "Type": "FFMPEG",
+        "Subtype": "HlsStart",
+        "Media UUID": payload.media_guid,
+        "Media Path": media_path,
+    });
+    let cast_message = json!({
         "Type": "FFMPEG",
         "Subtype": "Cast",
         "Device": payload.device,
         "Command": "Play",
-        "Data": {"URL": media_path},
+        "Data": {"URL": playlist_url},
     });
-    // Collapse the publish result before the next await: the error type is
+    // Collapse each publish result before the next await: the error type is
     // not Send and must not live across it.
-    let publish_ok = matches!(
+    let hls_start_queued = matches!(
         mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
             &rabbit_connection,
             "mktranscode",
-            message.to_string(),
+            hls_start_message.to_string(),
         )
         .await,
         Ok(())
     );
+    let cast_queued = hls_start_queued
+        && matches!(
+            mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_publish_with_retry(
+                &rabbit_connection,
+                "mktranscode",
+                cast_message.to_string(),
+            )
+            .await,
+            Ok(())
+        );
     let _ =
         mk_lib_rabbitmq::mk_lib_rabbitmq::rabbitmq_close(rabbit_channel, rabbit_connection).await;
-    if !publish_ok {
+    if !cast_queued {
         return (
             StatusCode::INTERNAL_SERVER_ERROR,
             axum::Json(json!({"error": "Unable to queue the cast"})),
@@ -977,6 +1055,39 @@ mod tests {
             "English - AC-3"
         );
         assert_eq!(stream_label(&[None, None]), "Unknown");
+    }
+
+    #[test]
+    fn request_base_url_uses_forwarded_scheme_and_host() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            "mk.mediakraken.media".parse().unwrap(),
+        );
+        headers.insert("x-forwarded-proto", "https".parse().unwrap());
+        assert_eq!(
+            request_base_url(&headers).as_deref(),
+            Some("https://mk.mediakraken.media")
+        );
+    }
+
+    #[test]
+    fn request_base_url_defaults_to_http_without_forwarding() {
+        let mut headers = axum::http::HeaderMap::new();
+        headers.insert(
+            axum::http::header::HOST,
+            "mk.mediakraken.local".parse().unwrap(),
+        );
+        assert_eq!(
+            request_base_url(&headers).as_deref(),
+            Some("http://mk.mediakraken.local")
+        );
+    }
+
+    #[test]
+    fn request_base_url_requires_host() {
+        let headers = axum::http::HeaderMap::new();
+        assert_eq!(request_base_url(&headers), None);
     }
 }
 

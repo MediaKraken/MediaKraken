@@ -174,6 +174,13 @@ pub struct AppState {
     /// Lifetime (seconds) of issued HLS playback tokens; see
     /// `load_hls_token_ttl_secs`.
     pub hls_token_ttl_secs: i64,
+    /// Base URL cast devices (Chromecasts) fetch HLS playlists from, set
+    /// with `MKWEBAPP_CAST_BASE_URL`. Chromecasts resolve hostnames through
+    /// public DNS, which does not know the LAN-only `mk.mediakraken.media`,
+    /// so the cast playlist URL must name an address the device can route to
+    /// directly (the web app's LoadBalancer). `None` falls back to the
+    /// request's Host header, which is what browsers and Roku use.
+    pub cast_base_url: Option<String>,
     /// Superuser pool for the admin performance page
     /// (POSTGRES_USER_ADMIN/POSTGRES_PASSWORD_ADMIN, the CNPG superuser in
     /// the cluster deployment): `pg_stat_statements_reset()` requires
@@ -770,6 +777,9 @@ async fn main() {
         register_limiter: register_limiter.clone(),
         hls_token_key: load_hls_token_key(),
         hls_token_ttl_secs: load_hls_token_ttl_secs(),
+        cast_base_url: std::env::var("MKWEBAPP_CAST_BASE_URL")
+            .ok()
+            .filter(|url| !url.is_empty()),
         sqlx_pool_admin,
     };
 
