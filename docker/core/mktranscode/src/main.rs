@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio::process::Command;
 use tokio::signal;
+use tokio::sync::mpsc;
 use tokio::time::{interval, timeout};
 
 /// How often exited ffmpeg children are reaped and stale segment
@@ -52,6 +53,26 @@ fn cast_stream_argument(json_message: &Value) -> Option<(&'static str, String)> 
             ("-playfile", target)
         }
     })
+}
+
+/// The `(guid, selection)` an HLS cast playlist URL names, when it is one:
+/// `/user/playback/hls/<guid>/<selection>/master.m3u8`. Casts always use
+/// the default track selection (the cast UI has no track pickers), so any
+/// other selection label — a hand-edited URL — gets no watcher.
+fn cast_session_target(playlist_url: &str) -> Option<(uuid::Uuid, hls::TrackSelection)> {
+    let (_, after) = playlist_url.split_once("/user/playback/hls/")?;
+    let mut segments = after.split('/');
+    let guid = uuid::Uuid::parse_str(segments.next()?).ok()?;
+    if segments.next()? != "default" {
+        return None;
+    }
+    Some((
+        guid,
+        hls::TrackSelection {
+            audio: None,
+            subtitle: None,
+        },
+    ))
 }
 
 fn json_string_from_keys<'a>(json_message: &'a Value, keys: &[&str]) -> Option<&'a str> {
@@ -185,6 +206,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut hls_reaper = interval(HLS_REAP_INTERVAL);
     hls_reaper.tick().await; // first tick completes immediately; skip it
 
+    // Cast-end notifications: a watcher task reports the moment a cast
+    // device's media receiver goes idle, so the HLS session the cast
+    // loaded can be released. The web app only ever sends Cast Play — a
+    // stop from the device's own UI is invisible to it — and an un-stopped
+    // cast keeps its session (and its segments on the working volume)
+    // until the age sweep reclaims them.
+    let (cast_idle_tx, mut cast_idle_rx) = mpsc::channel::<(uuid::Uuid, hls::TrackSelection)>(8);
+    // One sender kept alive for the loop's lifetime so `recv()` never
+    // resolves to `None`, which would spin this select branch.
+    let _cast_idle_keepalive = cast_idle_tx.clone();
+
     loop {
         tokio::select! {
             _ = shutdown_signal() => {
@@ -194,6 +226,17 @@ async fn main() -> Result<(), Box<dyn Error>> {
             }
             _ = hls_reaper.tick() => {
                 hls_manager.reap().await;
+            }
+            idle = cast_idle_rx.recv() => {
+                let Some((media_uuid, tracks)) = idle else {
+                    continue;
+                };
+                if hls_manager.stop(&media_uuid, tracks).await {
+                    eprintln!(
+                        "mktranscode: hls session stopped for {media_uuid} {} (cast ended)",
+                        hls::selection_label(tracks)
+                    );
+                }
             }
             msg = rabbit_consumer.recv() => {
                 let Some(msg) = msg else {
@@ -318,9 +361,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             {
                                 if command_flag == "-playurl" {
                                     match cast::load_media_url(device_name, &stream_target).await {
-                                        Ok(()) => println!(
-                                            "mktranscode: cast load sent to {device_name}: {stream_target}"
-                                        ),
+                                        Ok(()) => {
+                                            println!(
+                                                "mktranscode: cast load sent to {device_name}: {stream_target}"
+                                            );
+                                            // Release the HLS session when the cast
+                                            // ends on the device itself (see the
+                                            // cast_idle channel above).
+                                            if let Some((media_uuid, tracks)) =
+                                                cast_session_target(&stream_target)
+                                            {
+                                                let device_name = device_name.to_string();
+                                                let cast_idle_tx = cast_idle_tx.clone();
+                                                eprintln!(
+                                                    "mktranscode: watching cast on {device_name} \
+                                                     for session end ({media_uuid})"
+                                                );
+                                                tokio::spawn(async move {
+                                                    if cast::watch_until_idle(&device_name).await {
+                                                        eprintln!(
+                                                            "mktranscode: cast to {device_name} ended; \
+                                                             releasing hls session for {media_uuid}"
+                                                        );
+                                                        let _ = cast_idle_tx
+                                                            .send((media_uuid, tracks))
+                                                            .await;
+                                                    }
+                                                });
+                                            }
+                                        }
                                         Err(error) => eprintln!(
                                             "mktranscode: cast load failed for {device_name} ({error})"
                                         ),
@@ -751,5 +820,31 @@ mod tests {
     fn ebook_conversion_targets_requires_output_info() {
         let message = json!({"Data": {"Input": "/books/a.epub"}});
         assert!(ebook_conversion_targets(&message).is_none());
+    }
+
+    #[test]
+    fn cast_session_target_parses_default_selection() {
+        let url = "http://192.168.50.201/user/playback/hls/\
+                   01a28c4b-38fa-708b-b76f-45e5f669d6bb/default/master.m3u8?token=abc";
+        let (guid, tracks) = cast_session_target(url).expect("default selection parses");
+        assert_eq!(guid.to_string(), "01a28c4b-38fa-708b-b76f-45e5f669d6bb");
+        assert_eq!(tracks, hls::TrackSelection::default());
+    }
+
+    #[test]
+    fn cast_session_target_rejects_other_selections_and_shapes() {
+        // A non-default selection label gets no watcher (casts always use
+        // the default selection).
+        let other = "http://x/user/playback/hls/\
+                     01a28c4b-38fa-708b-b76f-45e5f669d6bb/a0/master.m3u8";
+        assert!(cast_session_target(other).is_none());
+        // Legacy file-path targets and unrelated URLs carry no session.
+        assert!(cast_session_target("smb://share/movie.mkv").is_none());
+        assert!(cast_session_target("http://x/watch?v=1").is_none());
+        // A malformed guid is not a session.
+        assert!(
+            cast_session_target("http://x/user/playback/hls/notaguid/default/master.m3u8")
+                .is_none()
+        );
     }
 }

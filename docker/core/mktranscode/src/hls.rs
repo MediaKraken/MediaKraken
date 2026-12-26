@@ -50,7 +50,7 @@ pub fn is_supported_media_path(media_path: &str) -> bool {
 /// the same numbering the web app builds its dropdowns from — not global
 /// stream indices. `None` = no selection: ffmpeg keeps its default
 /// (best audio stream, no subtitles).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct TrackSelection {
     pub audio: Option<u32>,
     pub subtitle: Option<u32>,
@@ -117,8 +117,14 @@ const HLS_SEGMENT_SECONDS: i32 = 4;
 /// segments ("no valid bitrates") when the transcode lagged.
 const KEYFRAME_INTERVAL_FRAMES: i32 = 60;
 const KEYFRAME_MIN_INTERVAL_FRAMES: i32 = 60;
-/// Session directories not written to for this long are deleted.
-const HLS_SWEEP_AGE: Duration = Duration::from_hours(24);
+/// Session directories not written to for this long are deleted. Two
+/// hours: a working session's segment writes keep its directory's mtime
+/// fresh, so this only reclaims directories whose transcode has finished
+/// or died — a cast that ends without a stop message (the device's own UI
+/// never tells the web app) and a pod restart mid-playback both orphan
+/// their directories, and a dual-rendition 1080p session writes several
+/// gigabytes an hour on the working volume.
+const HLS_SWEEP_AGE: Duration = Duration::from_hours(2);
 /// Minimum time between directory sweeps.
 const HLS_SWEEP_INTERVAL: Duration = Duration::from_secs(300);
 

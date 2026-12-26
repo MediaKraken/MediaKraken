@@ -282,9 +282,11 @@ async fn read_until<T>(
     }
 }
 
-/// Connect, hand-shake TLS, and run the CONNECT exchange every Castv2
-/// session starts with. Returns the stream plus the media receiver's
-/// channel identity when the opening RECEIVER_STATUS already names it.
+/// Connect, hand-shake TLS, and run the exchange every Castv2 session
+/// starts with: CONNECT on the connection channel, then GET_STATUS on the
+/// receiver channel (the receiver answers a bare CONNECT with PINGs only).
+/// Returns the stream plus the media receiver's channel identity when the
+/// resulting RECEIVER_STATUS already names it.
 async fn connect_session(
     device_ip: Ipv4Addr,
 ) -> Result<(TlsStream<TcpStream>, Option<(String, Option<String>)>), String> {
@@ -311,6 +313,23 @@ async fn connect_session(
             RECEIVER_ID,
             CONNECTION_NAMESPACE,
             &json!({"type": "CONNECT", "requestId": 1}).to_string(),
+        ),
+    )
+    .await?;
+
+    // A bare CONNECT is answered with PINGs only — the receiver sends
+    // RECEIVER_STATUS in response to GET_STATUS (or to a LAUNCH). Ask for
+    // it explicitly: without this, a connection that lands while the media
+    // receiver is already running never sees the app (the idle watcher's
+    // polls would all read "absent" and tear a playing session down), and
+    // a load against a running app has to fall through to the slower
+    // LAUNCH path.
+    write_message(
+        &mut tls,
+        &cast_message(
+            RECEIVER_ID,
+            RECEIVER_NAMESPACE,
+            &json!({"type": "GET_STATUS", "requestId": 2}).to_string(),
         ),
     )
     .await?;
@@ -365,7 +384,7 @@ pub async fn load_media_url(device_ip: &str, url: &str) -> Result<(), String> {
                 RECEIVER_NAMESPACE,
                 &json!({
                     "type": "LAUNCH",
-                    "requestId": 2,
+                    "requestId": 3,
                     "appId": DEFAULT_MEDIA_RECEIVER_APP_ID,
                 })
                 .to_string(),
@@ -390,7 +409,7 @@ pub async fn load_media_url(device_ip: &str, url: &str) -> Result<(), String> {
             "metadata": {},
         },
         "type": "LOAD",
-        "requestId": 3,
+        "requestId": 4,
         "autoplay": true,
         "customData": {},
     });
@@ -424,7 +443,7 @@ pub async fn stop_media(device_ip: &str) -> Result<(), String> {
         .parse()
         .map_err(|_| format!("'{device_ip}' is not an IPv4 address"))?;
     let (mut tls, channel) = connect_session(device_ip).await?;
-    let mut stop_payload = json!({"type": "STOP", "requestId": 2});
+    let mut stop_payload = json!({"type": "STOP", "requestId": 3});
     if let Some((_, Some(session_id))) = channel {
         stop_payload["sessionId"] = json!(session_id);
     }
@@ -444,6 +463,55 @@ pub async fn stop_media(device_ip: &str) -> Result<(), String> {
         return Err("no response to the stop".to_string());
     }
     Ok(())
+}
+
+/// Poll interval of [`watch_until_idle`].
+const IDLE_POLL_INTERVAL: Duration = Duration::from_secs(20);
+/// Consecutive polls without the media receiver before a cast counts as
+/// ended — one transient status miss (or blip) must not kill a session.
+const IDLE_POLL_STREAK: u32 = 3;
+/// Upper bound on the watcher's poll budget: a movie that runs to its
+/// natural end leaves the receiver app loaded on the device, so a watcher
+/// that never sees the app disappear still has to exit. 6 hours at the
+/// interval above.
+const IDLE_POLL_MAX: u32 = 1080;
+
+/// Poll a device until its default media receiver stops running — the user
+/// stopped the cast from the device's own UI (the web app is never told),
+/// or another app replaced it — and return `true`. Returns `false` when
+/// the poll budget runs out with the app still running.
+///
+/// Each poll is a fresh CONNECT: the opening RECEIVER_STATUS names the
+/// media app iff it is running, so no persistent connection or frame
+/// bookkeeping is needed. Connection errors count toward the idle streak:
+/// a device that stops answering has stopped playing.
+pub async fn watch_until_idle(device_ip: &str) -> bool {
+    let Ok(device_ip) = device_ip.parse::<Ipv4Addr>() else {
+        return false;
+    };
+    let mut idle_streak = 0_u32;
+    for _ in 0..IDLE_POLL_MAX {
+        // Sleep first: the watcher spawns right after a load, and the
+        // receiver needs a moment to report the app it just launched.
+        tokio::time::sleep(IDLE_POLL_INTERVAL).await;
+        let running = match connect_session(device_ip).await {
+            Ok((tls, channel)) => {
+                drop(tls);
+                channel.is_some()
+            }
+            // A device that stops answering has stopped playing.
+            Err(_) => false,
+        };
+        if running {
+            idle_streak = 0;
+        } else {
+            idle_streak += 1;
+            if idle_streak >= IDLE_POLL_STREAK {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
