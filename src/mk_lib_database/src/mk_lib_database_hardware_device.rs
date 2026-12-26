@@ -226,6 +226,45 @@ pub async fn mk_lib_database_hardware_device_chromecast_add(
     Ok(true)
 }
 
+/// Save a discovered Roku into mm_hardware_device. Idempotent: a row with
+/// the same Type+Name+IP is skipped (returns false). The model is the
+/// device's model number (e.g. "4630X") — the capability-mapping key the
+/// playback path resolves audio channels from.
+pub async fn mk_lib_database_hardware_device_roku_add(
+    sqlx_pool: &sqlx::PgPool,
+    device_name: String,
+    device_model: String,
+    device_ip: String,
+) -> Result<bool, sqlx::Error> {
+    let existing: (i64,) = sqlx::query_as(
+        r#"select count(*) from mm_hardware_device
+           where mm_device_json->>'Type' = 'Roku'
+           and mm_device_json->>'Name' = $1
+           and mm_device_json->>'IP' = $2"#,
+    )
+    .bind(&device_name)
+    .bind(&device_ip)
+    .fetch_one(sqlx_pool)
+    .await?;
+    if existing.0 > 0 {
+        return Ok(false);
+    }
+    let device_json = serde_json::json!({
+        "Type": "Roku",
+        "Name": device_name,
+        "Model": device_model,
+        "IP": device_ip,
+    });
+    sqlx::query(
+        r#"insert into mm_hardware_device(mm_device_guid, mm_device_json) values ($1, $2)"#,
+    )
+    .bind(uuid::Uuid::now_v7())
+    .bind(device_json)
+    .execute(sqlx_pool)
+    .await?;
+    Ok(true)
+}
+
 /// Delete a saved device row by guid.
 pub async fn mk_lib_database_hardware_device_delete_by_guid(
     sqlx_pool: &sqlx::PgPool,

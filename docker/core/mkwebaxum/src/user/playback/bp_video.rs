@@ -84,6 +84,26 @@ pub struct PlaybackVideoQuery {
     /// Roku channel sends 2 — stereo); clamped by `hls/start`, absent =
     /// the transcode's default. Ignored by the browser endpoints.
     achannels: Option<i32>,
+    /// The starting player's device model number (the Roku channel sends
+    /// `roDeviceInfo.GetModel()`, e.g. "4630X"); `hls/start` maps known
+    /// models to their audio capability, overriding `achannels`. Absent =
+    /// no mapping (the browser sends nothing).
+    model: Option<String>,
+}
+
+/// Audio channel count a known device model can decode, overriding the
+/// baseline `achannels` a client declares. The Roku channel declares
+/// stereo for every device (the floor all models share); models that can
+/// decode a 5.1 downmix are listed here — the model number is the same key
+/// the hardware scanner records in `mm_hardware_device` (ECP
+/// `/query/device-info` / `roDeviceInfo.GetModel()`). Extend as hardware
+/// is confirmed on real devices.
+fn model_audio_channels(model: &str) -> Option<u32> {
+    match model {
+        // Roku Premiere+ (4630X): 5.1-capable.
+        "4630X" => Some(6),
+        _ => None,
+    }
 }
 
 /// Query string of one HLS playlist/segment fetch. The optional `token` is
@@ -818,9 +838,19 @@ pub async fn user_playback_hls_start(
         Some("aac") => Some("aac"),
         _ => None,
     };
+    // A known device model overrides the declared channel count: the
+    // channel declares the stereo baseline every Roku can do; the model
+    // number names the actual hardware, and 5.1-capable models get the
+    // 5.1 downmix target. Unknown/absent models keep the declared value.
     let audio_channels = query
-        .achannels
-        .and_then(|channels| u32::try_from(channels).ok())
+        .model
+        .as_deref()
+        .and_then(model_audio_channels)
+        .or_else(|| {
+            query
+                .achannels
+                .and_then(|channels| u32::try_from(channels).ok())
+        })
         .filter(|channels| (1..=8).contains(channels));
 
     let (rabbit_connection, rabbit_channel) =
@@ -1947,5 +1977,15 @@ mod tests {
         assert_eq!(track_query_for_selection(Some(2), None), "&audio=2");
         assert_eq!(track_query_for_selection(None, Some(0)), "&sub=0");
         assert_eq!(track_query_for_selection(None, None), "");
+    }
+
+    #[test]
+    fn model_audio_channels_maps_known_models() {
+        // The Premiere+ gets the 5.1 downmix target.
+        assert_eq!(model_audio_channels("4630X"), Some(6));
+        // Unknown models (and the browser's absent value) keep the
+        // client-declared baseline.
+        assert_eq!(model_audio_channels("4200X"), None);
+        assert_eq!(model_audio_channels(""), None);
     }
 }

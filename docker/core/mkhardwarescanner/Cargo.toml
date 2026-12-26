@@ -19,8 +19,8 @@ opt-level = 2
 
 [dependencies]
 futures-util = "0.3.34"
-mk_lib_database = { version = "0.0.374", registry = "kellnr" }
-mk_lib_hardware = { version = "0.0.336", registry = "kellnr" }
+mk_lib_database = { version = "0.0.378", registry = "kellnr" }
+mk_lib_hardware = { version = "0.0.337", registry = "kellnr" }
 mk_lib_network = { version = "0.0.330", registry = "kellnr" }
 mk_lib_rabbitmq = { version = "0.0.331", registry = "kellnr" }
 # rev = adds DiscoveryBuilder::probe_types (onvif-rs#138); app-level git dep because

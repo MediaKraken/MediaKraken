@@ -38,6 +38,15 @@ sub execute()
     ' "no valid bitrates" error mid-playback).
     url = base + "/user/playback/hls/start?media=" + urlEscape(mediaGuid)
     url = url + "&acodec=aac&achannels=2"
+    ' Declare the device model so the server can map the audio capability:
+    ' achannels=2 is the baseline every Roku can do (stereo AAC), and the
+    ' model number (e.g. "4630X" for a Premiere+) names hardware that can
+    ' decode more — the server upgrades the channel count for known models.
+    deviceInfo = CreateObject("roDeviceInfo")
+    deviceModel = deviceInfo.GetModel()
+    if deviceModel <> invalid and deviceModel <> ""
+        url = url + "&model=" + urlEscape(deviceModel)
+    end if
     port = CreateObject("roMessagePort")
     transfer = CreateObject("roUrlTransfer")
     transfer.setMessagePort(port)

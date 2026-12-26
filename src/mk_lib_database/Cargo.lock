@@ -1648,7 +1648,7 @@ dependencies = [
 
 [[package]]
 name = "mk_lib_database"
-version = "0.0.377"
+version = "0.0.378"
 dependencies = [
  "anyhow",
  "async-trait",

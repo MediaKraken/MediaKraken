@@ -334,7 +334,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     Err(e) => eprintln!("PHue discover failed: {}", e),
                 }
 
-                // roku discover (SSDP)
+                // roku discover, two passes (same split as Chromecast):
+                // 1. SSDP multicast — finds devices on the scanner's own L2
+                //    segment;
+                // 2. unicast ECP probe sweep of the requested CIDR — SSDP
+                //    multicast doesn't cross routers, and the pod runs on the
+                //    cluster subnet while the devices live on the LAN subnet,
+                //    so this is the pass that actually finds them.
                 println!("Scanning for Roku devices (SSDP)...");
                 match mk_lib_hardware::mk_lib_hardware_roku::mk_lib_hardware_roku_discover().await {
                     Ok(rokus) => {
@@ -343,11 +349,66 @@ async fn main() -> Result<(), Box<dyn Error>> {
                             .map(|roku| roku.to_string())
                             .collect::<Vec<_>>();
                         for roku in &rokus {
-                            println!("Roku discovered: {}", roku);
+                            println!("Roku discovered (multicast): {}", roku);
                         }
                         media_devices.push(json!({ "Roku": rokus }));
                     }
                     Err(e) => eprintln!("Roku discover failed: {}", e),
+                }
+
+                // Persist discovered Rokus into mm_hardware_device (like the
+                // Chromecast/ONVIF saves above). The model number is the
+                // capability key the playback path maps audio channels from.
+                if is_valid_ipv4_cidr(subnet) {
+                    println!("Scanning for Roku devices (unicast ECP sweep of {subnet})...");
+                    // Mapped to a String so the non-Send Box<dyn Error> isn't
+                    // held across the save awaits inside the arm.
+                    let roku_sweep =
+                        mk_lib_hardware::mk_lib_hardware_roku::mk_lib_hardware_roku_discover_unicast(subnet)
+                            .await
+                            .map_err(|e| e.to_string());
+                    match roku_sweep {
+                        Ok(devices) => {
+                            for device in &devices {
+                                println!(
+                                    "Roku discovered (unicast): {} {} ({})",
+                                    device.name, device.model_number, device.address
+                                );
+                                match mk_lib_database::mk_lib_database_hardware_device::
+                                    mk_lib_database_hardware_device_roku_add(
+                                        &db_pool_rw,
+                                        device.name.clone(),
+                                        device.model_number.clone(),
+                                        device.address.clone(),
+                                    )
+                                    .await
+                                {
+                                    Ok(true) => println!(
+                                        "Roku saved to mm_hardware_device: {} ({})",
+                                        device.name, device.address
+                                    ),
+                                    Ok(false) => println!(
+                                        "Roku already saved: {} ({})",
+                                        device.name, device.address
+                                    ),
+                                    Err(e) => eprintln!("Roku save failed: {}", e),
+                                }
+                            }
+                            let rokus: Vec<Value> = devices
+                                .iter()
+                                .map(|d| {
+                                    json!({
+                                        "name": d.name,
+                                        "model": d.model_number,
+                                        "model_name": d.model_name,
+                                        "address": d.address,
+                                    })
+                                })
+                                .collect();
+                            media_devices.push(json!({ "RokuUnicast": rokus }));
+                        }
+                        Err(e) => eprintln!("Roku unicast sweep failed: {}", e),
+                    }
                 }
 
                 // sonos discover (the Python "soco" scan is the same
