@@ -275,6 +275,30 @@ fn load_hls_token_ttl_secs() -> i64 {
     }
 }
 
+/// Session and cookie lifetime, in seconds. Defaults to 7 days: axum-session
+/// 0.21 writes a session's `expires` once at creation and never slides it on
+/// activity (nothing calls `update_database_expires`), so the window is an
+/// absolute cap from sign-in and must cover the longest realistic gap
+/// between sign-ins — the old 1-hour default expired mid-movie during Roku
+/// playback (the position beacons kept the playback going, but the next
+/// catalog fetch bounced to the sign-in screen). `MKWEBAPP_SESSION_LIFETIME_SECS`
+/// overrides it.
+fn load_session_lifetime_secs() -> i64 {
+    const DEFAULT_LIFETIME_SECS: i64 = 7 * 24 * 60 * 60;
+    match std::env::var("MKWEBAPP_SESSION_LIFETIME_SECS") {
+        Ok(raw) => match raw.trim().parse::<i64>() {
+            Ok(value) if value > 0 => value,
+            _ => {
+                tracing::warn!(
+                    "MKWEBAPP_SESSION_LIFETIME_SECS is not a positive integer; using {DEFAULT_LIFETIME_SECS}s"
+                );
+                DEFAULT_LIFETIME_SECS
+            }
+        },
+        Err(_) => DEFAULT_LIFETIME_SECS,
+    }
+}
+
 /// Simple in-memory rate limiter keyed by IP address.
 ///
 /// Bounded against abuse of the key space: entries whose timestamps all
@@ -726,7 +750,9 @@ async fn main() {
     //   so browsers would otherwise withhold the cookie on its cross-site
     //   fetches; None requires Secure, which with_secure(true) above sets).
     //   The default stays Lax so existing deployments are unchanged.
-    // - lifetime/max_age: session and cookie expire after 1 hour without activity.
+    // - lifetime/max_age: stored sessions and their cookies expire after a
+    //   fixed window from creation (load_session_lifetime_secs — axum-session
+    //   does not slide this on activity).
     let cookie_same_site = match std::env::var("MKWEBAPP_SESSION_COOKIE_SAME_SITE")
         .ok()
         .as_deref()
@@ -735,15 +761,19 @@ async fn main() {
         Some(value) if value.eq_ignore_ascii_case("strict") => SameSite::Strict,
         _ => SameSite::Lax,
     };
+    let session_lifetime_secs = load_session_lifetime_secs();
     let session_config = SessionConfig::default()
         .with_table_name("mm_session")
         .with_secure(true)
         .with_http_only(true)
         .with_cookie_same_site(cookie_same_site)
-        // Inactivity timeout for stored sessions (sliding on activity).
-        .with_lifetime(chrono::TimeDelta::seconds(3600))
+        // Absolute lifetime from creation: axum-session 0.21 writes `expires`
+        // once and never updates it on activity, so this must cover the
+        // longest gap between sign-ins (the old 1h default expired
+        // mid-movie during Roku playback).
+        .with_lifetime(chrono::TimeDelta::seconds(session_lifetime_secs))
         // Cookie Max-Age matches the session window; None would make it a browser-close cookie.
-        .with_max_age(Some(chrono::TimeDelta::seconds(3600)));
+        .with_max_age(Some(chrono::TimeDelta::seconds(session_lifetime_secs)));
     let auth_config = AuthConfig::<i64>::default().with_anonymous_user_id(Some(1));
     let session_store =
         match SessionStore::<SessionPgPool>::new(Some(sqlx_pool_rw.clone().into()), session_config)

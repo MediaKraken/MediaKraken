@@ -20,3 +20,8 @@ opt-level = 2
 crossbeam-channel = "0.5.17"
 fltk = { version = "1.5.24", features = ["fltk-bundled"] }
 fltk-theme = "0.7.10"
+serde_json = "1"
+# TLS for the mkwebaxum API (the Pi reaches it over https only): ureq is
+# synchronous like the FLTK event loop it runs in, and its default rustls
+# feature bundles the root certificates — no OpenSSL headers on the Pi.
+ureq = "3"

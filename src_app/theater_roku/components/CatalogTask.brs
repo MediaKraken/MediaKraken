@@ -9,16 +9,28 @@ sub execute()
     serverUrl = m.top.serverUrl
     category = m.top.category
     cookie = m.top.cookie
+    ' Watch-status filter ("" = everything). Read up front so every result
+    ' path — including the failures below — can echo it.
+    status = ""
+    if type(m.top.status) = "roString" or type(m.top.status) = "String" then status = m.top.status
     if serverUrl = invalid or serverUrl = "" then
-        m.top.result = failure(category, 0, "server URL is empty")
+        m.top.result = failure(category, 0, "server URL is empty", 0, status)
         return
     end if
     if category = invalid or category = "" then
-        m.top.result = failure(category, 0, "category is empty")
+        m.top.result = failure(category, 0, "category is empty", 0, status)
         return
     end if
 
     url = MK_ServerOrigin(serverUrl) + "/api/catalog/" + urlEncode(category)
+    ' One page of the listing. Invalid/absent values fall back to the
+    ' server's defaults (offset 0, the whole-library limit), so an old
+    ' caller setting only category still gets a full listing.
+    pageOffset = 0
+    pageLimit = 0
+    if type(m.top.offset) = "roInt" or type(m.top.offset) = "Integer" then pageOffset = m.top.offset
+    if type(m.top.limit) = "roInt" or type(m.top.limit) = "Integer" then pageLimit = m.top.limit
+    url = url + "?offset=" + pageOffset.toStr() + "&limit=" + pageLimit.toStr() + "&status=" + urlEncode(status)
 
     port = CreateObject("roMessagePort")
     transfer = CreateObject("roUrlTransfer")
@@ -34,7 +46,7 @@ sub execute()
     transfer.retainBodyOnError(true)
 
     if not transfer.asyncGetToString() then
-        m.top.result = failure(category, 0, "asyncGetToString failed for " + url)
+        m.top.result = failure(category, 0, "asyncGetToString failed for " + url, pageOffset, status)
         return
     end if
 
@@ -42,12 +54,12 @@ sub execute()
     msg = wait(timeoutMs, port)
     if msg = invalid then
         transfer.asyncCancel()
-        m.top.result = failure(category, 0, "request timed out after " + timeoutMs.toStr() + "ms")
+        m.top.result = failure(category, 0, "request timed out after " + timeoutMs.toStr() + "ms", pageOffset, status)
         return
     end if
 
     if type(msg) <> "roUrlEvent" then
-        m.top.result = failure(category, 0, "unexpected event " + type(msg))
+        m.top.result = failure(category, 0, "unexpected event " + type(msg), pageOffset, status)
         return
     end if
 
@@ -57,7 +69,7 @@ sub execute()
         detail = "HTTP " + code.toStr() + " from server"
         errorMessage = MK_JsonErrorText(body)
         if errorMessage <> "" then detail = errorMessage
-        m.top.result = failure(category, code, detail)
+        m.top.result = failure(category, code, detail, pageOffset, status)
         return
     end if
 
@@ -71,19 +83,23 @@ sub execute()
     m.top.result = {
         ok: true,
         category: category,
+        status: status,
         items: items,
+        offset: pageOffset,
         code: code,
         detail: ""
     }
 end sub
 
-function failure(category as dynamic, code as integer, detail as string) as object
+function failure(category as dynamic, code as integer, detail as string, offset as integer, status as string) as object
     cat = ""
     if category <> invalid then cat = category
     return {
         ok: false,
         category: cat,
+        status: status,
         items: [],
+        offset: offset,
         code: code,
         detail: detail
     }

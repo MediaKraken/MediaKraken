@@ -1,6 +1,6 @@
 [package]
 name = "mk_lib_hardware"
-version = "0.0.337"
+version = "0.0.338"
 edition = "2024"
 
 [profile.release]

@@ -1,12 +1,30 @@
 mkdownload
 
+mkmetadata
+    when an image is downloaded, should make a copy for roku display in same directory
+
 mkhardwarescanner
 
 mkwebaxum
+    in metadata pages - list/detail page.....don't have the mismatch button there...cant not match itself - it's only valid on media pages
+    pagination numbers should be formatted per internationalization
+    metadata list.....shows unavailable....even though media exists for it
+    person as seen in......should split by movies and tv shows, movies first
+    admin dashboard - scale top columns 2 and 3 to use more of the page space
+    logging page no longer responds....I'm guessing loki filled up, make a cron to purge everything older than 7 days
+    admin dashboard - can the last IP of a user be listed after session expires
 
 mkircodes
 
 mk_lib_ir
+    convert the ir codes that are retrieved via mkircodes into usable format for sending with a pi/ir
+
+theater_controller_pi
+
+theater_roku
+    till can take several starts for real playback to stay running
+
+one time app, to make roku scaled images for ALL images that have been downlaoded
 
 ********** don't do below this line**********
 determine how/when to regen any materialized views

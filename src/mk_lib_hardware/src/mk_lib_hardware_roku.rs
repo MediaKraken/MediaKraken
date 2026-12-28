@@ -42,8 +42,10 @@ const ROKU_PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 /// concurrency the whole block answers in a couple of seconds.
 const ROKU_PROBE_CONCURRENCY: usize = 64;
 
-/// Discover Rokus by sending unicast ECP probes to every host in a CIDR
-/// block and keeping the ones that answer `/query/device-info`.
+/// Discover Rokus by sending unicast probes to every host in a CIDR block,
+/// keeping the ones that answer — via `/query/device-info` when open, or
+/// the root UPnP device description when ECP is auth-gated (see
+/// [`roku_probe_device`]).
 ///
 /// Same router-crossing rationale as the Chromecast unicast sweep: the k8s
 /// hardware scanner runs on the cluster subnet while the devices live on
@@ -66,39 +68,86 @@ pub async fn mk_lib_hardware_roku_discover_unicast(
     Ok(results.into_iter().flatten().collect())
 }
 
-/// Probe one address: fetch device-info, keep it only when a Roku answered
-/// (the model-number tag is the discriminator — other 8060 responders are
-/// not Rokus).
+/// Probe one address in two passes, keeping it only when a Roku answered:
+///
+/// 1. the ECP device-info document — most Rokus answer it without auth and
+///    it's the richest identity source;
+/// 2. the root UPnP device description — firmware 16+ Rokus (e.g. TCL Roku
+///    TVs) gate `/query/*` behind ECP authentication and answer
+///    device-info with a bare 401, but the root description is open and
+///    carries the same model number.
+///
+/// The second pass only runs when the first got some HTTP response: a host
+/// that didn't answer at all won't answer the root either, and skipping it
+/// keeps dead/filtered addresses from burning the probe budget twice.
 async fn roku_probe_device(address: Ipv4Addr) -> Result<RokuDevice, ()> {
-    let url = format!("http://{address}:{ROKU_ECP_PORT}/query/device-info");
+    let base = format!("http://{address}:{ROKU_ECP_PORT}");
     // The file's existing `use mk_lib_network::mk_lib_network;` import puts
     // the inner module in scope under the crate's name.
-    let Ok(Ok(body)) =
-        tokio::time::timeout(ROKU_PROBE_TIMEOUT, mk_lib_network::mk_data_from_url(url)).await
+    let Ok(Ok(device_info)) = tokio::time::timeout(
+        ROKU_PROBE_TIMEOUT,
+        mk_lib_network::mk_data_from_url(format!("{base}/query/device-info")),
+    )
+    .await
     else {
         return Err(());
     };
-    let Some(model_number) = roku_xml_field(&body, "model-number") else {
+    if let Some(model_number) = roku_xml_field(&device_info, "model-number") {
+        return Ok(RokuDevice {
+            address: address.to_string(),
+            name: roku_xml_field(&device_info, "friendly-device-name")
+                .unwrap_or_else(|| model_number.clone()),
+            model_number,
+            model_name: roku_xml_field(&device_info, "model-name").unwrap_or_default(),
+        });
+    }
+
+    let Ok(Ok(root)) = tokio::time::timeout(
+        ROKU_PROBE_TIMEOUT,
+        mk_lib_network::mk_data_from_url(format!("{base}/")),
+    )
+    .await
+    else {
+        return Err(());
+    };
+    // The deviceType tag is the Roku discriminator on the root document —
+    // other 8060 responders serve something else (or nothing).
+    let device_type = roku_xml_field(&root, "deviceType").unwrap_or_default();
+    if !device_type.contains("roku-com:device:player") {
+        return Err(());
+    }
+    let Some(model_number) = roku_xml_field(&root, "modelNumber") else {
         return Err(());
     };
     Ok(RokuDevice {
         address: address.to_string(),
-        name: roku_xml_field(&body, "friendly-device-name").unwrap_or_else(|| model_number.clone()),
+        name: roku_xml_field(&root, "friendlyName").unwrap_or_else(|| model_number.clone()),
         model_number,
-        model_name: roku_xml_field(&body, "model-name").unwrap_or_default(),
+        // The root description has no marketing name (only a generic
+        // modelDescription); the model number is the identity.
+        model_name: String::new(),
     })
 }
 
 /// One element's text content from a flat XML document; `None` when the tag
-/// is absent or empty. device-info is a flat tag list, so a linear search
-/// beats pulling in a parser crate.
+/// is absent or empty. device-info/root-description are flat tag lists, so
+/// a linear search beats pulling in a parser crate. Standard XML entities
+/// are decoded (device names carry them — e.g. a TCL Roku TV's friendly
+/// name has `&quot;` for its inch mark).
 fn roku_xml_field(xml: &str, tag: &str) -> Option<String> {
     let open = format!("<{tag}>");
     let close = format!("</{tag}>");
     let start = xml.find(&open)? + open.len();
     let end = xml[start..].find(&close)? + start;
-    let value = xml[start..end].trim().to_string();
-    (!value.is_empty()).then_some(value)
+    let value = xml[start..end].trim();
+    let decoded = value
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&apos;", "'")
+        // Ampersand last: it's the entity introducer for the others.
+        .replace("&amp;", "&");
+    (!decoded.is_empty()).then_some(decoded)
 }
 
 /// Convert a CIDR block ("192.168.1.0/24") into the (network address,
@@ -229,6 +278,38 @@ mod tests {
         assert_eq!(roku_xml_field("<a></a>", "a"), None);
         // A tag that appears only as a closing tag is not a field.
         assert_eq!(roku_xml_field("</a>", "a"), None);
+    }
+
+    /// The root UPnP description an ECP-auth-gated Roku (firmware 16+,
+    /// e.g. a TCL Roku TV) serves at `/` when `/query/device-info` 401s.
+    const ROOT_DESCRIPTION: &str = r#"<?xml version="1.0"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0">
+<device>
+<deviceType>urn:roku-com:device:player:1-0</deviceType>
+<friendlyName>43&quot; TCL Roku TV</friendlyName>
+<manufacturer>TCL</manufacturer>
+<modelName>G133X</modelName>
+<modelNumber>G133X</modelNumber>
+<serialNumber>X01200TTNHK3</serialNumber>
+</device>
+</root>"#;
+
+    #[test]
+    fn roku_root_description_carries_identity() {
+        // The discriminator and identity fields the auth-gated fallback
+        // parses; the friendly name carries an XML entity for the quote.
+        assert!(
+            roku_xml_field(ROOT_DESCRIPTION, "deviceType")
+                .unwrap_or_default()
+                .contains("roku-com:device:player")
+        );
+        assert_eq!(
+            roku_xml_field(ROOT_DESCRIPTION, "modelNumber").as_deref(),
+            Some("G133X")
+        );
+        assert!(roku_xml_field(ROOT_DESCRIPTION, "friendlyName").is_some());
+        // device-info-only tags are absent from the root document.
+        assert_eq!(roku_xml_field(ROOT_DESCRIPTION, "model-number"), None);
     }
 
     #[test]

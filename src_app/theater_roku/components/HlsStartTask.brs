@@ -124,9 +124,14 @@ sub execute()
     end if
 
     ' 2) Wait for the master playlist, then the first variant playlist.
+    ' The budget covers the whole ffmpeg spin-up on a slow source (probe,
+    ' decoder init, first-segment encode over SMB can each take tens of
+    ' seconds). The transcode keeps running after this task gives up, so a
+    ' too-short wait just means the next play attempt finds it already
+    ' warmed — wait it out instead of making the user retry.
     masterUrl = base + playlistUrl
     started = CreateObject("roDateTime")
-    deadline = started.AsSeconds() + 60
+    deadline = started.AsSeconds() + 180
     variantUrl = ""
     ready = false
     while not ready

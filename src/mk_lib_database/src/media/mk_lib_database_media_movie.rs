@@ -373,7 +373,8 @@ pub async fn mk_lib_database_media_movie_list_count(
 /// requesting user's status row.
 const MEDIA_MOVIE_FILTER_TEMP_SQL: &str =
     "(select distinct on (mm_metadata_movie_guid) mm_media_guid,
-            mm_metadata_movie_guid
+            mm_metadata_movie_guid,
+            mm_media_path
             from mm_media, mm_metadata_movie
             where mm_media_class_enum = $1
             and mm_media_metadata_guid = mm_metadata_movie_guid
@@ -387,7 +388,10 @@ const MEDIA_MOVIE_FILTER_TEMP_SQL: &str =
 /// The filter predicate shared by the media movie filter count and read.
 /// `starts_with` ($3) is "", "#", or a single character prefix; empty
 /// genre ($4), language ($5), and status ($6) values disable the
-/// respective filter (`unwatched` is a special status value).
+/// respective filter. `unwatched` is the special negation of the watched
+/// flag; `in_progress` matches titles whose media carries a saved resume
+/// position (a completed playback resets the position to 0, so watched
+/// titles never match).
 ///
 /// The language predicate compares the generated column directly (it is
 /// already lower-cased at generation time), so
@@ -416,7 +420,20 @@ const MEDIA_MOVIE_FILTER_WHERE_SQL: &str = "where (
                     AND NOT COALESCE((mm_status_user_json->>'watched')::boolean, false)
                 )
                 OR (
+                    $6 = 'in_progress'
+                    AND EXISTS (
+                        SELECT 1
+                        FROM mm_media m2
+                        JOIN mm_media_user_status s
+                          ON s.mm_media_guid = m2.mm_media_guid
+                        WHERE m2.mm_media_metadata_guid = temp.mm_metadata_movie_guid
+                        AND s.mm_media_user_id = $2
+                        AND s.mm_media_timestamp > 0
+                    )
+                )
+                OR (
                     $6 <> 'unwatched'
+                    AND $6 <> 'in_progress'
                     AND COALESCE((mm_status_user_json->>$6)::boolean, false)
                 )
             )";
@@ -456,6 +473,10 @@ pub async fn mk_lib_database_media_movie_filter_count(
 pub struct DBMediaMovieFilterRow {
     pub mm_media_guid: uuid::Uuid,
     pub mm_metadata_movie_guid: uuid::Uuid,
+    /// The representative media file's path (the same file `mm_media_guid`
+    /// names): the catalog hands it out so clients that play the file
+    /// directly (theater_thin) can resolve it without a second query.
+    pub mm_media_path: String,
     pub mm_metadata_movie_name: String,
     pub mm_date: String,
     pub mm_poster: String,
@@ -485,6 +506,7 @@ pub async fn mk_lib_database_media_movie_filter_read(
     let sql = format!(
         r#"select temp.mm_media_guid,
             temp.mm_metadata_movie_guid,
+            temp.mm_media_path,
             mm_metadata_movie_name,
             mm_metadata_movie_json->>'release_date' as mm_date,
             coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as mm_poster,

@@ -12,15 +12,18 @@
 //! it: the playlists a browser has loaded are only coherent with the
 //! on-disk segments while the same ffmpeg children keep writing them, so
 //! a mid-playback wipe leaves the player chasing deleted segments. Every
-//! start bumps the session's player count and every `HlsStop` lowers it;
-//! the ffmpeg children are killed and the segment directory deleted only
-//! when the last player goes away, so one page closing cannot cut the
-//! stream from the others.
+//! start bumps the session's player count and every `HlsStop` lowers it, so
+//! one page closing cannot cut the stream from the others. When the last
+//! player goes away the session goes idle for a grace window (see
+//! [`HlsSession::idle_since`]): a resume inside it reuses the segments
+//! already on disk instead of restarting the transcode from zero, and `reap`
+//! terminates the session once the grace expires.
 //!
 //! All segments live on the shared `mkstack-hls-claim` volume: mktranscode
 //! mounts it read-write, the web app mounts it read-only. Segments are a
-//! working set, not a store: they are deleted on stop and swept by age when
-//! no stop ever arrived (page crash, pod restart).
+//! working set, not a store: they are deleted after the idle grace that
+//! follows the last stop, and swept by age when no stop ever arrived (page
+//! crash, pod restart).
 
 use mk_lib_common::mk_lib_common_ffmpeg;
 use serde_json::Value;
@@ -127,6 +130,12 @@ const KEYFRAME_MIN_INTERVAL_FRAMES: i32 = 60;
 const HLS_SWEEP_AGE: Duration = Duration::from_hours(2);
 /// Minimum time between directory sweeps.
 const HLS_SWEEP_INTERVAL: Duration = Duration::from_secs(300);
+/// How long a session with no players survives its last stop before `reap`
+/// terminates it. A resume inside the grace reuses the segments already on
+/// disk — a fresh transcode would restart from zero and the resume seek
+/// would land on segments that do not exist yet (see
+/// [`HlsSession::idle_since`]).
+const HLS_IDLE_GRACE: Duration = Duration::from_secs(15 * 60);
 
 #[derive(Debug, Clone, Copy)]
 struct RenditionPlan {
@@ -168,6 +177,11 @@ struct HlsSession {
     /// (every segment on disk, `#EXT-X-ENDLIST` written) and stays
     /// reusable.
     exit_failed: bool,
+    /// Set when `stop` drops the player count to zero: the session (and its
+    /// segments) survive the stop so a resume inside [`HLS_IDLE_GRACE`]
+    /// reuses them instead of restarting the transcode from zero. A start
+    /// clears it; `reap` terminates the session once the grace expires.
+    idle_since: Option<Instant>,
 }
 
 impl HlsSession {
@@ -558,6 +572,9 @@ impl HlsManager {
         if let Some(session) = self.sessions.get_mut(&key) {
             if session.is_reusable() && tokio::fs::metadata(&master_path).await.is_ok() {
                 session.players += 1;
+                // An idle resume is a live session again: the grace clock
+                // stops (a later stop restarts it).
+                session.idle_since = None;
                 eprintln!(
                     "mktranscode: hls session reused for {guid} {} (player {}) (input {media_path})",
                     selection_label(tracks),
@@ -607,6 +624,7 @@ impl HlsManager {
             players: 1,
             children: Vec::new(),
             exit_failed: false,
+            idle_since: None,
         };
         for rendition in &renditions {
             let args = ffmpeg_args(media_path, &dir, rendition, tracks, sub_codec, audio);
@@ -654,11 +672,15 @@ impl HlsManager {
         Ok(dir.join("master.m3u8").to_string_lossy().into_owned())
     }
 
-    /// Registers one player leaving the `(guid, tracks)` session. The
-    /// ffmpeg children are killed and the segment directory deleted only
-    /// when the last player goes away; other selections of the same file
-    /// are untouched. Returns true when the session was actually torn
-    /// down.
+    /// Registers one player leaving the `(guid, tracks)` session. When the
+    /// last player goes away the session goes idle — the ffmpeg children
+    /// and the segment directory survive [`HLS_IDLE_GRACE`] so a resume
+    /// reuses the segments already on disk instead of restarting the
+    /// transcode from zero (the resume seek would otherwise land on
+    /// segments that do not exist yet). `reap` terminates an idle session
+    /// once the grace expires; other selections of the same file are
+    /// untouched. Returns true when the session was actually torn down
+    /// (only possible for an untracked stop that still frees its segments).
     pub async fn stop(&mut self, guid: &Uuid, tracks: TrackSelection) -> bool {
         let key = (*guid, tracks);
         let Some(session) = self.sessions.get_mut(&key) else {
@@ -683,19 +705,16 @@ impl HlsManager {
             );
             return false;
         }
-        let Some(mut session) = self.sessions.remove(&key) else {
-            // Cannot happen: the count reached zero above while the
-            // session was still tracked.
-            return false;
-        };
-        Self::kill_session(&mut session);
-        let dir = session_dir(guid, tracks);
-        if let Err(error) = tokio::fs::remove_dir_all(&dir).await
-            && error.kind() != std::io::ErrorKind::NotFound
-        {
-            eprintln!("mktranscode: hls cleanup failed for {guid} ({error})");
-        }
-        true
+        // Last player gone: idle, not dead. A resume inside the grace
+        // reuses the session (start clears idle_since); reap terminates it
+        // once the grace expires.
+        session.idle_since = Some(Instant::now());
+        eprintln!(
+            "mktranscode: hls session for {guid} {} idle (kept {HLS_IDLE_GRACE:?} for resume; input {})",
+            selection_label(tracks),
+            session.media_path
+        );
+        false
     }
 
     /// Reaps exited ffmpeg children. Sessions whose children all exited
@@ -727,6 +746,38 @@ impl HlsManager {
             // failure so `is_reusable` still knows the session went stale.
             if any_failed {
                 session.exit_failed = true;
+            }
+        }
+        // Terminate sessions whose last player left more than the idle
+        // grace ago (see `stop`): kill the children and free the segments.
+        // A resume inside the grace reused them instead; one after it gets
+        // a fresh transcode from zero.
+        let expired: Vec<(Uuid, TrackSelection)> = self
+            .sessions
+            .iter()
+            .filter(|(_, session)| {
+                session
+                    .idle_since
+                    .is_some_and(|since| since.elapsed() > HLS_IDLE_GRACE)
+            })
+            .map(|(key, _)| *key)
+            .collect();
+        for key in expired {
+            let Some(mut session) = self.sessions.remove(&key) else {
+                continue;
+            };
+            eprintln!(
+                "mktranscode: hls session for {} {} expired after idle grace (input {})",
+                key.0,
+                selection_label(key.1),
+                session.media_path
+            );
+            Self::kill_session(&mut session);
+            let dir = session_dir(&key.0, key.1);
+            if let Err(error) = tokio::fs::remove_dir_all(&dir).await
+                && error.kind() != std::io::ErrorKind::NotFound
+            {
+                eprintln!("mktranscode: hls cleanup failed for {} ({error})", key.0);
             }
         }
         self.sweep_expired().await;
@@ -865,7 +916,45 @@ mod tests {
             players: 1,
             children: Vec::new(),
             exit_failed,
+            idle_since: None,
         }
+    }
+
+    #[tokio::test]
+    async fn last_stop_marks_session_idle_instead_of_killing() {
+        // The resume flow: the last player leaves mid-movie (Back, or a
+        // channel restart that never sent a stop). The session must survive
+        // the stop so a resume inside the grace reuses the segments already
+        // on disk — tearing it down would force a fresh transcode from zero
+        // and the resume seek would land on segments that do not exist yet.
+        let mut manager = HlsManager::new();
+        let guid = uuid::Uuid::now_v7();
+        manager
+            .sessions
+            .insert((guid, no_tracks()), test_session(false));
+        let torn_down = manager.stop(&guid, no_tracks()).await;
+        assert!(!torn_down);
+        let session = manager
+            .sessions
+            .get(&(guid, no_tracks()))
+            .expect("session survives the last stop");
+        assert_eq!(session.players, 0);
+        assert!(session.idle_since.is_some());
+    }
+
+    #[tokio::test]
+    async fn stop_with_remaining_players_keeps_session_active() {
+        // Two players on one session (the web page and the Roku at once):
+        // one leaving must not idle the session the other still plays.
+        let mut manager = HlsManager::new();
+        let guid = uuid::Uuid::now_v7();
+        let mut session = test_session(false);
+        session.players = 2;
+        manager.sessions.insert((guid, no_tracks()), session);
+        manager.stop(&guid, no_tracks()).await;
+        let session = manager.sessions.get(&(guid, no_tracks())).unwrap();
+        assert_eq!(session.players, 1);
+        assert!(session.idle_since.is_none());
     }
 
     #[test]

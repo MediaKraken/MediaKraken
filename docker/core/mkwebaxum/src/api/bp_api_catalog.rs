@@ -46,7 +46,7 @@
 use super::bp_api_image::{BACKDROP_THUMB_WIDTH, POSTER_THUMB_WIDTH};
 use crate::AppState;
 use crate::mk_lib_database;
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{Method, StatusCode};
 use axum::response::IntoResponse;
 use axum_session_auth::*;
@@ -55,9 +55,13 @@ use mk_lib_common::mk_lib_common_enum_media_type::DLMediaType;
 use serde_json::{Value, json};
 use sqlx::postgres::PgPool;
 
-/// How many titles one catalog call returns. The Roku grid virtualizes, so
-/// a single page covering the whole library is enough for v1.
+/// Upper bound on one catalog page. The Roku grid virtualizes and pages
+/// lazily (a short page — fewer items than the requested limit — ends the
+/// walk), so no single response has to cover the whole library; this cap
+/// keeps a hand-edited `limit` from asking for an unbounded page.
 const CATALOG_LIMIT: i64 = 1000;
+/// Default page size when a client asks for no `limit`.
+const CATALOG_DEFAULT_LIMIT: i64 = 1000;
 
 /// How many top-billed cast members the detail document carries.
 const DETAIL_CAST_LIMIT: usize = 10;
@@ -75,11 +79,39 @@ fn movie_year(release_date: &str) -> &str {
         .unwrap_or("")
 }
 
+/// Query parameters of one catalog page. All optional: absent values fall
+/// back to the whole-library default (what the channel's first build asked
+/// for). A page returning fewer items than its `limit` is the last one —
+/// the client walks forward until that happens, so no total is reported.
+#[derive(Debug, serde::Deserialize)]
+pub struct CatalogQuery {
+    offset: Option<i64>,
+    limit: Option<i64>,
+    /// Watch-status filter for the listing: absent/empty lists everything,
+    /// `unwatched`/`watched` filter on the user's status flag. Allow-listed
+    /// below — the query does a JSON key lookup, so only known keys pass.
+    status: Option<String>,
+}
+
+/// The watch-status values a catalog page accepts, mirroring the media
+/// movie filter's status values (`unwatched` is the special negation,
+/// `in_progress` the saved-resume-position match; the rest are
+/// `mm_status_user_json` keys). Anything else falls back to "no filter".
+fn catalog_status_filter(status: Option<&str>) -> &'static str {
+    match status {
+        Some("unwatched") => "unwatched",
+        Some("watched") => "watched",
+        Some("in_progress") => "in_progress",
+        _ => "",
+    }
+}
+
 pub async fn api_catalog(
     State(state): State<AppState>,
     method: Method,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     Path(category): Path<String>,
+    Query(query): Query<CatalogQuery>,
 ) -> impl IntoResponse {
     let current_user = auth.current_user.clone().unwrap_or_default();
     if !Auth::<mk_lib_database::mk_lib_database_user::User, i64, PgPool>::build(
@@ -107,6 +139,15 @@ pub async fn api_catalog(
             .into_response();
     }
 
+    // Clamp the page window: offset counts from zero, limit from one title
+    // up to the whole-library cap. Garbage values fall back to the defaults
+    // rather than failing the page.
+    let offset = query.offset.filter(|value| *value >= 0).unwrap_or(0);
+    let limit = query
+        .limit
+        .filter(|value| (1..=CATALOG_LIMIT).contains(value))
+        .unwrap_or(CATALOG_DEFAULT_LIMIT);
+
     let rows = match mk_lib_database::database_media::mk_lib_database_media_movie::
         mk_lib_database_media_movie_filter_read(
             &state.sqlx_pool_ro,
@@ -115,9 +156,9 @@ pub async fn api_catalog(
             "",
             "",
             "",
-            "",
-            0,
-            CATALOG_LIMIT,
+            catalog_status_filter(query.status.as_deref()),
+            offset,
+            limit,
         )
         .await
     {
@@ -150,13 +191,23 @@ pub async fn api_catalog(
                 "title": row.mm_metadata_movie_name,
                 "subtitle": movie_year(&row.mm_date),
                 "poster": poster,
+                // The representative media file's path: clients that play
+                // the file directly (theater_thin via the Pi controller)
+                // resolve it without a second query. The Roku channel
+                // ignores it (it plays through hls/start by guid).
+                "media_path": row.mm_media_path,
             })
         })
         .collect();
 
     (
         StatusCode::OK,
-        axum::Json(json!({"category": "movie", "items": items})),
+        axum::Json(json!({
+            "category": "movie",
+            "items": items,
+            "offset": offset,
+            "limit": limit,
+        })),
     )
         .into_response()
 }
@@ -577,5 +628,18 @@ mod tests {
     fn chapters_from_ffprobe_missing_key_yields_empty_list() {
         assert!(chapters_from_ffprobe(&json!({})).is_empty());
         assert!(chapters_from_ffprobe(&json!({"chapters": "nope"})).is_empty());
+    }
+
+    #[test]
+    fn catalog_status_filter_allow_lists_known_values() {
+        // Absent = no filter (the whole-library default).
+        assert_eq!(catalog_status_filter(None), "");
+        assert_eq!(catalog_status_filter(Some("unwatched")), "unwatched");
+        assert_eq!(catalog_status_filter(Some("watched")), "watched");
+        assert_eq!(catalog_status_filter(Some("in_progress")), "in_progress");
+        // The query does a JSON key lookup, so unknown keys fall back to
+        // "no filter" rather than reaching the database.
+        assert_eq!(catalog_status_filter(Some("")), "");
+        assert_eq!(catalog_status_filter(Some("garbage")), "");
     }
 }

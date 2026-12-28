@@ -14,19 +14,24 @@
 sub init()
     ' Static category list mirroring theater_tizen's layout. Only "movie"
     ' has a server endpoint in v1; the other tiles explain themselves.
+    ' `status` filters the movie listing by watch status ("" = everything,
+    ' "unwatched"/"watched" filter on the user's status flag); every entry
+    ' carries it so the field is always present.
     m.categories = [
-        { title: "Movies",        slug: "movie",        icon: "cat-movie",     available: true }
-        { title: "Music",         slug: "music",        icon: "cat-music",     available: false }
-        { title: "TV",            slug: "tv",           icon: "cat-tv",        available: false }
-        { title: "Sports",        slug: "sports",       icon: "cat-sports",    available: false }
-        { title: "Live TV",       slug: "livetv",       icon: "cat-livetv",    available: false }
-        { title: "Image Gallery", slug: "imagegallery", icon: "cat-photo",     available: false }
-        { title: "Games",         slug: "games",        icon: "cat-games",     available: false }
-        { title: "Books",         slug: "books",        icon: "cat-books",     available: false }
-        { title: "iRadio",        slug: "iradio",       icon: "cat-radio",     available: false }
-        { title: "Home Movies",   slug: "home_media",   icon: "cat-homemovie", available: false }
-        { title: "3D",            slug: "3D",           icon: "cat-3d",        available: false }
-        { title: "Internet",      slug: "internet",     icon: "cat-internet",  available: false }
+        { title: "Movies",        slug: "movie",        icon: "cat-movie",     available: true,  status: "" }
+        { title: "Unwatched",     slug: "movie",        icon: "cat-movie",     available: true,  status: "unwatched" }
+        { title: "Watched",       slug: "movie",        icon: "cat-movie",     available: true,  status: "watched" }
+        { title: "Music",         slug: "music",        icon: "cat-music",     available: false, status: "" }
+        { title: "TV",            slug: "tv",           icon: "cat-tv",        available: false, status: "" }
+        { title: "Sports",        slug: "sports",       icon: "cat-sports",    available: false, status: "" }
+        { title: "Live TV",       slug: "livetv",       icon: "cat-livetv",    available: false, status: "" }
+        { title: "Image Gallery", slug: "imagegallery", icon: "cat-photo",     available: false, status: "" }
+        { title: "Games",         slug: "games",        icon: "cat-games",     available: false, status: "" }
+        { title: "Books",         slug: "books",        icon: "cat-books",     available: false, status: "" }
+        { title: "iRadio",        slug: "iradio",       icon: "cat-radio",     available: false, status: "" }
+        { title: "Home Movies",   slug: "home_media",   icon: "cat-homemovie", available: false, status: "" }
+        { title: "3D",            slug: "3D",           icon: "cat-3d",        available: false, status: "" }
+        { title: "Internet",      slug: "internet",     icon: "cat-internet",  available: false, status: "" }
     ]
 
     m.loginGroup = m.top.findNode("loginGroup")
@@ -61,6 +66,10 @@ sub init()
     m.categoriesGrid.content = buildCategoryContent()
     m.categoriesGrid.observeField("itemSelected", "onCategorySelected")
     m.moviesGrid.observeField("itemSelected", "onMovieSelected")
+    ' Focus near the end of the loaded pages fetches the next one (see
+    ' onMovieGridFocused): the listing is paginated server-side, and the
+    ' grid only ever holds what has been walked so far.
+    m.moviesGrid.observeField("itemFocused", "onMovieGridFocused")
     m.detailPlay.observeField("itemSelected", "onDetailPlay")
     m.player.observeField("state", "onPlayerState")
     m.chapterList.observeField("itemSelected", "onChapterSelected")
@@ -69,6 +78,12 @@ sub init()
     m.cookie = MK_GetSessionCookie()
     m.currentCategory = invalid
     m.movieItems = []
+    ' Catalog paging state (see loadCatalog/onCatalogResult): the next
+    ' page's offset, whether the short last page has been reached, and the
+    ' content node the pages append into.
+    m.catalogOffset = 0
+    m.catalogDone = true
+    m.movieContent = invalid
     m.detailGuid = ""
     ' Set when showMovieDetail opens; marks the OK key press that opened the
     ' detail view so the scene's OK handler (see onKeyEvent) does not read
@@ -241,9 +256,21 @@ sub onCategorySelected()
     if index < 0 or index >= m.categories.Count() then return
     entry = m.categories[index]
     if entry.available
+        ' Re-selecting the category already on screen with a loaded
+        ' listing: keep the pages and the scroll position instead of
+        ' dropping back to the first page. The status is part of the
+        ' identity — "Movies" and "Unwatched" share the movie slug but
+        ' are different listings.
+        if m.currentCategory <> invalid and m.currentCategory.slug = entry.slug and m.currentCategory.status = entry.status and m.movieItems.Count() > 0
+            showMovies()
+            return
+        end if
         m.currentCategory = entry
         m.movieItems = []
-        m.moviesGrid.content = CreateObject("roSGNode", "ContentNode")
+        m.catalogOffset = 0
+        m.catalogDone = false
+        m.movieContent = CreateObject("roSGNode", "ContentNode")
+        m.moviesGrid.content = m.movieContent
         showMovies()
         loadCatalog()
     else
@@ -251,20 +278,54 @@ sub onCategorySelected()
     end if
 end sub
 
+' Titles per catalog page. The grid shows ten per screen; a page of sixty
+' keeps every response small while leaving several screens of scroll before
+' the next fetch is due. (A function, not a `const`: this firmware's
+' BrightScript rejects module-level `const` declarations.)
+function catalogPageSize() as integer
+    return 60
+end function
+
+' Fetch the next page once focus is this many items from the end of what is
+' loaded (roughly a screen and a half of margin for the round trip).
+function catalogPrefetchMargin() as integer
+    return 15
+end function
+
 sub loadCatalog()
     ' Ignore re-entry for the same category while a fetch is in flight. A
     ' fetch for a different category is superseded: its result is dropped by
     ' the category check in onCatalogResult (the running task keeps itself
     ' alive through its own thread, so replacing the reference is safe).
-    if m.catalogTask <> invalid and m.catalogTask.state = "run" and m.catalogTask.category = m.currentCategory.slug then return
+    ' The status is part of the fetch identity: "Movies" and "Unwatched"
+    ' share the movie slug, so a slug-only check would mistake one
+    ' listing's in-flight fetch for the other's.
+    if m.catalogTask <> invalid and m.catalogTask.state = "run" and m.catalogTask.category = m.currentCategory.slug and m.catalogTask.status = m.currentCategory.status then return
     m.movStatus.text = "Loading titles..."
     task = CreateObject("roSGNode", "CatalogTask")
     task.serverUrl = MK_GetServerUrl()
     task.cookie = m.cookie
     task.category = m.currentCategory.slug
+    task.status = m.currentCategory.status
+    ' One page at a time: the first fetch starts at zero, later fetches
+    ' (see onMovieGridFocused) continue after everything loaded so far.
+    task.offset = m.catalogOffset
+    task.limit = catalogPageSize()
     task.observeField("result", "onCatalogResult")
     m.catalogTask = task
     task.control = "RUN"
+end sub
+
+' Focus moved within the movie grid: near the end of the loaded pages and
+' more pages may exist, fetch the next one. Appends rather than replaces,
+' so focus and the already-loaded posters never move under the user.
+sub onMovieGridFocused()
+    if m.catalogDone or m.catalogTask <> invalid then return
+    loaded = m.movieItems.Count()
+    if loaded = 0 then return
+    index = m.moviesGrid.itemFocused
+    if index < 0 or index < loaded - catalogPrefetchMargin() then return
+    loadCatalog()
 end sub
 
 sub onCatalogResult()
@@ -272,8 +333,9 @@ sub onCatalogResult()
     if task = invalid then return
     result = task.result
     if result = invalid then return
-    ' Drop results of a fetch the user has navigated away from.
-    if m.currentCategory = invalid or result.category <> m.currentCategory.slug then return
+    ' Drop results of a fetch the user has navigated away from (the status
+    ' is part of the identity — see loadCatalog).
+    if m.currentCategory = invalid or result.category <> m.currentCategory.slug or result.status <> m.currentCategory.status then return
     m.catalogTask = invalid
 
     if not result.ok
@@ -285,8 +347,20 @@ sub onCatalogResult()
         return
     end if
 
-    content = CreateObject("roSGNode", "ContentNode")
-    m.movieItems = []
+    ' First page replaces the listing; a later page appends to the content
+    ' node already on screen, so focus and loaded posters never move.
+    appending = result.DoesExist("offset") and result.offset > 0
+    if appending
+        if m.movieContent = invalid
+            m.movieContent = CreateObject("roSGNode", "ContentNode")
+            m.moviesGrid.content = m.movieContent
+        end if
+    else
+        m.movieItems = []
+        m.movieContent = CreateObject("roSGNode", "ContentNode")
+        m.moviesGrid.content = m.movieContent
+    end if
+
     for each item in result.items
         if type(item) = "roAssociativeArray"
             title = ""
@@ -299,7 +373,7 @@ sub onCatalogResult()
             guid = ""
             if item.DoesExist("guid") then guid = item.guid
 
-            node = content.createChild("ContentNode")
+            node = m.movieContent.createChild("ContentNode")
             node.title = title
             node.shortDescriptionLine1 = title
             node.shortDescriptionLine2 = subtitle
@@ -307,12 +381,21 @@ sub onCatalogResult()
             m.movieItems.push({ guid: guid, title: title })
         end if
     end for
-    m.moviesGrid.content = content
+
+    ' Page bookkeeping: advance past everything received (the first page
+    ' starts the walk at zero), and stop once a page comes back short —
+    ' the server's end-of-listing signal.
+    received = 0
+    if type(result.items) = "roArray" then received = result.items.Count()
+    m.catalogOffset = m.catalogOffset + received
+    if received < catalogPageSize() then m.catalogDone = true
 
     count = m.movieItems.Count()
     noun = "titles"
     if count = 1 then noun = "title"
-    m.movStatus.text = count.toStr() + " " + noun + "    OK: details    Back: categories"
+    more = ""
+    if not m.catalogDone then more = "    (scroll for more)"
+    m.movStatus.text = count.toStr() + " " + noun + more + "    OK: details    Back: categories"
 end sub
 
 ' --------------------------------------------------------------- detail ---
@@ -807,6 +890,20 @@ sub seekNextChapter()
     m.player.seek = target.position
 end sub
 
+' Skip to the previous chapter from the current position. Inside the first
+' chapter (or before every chapter start) there is nothing behind, so the
+' press does nothing — the mirror of seekNextChapter's last-chapter no-op.
+sub seekPrevChapter()
+    if m.chapters.Count() = 0 then return
+    position = m.player.position
+    if position = invalid then return
+    current = chapterIndexAt(position)
+    if current <= 0 then return
+    target = m.chapters[current - 1]
+    print("MK-DBG: chapter prev index=" + current.toStr() + " -> " + (current - 1).toStr() + " seek=" + target.position.toStr())
+    m.player.seek = target.position
+end sub
+
 sub openChapterOverlay()
     ' No markers at all (media without chapters, or the fetch failed and
     ' is not running): say so instead of showing an empty list. While the
@@ -1227,6 +1324,19 @@ function onKeyEvent(key as string, press as boolean) as boolean
     ' "next chapter" from "open the chapter overlay" (see onChapterKey).
     if (key = "options" or key = "info") and m.view = "playing"
         return onChapterKey(press)
+    end if
+    if m.view = "playing"
+        ' Left/right skip chapters (right mirrors the * key's short press;
+        ' left is the way back). The Video node does not consume the arrow
+        ' keys, so they bubble here — press-only, no hold semantics.
+        if key = "left"
+            seekPrevChapter()
+            return true
+        end if
+        if key = "right"
+            seekNextChapter()
+            return true
+        end if
     end if
     if not press then return false
     if key = "options" or key = "info"

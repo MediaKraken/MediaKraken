@@ -13,7 +13,7 @@ Please see the WIKI for documentation.<BR>
 <UL style="color:white">
 <LI>100% Open Source, no "premium", paid betas, restricted access or other nonsense.
 <LI>Native server will run under Linux via K8s
-<LI>Native client support for Android, iOS, MacOSX, Linux and Windows
+<LI>Native client support for Android, Linux and Windows
 <li>GPU acceleration support
 <li>"Link" servers together so they can display each others media
 <LI>Central database implemented via PostgreSQL w/CNPG plugin for clustering

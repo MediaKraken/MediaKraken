@@ -4,7 +4,15 @@
         <field id="serverUrl" type="string" />
         <field id="cookie" type="string" />
         <field id="category" type="string" />
-        <!-- result: { ok: boolean, category: string, items: [], code: integer, detail: string } -->
+        <!-- Watch-status filter for the listing ("" = everything,
+             "unwatched"/"watched"); absent = the server default. -->
+        <field id="status" type="string" />
+        <!-- One page of the listing: offset (first item index) and limit
+             (page size). Absent/invalid values fall back to the server's
+             whole-library default. -->
+        <field id="offset" type="integer" />
+        <field id="limit" type="integer" />
+        <!-- result: { ok: boolean, category: string, status: string, items: [], offset: integer, code: integer, detail: string } -->
         <field id="result" type="assocarray" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/CatalogTask.brs" />
