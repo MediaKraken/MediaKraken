@@ -6,13 +6,13 @@ mkmetadata
 mkhardwarescanner
 
 mkwebaxum
-    in metadata pages - list/detail page.....don't have the mismatch button there...cant not match itself - it's only valid on media pages
-    pagination numbers should be formatted per internationalization
-    metadata list.....shows unavailable....even though media exists for it
-    person as seen in......should split by movies and tv shows, movies first
-    admin dashboard - scale top columns 2 and 3 to use more of the page space
-    logging page no longer responds....I'm guessing loki filled up, make a cron to purge everything older than 7 days
-    admin dashboard - can the last IP of a user be listed after session expires
+    [x] in metadata pages - list/detail page.....don't have the mismatch button there...cant not match itself - it's only valid on media pages
+    [x] pagination numbers should be formatted per internationalization
+    [x] metadata list.....shows unavailable....even though media exists for it
+    [x] person as seen in......should split by movies and tv shows, movies first
+    [x] admin dashboard - scale top columns 2 and 3 to use more of the page space
+    [x] logging page no longer responds....I'm guessing loki filled up, make a cron to purge everything older than 7 days
+    [x] admin dashboard - can the last IP of a user be listed after session expires
 
 mkircodes
 

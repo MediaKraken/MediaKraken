@@ -663,6 +663,23 @@ async fn rate_limit_auth(State(state): State<AppState>, req: Request, next: Next
     next.run(req).await
 }
 
+/// The client IP of a request, for recording (the login handlers persist it
+/// as the user's last IP): the connector's peer address, overridden by the
+/// first `X-Forwarded-For` hop when the ingress proxy provides one — the
+/// same resolution the auth rate limiter uses (behind envoy the peer is
+/// shared by all clients). `None` only when neither source has an address.
+pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<String> {
+    let forwarded = headers
+        .get(header::HeaderName::from_static("x-forwarded-for"))
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    forwarded
+        .map(str::to_string)
+        .or_else(|| peer.map(|addr| addr.ip().to_string()))
+}
+
 #[tokio::main]
 async fn main() {
     // The dependency graph links both the `ring` and `aws-lc-rs` rustls

@@ -2123,6 +2123,18 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 103).await?;
     }
 
+    if version_no < 104 {
+        // Last sign-in IP per user: recorded on every successful login so
+        // the admin pages can show where a user last connected from even
+        // after their session row is gone.
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_axum_users ADD COLUMN IF NOT EXISTS last_ip character varying(64);"#,
+        )
+        .execute(sqlx_pool)
+        .await?;
+        mk_lib_database_version_update(sqlx_pool, 104).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

@@ -72,7 +72,11 @@ pub async fn mk_lib_database_metadata_movie_read(
              mm_metadata_movie_name_alt,
              mm_metadata_movie_json->>'release_date' as mm_date,
              mm_metadata_movie_localimage_json->>'Poster' as mm_poster,
-             'unavailable' as mm_availibility,
+             case when exists (
+                 select 1 from mm_media m
+                 where m.mm_media_metadata_guid =
+                       mm_metadata_movie.mm_metadata_movie_guid
+             ) then 'available' else 'unavailable' end as mm_availibility,
              (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
              mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
              (mm_metadata_movie_json->'genres')::jsonb as mm_genre,
@@ -125,7 +129,11 @@ pub async fn mk_lib_database_metadata_movie_read(
             mm_metadata_movie_name_alt,
             mm_metadata_movie_json->>'release_date' as mm_date,
             mm_metadata_movie_localimage_json->>'Poster' as mm_poster,
-            'unavailable' as mm_availibility,
+            case when exists (
+                select 1 from mm_media m
+                where m.mm_media_metadata_guid =
+                      mm_metadata_movie.mm_metadata_movie_guid
+            ) then 'available' else 'unavailable' end as mm_availibility,
             (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
             mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
             (mm_metadata_movie_json->'genres')::jsonb as mm_genre,
@@ -498,7 +506,11 @@ pub async fn mk_lib_database_metadata_movie_detail_by_guid(
              mm_metadata_movie_json->>'release_date' as mm_date,
              coalesce(mm_metadata_movie_localimage_json->>'Poster', '') as mm_poster,
             coalesce(mm_metadata_movie_localimage_json->>'Backdrop', '') as mm_backrop,
-             'unavailable' as mm_availibility,
+            case when exists (
+                select 1 from mm_media m
+                where m.mm_media_metadata_guid =
+                      mm_metadata_movie.mm_metadata_movie_guid
+            ) then 'available' else 'unavailable' end as mm_availibility,
              (mm_metadata_movie_json->'runtime')::int as mm_metadata_runtime,
              mm_metadata_movie_json->>'tagline' as mm_metadata_tagline,
              (mm_metadata_movie_json->'genres')::jsonb as mm_genre,

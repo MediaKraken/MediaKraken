@@ -2,7 +2,8 @@
 //! channel).
 //!
 //! `GET /thumbs/{width}/{*path}` serves `metadata/{path}` resized to
-//! `width` pixels wide (aspect preserved) as a JPEG. The Roku grid
+//! `width` pixels wide (aspect preserved) as a JPEG, through libvips's
+//! shrink-on-load thumbnail pipeline (`mk_lib_image_vips`). The Roku grid
 //! (`basePosterSize` [240, 340]) and detail backdrop (1920x1080) decode
 //! every image they load into RAM at full size — TMDB originals (posters
 //! up to ~2000px, backdrops up to 3840px) are heavy on a Roku with
@@ -91,9 +92,13 @@ pub async fn api_image_thumbed(
     // Cache miss or stale: regenerate on a blocking thread (the library
     // function does the decode itself). Written to a unique temp path and
     // renamed into place, so concurrent readers never see a half-written
-    // JPEG.
-    let temp = format!("{cached}.{}.tmp", uuid::Uuid::now_v7().as_simple());
-    match mk_lib_image::mk_lib_image::mk_image_file_resize_width(&source, &temp, width).await {
+    // JPEG. The temp name ends in `.jpg`: the libvips engine picks its
+    // encoder from the extension, and the cache always holds JPEG (it is
+    // served as `image/jpeg` regardless of the source's extension).
+    let temp = format!("{cached}.{}.tmp.jpg", uuid::Uuid::now_v7().as_simple());
+    match mk_lib_image::mk_lib_image_vips::mk_lib_image_resize_width_vips(&source, &temp, width)
+        .await
+    {
         Ok(true) => {
             if tokio::fs::rename(&temp, &cached).await.is_ok() {
                 return respond_file(&cached, "image/jpeg").await;

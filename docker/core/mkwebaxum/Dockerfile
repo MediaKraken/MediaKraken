@@ -51,6 +51,8 @@ FROM alpine:latest AS runtime
 WORKDIR /mediakraken
 
 # Install runtime OS packages before copying changing application artifacts
+# (vips: the shared library the binary links for the /thumbs on-the-fly
+# resizing — the build stage gets the headers from the base image)
 RUN apk add --no-cache \
     musl-locales \
     libssl3 \
@@ -58,13 +60,22 @@ RUN apk add --no-cache \
     cifs-utils \
     nfs-utils \
     libsmbclient \
-    samba-client
+    samba-client \
+    vips \
+    vips
 
 # Copy static system metadata and CA bundle before volatile app files
 COPY --from=builder /etc/passwd /etc/passwd
 COPY --from=builder /etc/group /etc/group
 COPY --from=builder /wait /wait
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+
+# The /thumbs on-the-fly resize cache lives under the workdir, which is
+# root-owned (COPY'd artifacts) while the app runs as `mediakraken` — the
+# runtime user cannot mkdir inside /mediakraken, so pre-create the cache
+# directory with the right ownership. Ephemeral per pod by design: it is a
+# decode cache, and a miss just regenerates from the metadata volume.
+RUN mkdir -p /mediakraken/thumbs_cache && chown mediakraken:mediakraken /mediakraken/thumbs_cache
 
 # Copy frequently changing application binary and static assets last
 COPY --from=builder /mediakraken/mkwebapp /mediakraken/mkwebapp

@@ -9,7 +9,6 @@ use axum::{
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
-use mk_lib_common::mk_lib_common_pagination;
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, postgres::PgPool};
 use std::collections::{HashMap, HashSet};
@@ -184,7 +183,9 @@ pub async fn user_metadata_person(
                 );
             }
         };
-        let pagination_html = mk_lib_common_pagination::mk_lib_common_paginate(
+        let pagination_html = user_preferences::paginate_for_user(
+            &state.sqlx_pool_ro,
+            current_user.id,
             total_pages,
             page,
             "/user/metadata/person".to_string(),
@@ -408,11 +409,12 @@ fn collect_credit_entries(
 }
 
 /// Resolve a person's TMDB combined credits to local metadata cards, split
-/// into cast and crew. One batched query per table against the media_id
-/// btree indexes; entries are deduped per (media_type, id) and sorted
-/// newest-first, then by name. The cards additionally carry the current
-/// user's status flags (two batched queries, movies and TV) for their
-/// favorite/watched/good/bad/trash toggles.
+/// into movies and TV shows (the template renders movies first). One
+/// batched query per table against the media_id btree indexes; entries are
+/// deduped per (media_type, id) and sorted newest-first, then by name. The
+/// cards additionally carry the current user's status flags (two batched
+/// queries, movies and TV) for their favorite/watched/good/bad/trash
+/// toggles.
 async fn resolve_as_seen_credits(
     pool: &PgPool,
     blob: &serde_json::Value,
@@ -537,15 +539,31 @@ async fn resolve_as_seen_credits(
         cards
     };
 
-    (build(&cast_entries), build(&crew_entries))
+    // One card list per media type, movies first (the template renders the
+    // movie section ahead of the TV one): cast and crew entries for the
+    // same title merge into a single card — cast entries are chained first
+    // and `build` dedupes per (media_type, id), so the character role wins
+    // when a person has both a cast and a crew credit for a title.
+    let mut movie_entries: Vec<(String, i32, String, String)> = Vec::new();
+    let mut tv_entries: Vec<(String, i32, String, String)> = Vec::new();
+    for entry in cast_entries.iter().chain(crew_entries.iter()) {
+        // collect_credit_entries already filtered to "movie"/"tv".
+        if entry.0 == "movie" {
+            movie_entries.push(entry.clone());
+        } else {
+            tv_entries.push(entry.clone());
+        }
+    }
+
+    (build(&movie_entries), build(&tv_entries))
 }
 
 #[derive(Template)]
 #[template(path = "bss_user/metadata/bss_user_metadata_person_detail.html")]
 struct TemplateMetaPersonDetailContext {
     template_data: serde_json::Value,
-    as_seen_cast: Vec<AsSeenCreditCard>,
-    as_seen_crew: Vec<AsSeenCreditCard>,
+    as_seen_movies: Vec<AsSeenCreditCard>,
+    as_seen_tv: Vec<AsSeenCreditCard>,
     page_title: Option<String>,
     is_admin: bool,
 }
@@ -577,7 +595,7 @@ pub async fn user_metadata_person_detail(
         let row = mk_lib_database::database_metadata::mk_lib_database_metadata_person::
             mk_lib_database_metadata_person_detail_by_guid(&state.sqlx_pool_ro, guid)
             .await;
-        let (template_data, as_seen_cast, as_seen_crew) = match row {
+        let (template_data, as_seen_movies, as_seen_tv) = match row {
             Ok(Some(row)) => {
                 let photo_path = extract_person_image_path(row.mm_metadata_person_image);
                 let template_data = crate::user::detail_map::person(
@@ -585,13 +603,13 @@ pub async fn user_metadata_person_detail(
                     &row.person_name,
                     &photo_path,
                 );
-                let (as_seen_cast, as_seen_crew) = resolve_as_seen_credits(
+                let (as_seen_movies, as_seen_tv) = resolve_as_seen_credits(
                     &state.sqlx_pool_ro,
                     &row.mm_metadata_person_meta_json,
                     current_user.id,
                 )
                 .await;
-                (template_data, as_seen_cast, as_seen_crew)
+                (template_data, as_seen_movies, as_seen_tv)
             }
             Ok(None) => {
                 return (
@@ -611,8 +629,8 @@ pub async fn user_metadata_person_detail(
             is_admin: current_user.is_authenticated()
                 && current_user.permissions.contains("Admin::View"),
             template_data,
-            as_seen_cast,
-            as_seen_crew,
+            as_seen_movies,
+            as_seen_tv,
             page_title: Some("MediaKraken Metadata Person Detail".to_string()),
         };
         let reply_html = template.render().unwrap();

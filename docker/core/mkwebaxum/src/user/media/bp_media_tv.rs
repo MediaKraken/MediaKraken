@@ -12,7 +12,6 @@ use axum::{
 };
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
-use mk_lib_common::mk_lib_common_pagination;
 use sqlx::postgres::PgPool;
 
 #[derive(Template)]
@@ -74,7 +73,9 @@ pub async fn user_media_tv(
                     );
                 }
             };
-        let pagination_html = match mk_lib_common_pagination::mk_lib_common_paginate(
+        let pagination_html = match user_preferences::paginate_for_user(
+            &state.sqlx_pool_ro,
+            current_user.id,
             total_pages,
             page,
             "/user/media/tv".to_string(),

@@ -36,6 +36,10 @@
                             <div class="font-medium">Last Signin</div>
                             <div>{% match template_user.last_signin %}{% when Some with (ts) %}{{ ts.format("%Y-%m-%d %H:%M") }}{% when None %}-{% endmatch %}</div>
                         </div>
+                        <div>
+                            <div class="font-medium">Last IP</div>
+                            <div>{% match template_user.last_ip %}{% when Some with (ip) %}{{ ip }}{% when None %}-{% endmatch %}</div>
+                        </div>
                     </div>
 
                     <form method="post" action="/admin/user/edit/{{ template_user.id }}" class="max-w-md space-y-4">

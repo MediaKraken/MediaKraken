@@ -149,6 +149,7 @@ pub struct DBUserList {
     pub email: Option<String>,
     pub last_signin: Option<DateTime<Utc>>,
     pub last_signoff: Option<DateTime<Utc>>,
+    pub last_ip: Option<String>,
 }
 
 pub async fn mk_lib_database_user_read(
@@ -157,7 +158,7 @@ pub async fn mk_lib_database_user_read(
     limit: i64,
 ) -> Result<Vec<DBUserList>, sqlx::Error> {
     let table_rows: Vec<DBUserList> = sqlx::query_as(
-        r#"select id, anonymous, username, email, last_signin, last_signoff from mm_axum_users order by LOWER(username) offset $1 limit $2"#,
+        r#"select id, anonymous, username, email, last_signin, last_signoff, last_ip from mm_axum_users order by LOWER(username) offset $1 limit $2"#,
     )
     .bind(offset)
     .bind(limit)
@@ -278,15 +279,23 @@ pub async fn mk_lib_database_user_login_verification(
     Ok(row.0)
 }
 
+/// Record a successful sign-in: stamps `last_signin` and, when the caller
+/// knows the client address, `last_ip` (the previous value is kept when it
+/// does not — a missing connector address must not erase the last known
+/// one).
 pub async fn mk_lib_database_user_login(
     sqlx_pool: &sqlx::PgPool,
     user_id: i64,
+    last_ip: Option<&str>,
 ) -> Result<(), sqlx::Error> {
     let mut transaction = sqlx_pool.begin().await?;
-    sqlx::query(r#"update mm_axum_users set last_signin = now() where id = $1"#)
-        .bind(user_id)
-        .execute(&mut *transaction)
-        .await?;
+    sqlx::query(
+        r#"update mm_axum_users set last_signin = now(), last_ip = coalesce($2, last_ip) where id = $1"#,
+    )
+    .bind(user_id)
+    .bind(last_ip)
+    .execute(&mut *transaction)
+    .await?;
     transaction.commit().await?;
     Ok(())
 }
@@ -478,6 +487,7 @@ mod tests {
             email: Some("test@example.com".to_string()),
             last_signin: None,
             last_signoff: None,
+            last_ip: Some("192.0.2.10".to_string()),
         };
         let json = serde_json::to_string(&list).unwrap();
         assert!(json.contains("\"id\":1"));
@@ -515,12 +525,13 @@ pub struct DBAdminUserRow {
     pub email: Option<String>,
     pub last_signin: Option<DateTime<Utc>>,
     pub last_signoff: Option<DateTime<Utc>>,
+    pub last_ip: Option<String>,
     pub is_admin: bool,
     pub is_active: bool,
 }
 
 /// The shared select list of the admin user queries.
-const ADMIN_USER_SELECT_SQL: &str = r#"select u.id, u.anonymous, u.username, u.email, u.last_signin, u.last_signoff,
+const ADMIN_USER_SELECT_SQL: &str = r#"select u.id, u.anonymous, u.username, u.email, u.last_signin, u.last_signoff, u.last_ip,
     exists (select 1 from mm_axum_user_permissions p
             where p.user_id = u.id and p.token = 'Admin::View') as is_admin,
     exists (select 1 from mm_session s
@@ -652,6 +663,25 @@ pub async fn mk_lib_database_user_active_sessions(
            WHERE expires IS NULL OR expires > (extract(epoch from now()))::bigint
            ORDER BY expires NULLS LAST"#,
     )
+    .fetch_all(sqlx_pool)
+    .await
+}
+
+/// Last sign-in IPs for a batch of user ids, in one set-based query (the
+/// admin dashboard's active-users list). Users without a recorded IP are
+/// absent from the result.
+pub async fn mk_lib_database_user_last_ips(
+    sqlx_pool: &sqlx::PgPool,
+    user_ids: &[i64],
+) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    if user_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    sqlx::query_as(
+        r#"SELECT id, last_ip FROM mm_axum_users
+           WHERE id = ANY($1) AND last_ip IS NOT NULL"#,
+    )
+    .bind(user_ids)
     .fetch_all(sqlx_pool)
     .await
 }

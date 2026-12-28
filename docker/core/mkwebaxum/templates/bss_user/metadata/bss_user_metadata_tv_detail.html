@@ -129,13 +129,6 @@
                         :class="trash ? 'text-red-600' : 'text-zinc-400 hover:text-red-500'">
                         {% include "icons/trash.svg" %}
                     </button>
-                    <button @click="reportInvalidMatch()" aria-label="Report invalid metadata match"
-                        class="rounded-md p-1 transition-transform active:scale-110"
-                        :class="invalidMatchSent ? 'text-orange-500' : 'text-zinc-400 hover:text-orange-400'"
-                        :disabled="invalidMatchSent"
-                        :title="invalidMatchSent ? 'Invalid match reported' : 'Report invalid metadata match'">
-                        {% include "icons/alert_triangle.svg" %}
-                    </button>
                 </div>
                 {% if let Some(overview) = template_data["mm_metadata_json"]["overview"].as_str() %}
                 <p class="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
@@ -236,9 +229,6 @@
             // pagehide flush below sends it so navigating away right after
             // a toggle does not drop the change.
             savePending: false,
-            // Whether an "invalid metadata match" report has been sent;
-            // the alert button disables itself once reported.
-            invalidMatchSent: false,
 
             // ---- show-level status (mm_metadata_user_status document) ----
 
@@ -378,24 +368,6 @@
                     if (inScope(episode)) this.applyEpisodeStatus(episode, status)
                 }
                 this.postEpisodeStatus(guids, status)
-            },
-
-            // One-shot "invalid metadata match" report to the admin feed;
-            // the server resolves the title from the guid and ignores
-            // duplicates.
-            async reportInvalidMatch() {
-                if (this.invalidMatchSent) return;
-                try {
-                    const response = await fetch('/user/user_metadata_invalid_match', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({ guid: this.guid, kind: 'tv' })
-                    });
-                    if (!response.ok) throw new Error('report failed');
-                    this.invalidMatchSent = true;
-                } catch (_error) {
-                    window.alert('Unable to report the invalid match.');
-                }
             }
         }
     }

@@ -96,6 +96,46 @@ pub async fn upsert_user_number_format_language(
     .await
 }
 
+/// Build the pagination bar with the user's configured number-format
+/// language applied to the page numbers and the "Showing X - Y of Z"
+/// range (the shared builder falls back to the server locale when the
+/// profile setting is unreadable). Every paginated list page renders
+/// through this so the numbers follow the same i18n setting as the rest
+/// of the user's formatted values.
+pub async fn paginate_for_user(
+    sqlx_pool: &PgPool,
+    user_id: i64,
+    total_items: i64,
+    page: i64,
+    base_url: String,
+    starts_with: Option<&str>,
+    pagination_count: i64,
+) -> Result<String, Box<dyn std::error::Error>> {
+    let language = load_user_number_format_language(sqlx_pool, user_id)
+        .await
+        .unwrap_or_else(|_| DEFAULT_NUMBER_FORMAT_LANGUAGE.to_string());
+    mk_lib_common::mk_lib_common_pagination::mk_lib_common_paginate_with_locale(
+        total_items,
+        page,
+        base_url,
+        starts_with,
+        pagination_count,
+        Some(&language),
+    )
+    .await
+}
+
+/// Format a pagination number (page index, item range) with the user's
+/// number-format language — the list pages that build their pagination
+/// bar locally (movie/TV/game metadata, movie media) route their display
+/// numbers through here so they match the shared builder's output.
+pub fn format_pagination_number(value: i64, locale_name: &str) -> String {
+    mk_lib_common::mk_lib_common_internationalization::mk_lib_common_internationalization_number_format_locale(
+        value,
+        Some(locale_name),
+    )
+}
+
 fn profile_name_for_user(user_id: i64) -> String {
     format!("axum_user_{}", user_id)
 }

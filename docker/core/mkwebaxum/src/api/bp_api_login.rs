@@ -25,19 +25,25 @@ use crate::mk_lib_database;
 use crate::public::bp_login::{
     LoginInput, equalize_login_timing, try_ad_login, verify_authy_token,
 };
-use axum::extract::State;
-use axum::http::StatusCode;
+use axum::extract::{ConnectInfo, State};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::IntoResponse;
 use axum_session_auth::*;
 use axum_session_sqlx::SessionPgPool;
 use serde_json::json;
 use sqlx::postgres::PgPool;
+use std::net::SocketAddr;
 
 pub async fn api_login(
     State(state): State<AppState>,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
     axum::Json(input_data): axum::Json<LoginInput>,
 ) -> impl IntoResponse {
+    // The client address recorded as the user's last IP (survives session
+    // expiry; the admin pages show it).
+    let last_ip = crate::client_ip(&headers, Some(connect_info.0));
     // A verification failure (database/connectivity) is a server error, not
     // an auth failure; log the cause and answer 500 without echoing it.
     let mut user_id: i64 =
@@ -139,6 +145,7 @@ pub async fn api_login(
     let _result = mk_lib_database::mk_lib_database_user::mk_lib_database_user_login(
         &state.sqlx_pool_rw,
         user_id,
+        last_ip.as_deref(),
     )
     .await;
     // Regenerate the session id (session-fixation defense) and record the

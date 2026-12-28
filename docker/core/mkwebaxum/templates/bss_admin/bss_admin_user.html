@@ -29,6 +29,7 @@
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">User Name</th>
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Email</th>
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Last Signin</th>
+                                    <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Last IP</th>
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Active</th>
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Is Admin</th>
                                     <th class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">Edit</th>
@@ -45,6 +46,7 @@
                                     </td>
                                     <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">{% match row_data.email %}{% when Some with (email) %}{{ email }}{% when None %}-{% endmatch %}</td>
                                     <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">{% match row_data.last_signin %}{% when Some with (ts) %}{{ ts.format("%Y-%m-%d %H:%M") }}{% when None %}-{% endmatch %}</td>
+                                    <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">{% match row_data.last_ip %}{% when Some with (ip) %}{{ ip }}{% when None %}-{% endmatch %}</td>
                                     <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">{{ row_data.is_active }}</td>
                                     <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">{{ row_data.is_admin }}</td>
                                     <td class="px-4 py-2 border-b border-zinc-200 dark:border-zinc-800">

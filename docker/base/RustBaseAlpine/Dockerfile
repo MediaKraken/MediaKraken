@@ -18,6 +18,7 @@ RUN apk update && \
         zlib-dev \
         git \
         curl \
+        vips-dev \
         && update-ca-certificates
 
 # Install wait utility

@@ -2,7 +2,8 @@ use crate::AppState;
 use crate::mk_lib_database;
 use askama::Template;
 use axum::{
-    extract::{Form, State},
+    extract::{ConnectInfo, Form, State},
+    http::HeaderMap,
     response::{Html, IntoResponse, Redirect},
 };
 use axum_flash::{Flash, IncomingFlashes};
@@ -11,6 +12,7 @@ use axum_session_sqlx::SessionPgPool;
 use reqwest::StatusCode;
 use serde::Deserialize;
 use sqlx::postgres::PgPool;
+use std::net::SocketAddr;
 use tokio::task;
 
 #[derive(Template)]
@@ -214,8 +216,13 @@ pub async fn public_login_post(
     State(state): State<AppState>,
     auth: AuthSession<mk_lib_database::mk_lib_database_user::User, i64, SessionPgPool, PgPool>,
     flash: Flash,
+    headers: HeaderMap,
+    connect_info: ConnectInfo<SocketAddr>,
     Form(input_data): Form<LoginInput>,
 ) -> (Flash, Redirect) {
+    // The client address recorded as the user's last IP (survives session
+    // expiry; the admin pages show it).
+    let last_ip = crate::client_ip(&headers, Some(connect_info.0));
     let mut user_id: i64 =
         match mk_lib_database::mk_lib_database_user::mk_lib_database_user_login_verification(
             &state.sqlx_pool_rw,
@@ -301,6 +308,7 @@ pub async fn public_login_post(
         let _result = mk_lib_database::mk_lib_database_user::mk_lib_database_user_login(
             &state.sqlx_pool_rw,
             user_id,
+            last_ip.as_deref(),
         )
         .await;
         // Regenerate session ID to prevent session fixation attacks.

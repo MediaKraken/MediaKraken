@@ -42,6 +42,7 @@ struct TemplateHomeScanListContext {
 struct TemplateHomeActiveUserContext {
     template_active_user_name: String,
     template_active_user_expires: String,
+    template_active_user_last_ip: String,
 }
 
 #[derive(Template)]
@@ -190,15 +191,33 @@ pub async fn admin_home(
             )
             .await
             .unwrap_or_default();
-        for (expires, session_json) in session_rows {
+        // First pass: pull the user id out of each session so the last IPs
+        // can be fetched for all of them in one query (the recorded login
+        // IP outlives the session row, so it also answers "where did this
+        // user last connect from" for signed-out users).
+        let mut session_user_pairs: Vec<(Option<i64>, i64)> = Vec::new();
+        for (expires, session_json) in &session_rows {
             let session_value: serde_json::Value =
-                serde_json::from_str(&session_json).unwrap_or_default();
+                serde_json::from_str(session_json).unwrap_or_default();
             let Some(user_id_str) = session_value["data"]["user_auth_session_id"].as_str() else {
                 continue;
             };
             let Ok(user_id) = user_id_str.parse::<i64>() else {
                 continue;
             };
+            session_user_pairs.push((*expires, user_id));
+        }
+        let user_ids: Vec<i64> = session_user_pairs.iter().map(|(_, id)| *id).collect();
+        let last_ip_map: std::collections::HashMap<i64, String> =
+            mk_lib_database::mk_lib_database_user::mk_lib_database_user_last_ips(
+                &state.sqlx_pool_ro,
+                &user_ids,
+            )
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
+        for (expires, user_id) in session_user_pairs {
             let Some(user) =
                 mk_lib_database::mk_lib_database_user::User::get_user(user_id, &state.sqlx_pool_ro)
                     .await
@@ -213,9 +232,14 @@ pub async fn admin_home(
                     .unwrap_or_else(|| "unknown".to_string()),
                 None => "no expiry".to_string(),
             };
+            let last_ip_display = last_ip_map
+                .get(&user_id)
+                .cloned()
+                .unwrap_or_else(|| "unknown".to_string());
             active_users.push(TemplateHomeActiveUserContext {
                 template_active_user_name: user.username,
                 template_active_user_expires: expires_display,
+                template_active_user_last_ip: last_ip_display,
             });
         }
         let template = TemplateHomeContext {

@@ -116,6 +116,10 @@ fn build_game_pagination(
     starts_with: Option<&str>,
     genre: Option<&str>,
     status_filter: Option<&str>,
+    // The user's number-format language; every displayed number (page
+    // index, "Showing X - Y of Z" range) is formatted with it. Page
+    // numbers inside hrefs stay raw — URLs are not localized.
+    locale_name: &str,
 ) -> Result<String, std::fmt::Error> {
     let total_pages = if total_items > 0 {
         (total_items + pagination_count - 1) / pagination_count
@@ -153,7 +157,11 @@ aria-label="Previous">&laquo;</a></li>"#,
                 write!(
                     pagination_html,
                     r#"<li><a href="/user/metadata/game/{p}{suffix}"
-class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-200">{p}</a></li>"#,
+class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-200">{label}</a></li>"#,
+                    label = crate::user_preferences::format_pagination_number(
+                        p.get() as i64,
+                        locale_name
+                    ),
                 )?;
             }
             PageItem::CurrentPage(p) => {
@@ -161,7 +169,11 @@ class="px-3 py-2 rounded-md border border-gray-300 text-gray-700 hover:bg-gray-2
                     pagination_html,
                     r#"<li><a href="/user/metadata/game/{p}{suffix}"
 class="px-3 py-2 rounded-md bg-indigo-600 text-white font-semibold border border-indigo-600"
-aria-current="page">{p}</a></li>"#,
+aria-current="page">{label}</a></li>"#,
+                    label = crate::user_preferences::format_pagination_number(
+                        p.get() as i64,
+                        locale_name
+                    ),
                 )?;
             }
             PageItem::Ignore => {
@@ -187,9 +199,9 @@ aria-label="Next">&raquo;</a></li>"#,
     write!(
         pagination_html,
         r#"<li><span class="px-3 py-2 text-gray-500">Showing {first} - {last} of {total}</span></li>"#,
-        first = first_item,
-        last = last_item,
-        total = total_items,
+        first = crate::user_preferences::format_pagination_number(first_item, locale_name),
+        last = crate::user_preferences::format_pagination_number(last_item, locale_name),
+        total = crate::user_preferences::format_pagination_number(total_items, locale_name),
     )?;
 
     pagination_html.push_str("</ul></nav>");
@@ -237,6 +249,12 @@ pub async fn user_metadata_game(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
+        let number_format_language = user_preferences::load_user_number_format_language(
+            &state.sqlx_pool_ro,
+            current_user.id,
+        )
+        .await
+        .unwrap_or_else(|_| user_preferences::DEFAULT_NUMBER_FORMAT_LANGUAGE.to_string());
         let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let starts_with_value = starts_with.clone().unwrap_or_default();
         let status_value = status_filter.clone().unwrap_or_default();
@@ -265,6 +283,7 @@ pub async fn user_metadata_game(
             starts_with.as_deref(),
             genre.as_deref(),
             status_filter.as_deref(),
+            &number_format_language,
         )
         .unwrap();
         let game_list = match mk_lib_database::database_metadata::

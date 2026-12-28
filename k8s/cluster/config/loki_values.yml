@@ -21,6 +21,17 @@ loki:
     chunk_idle_period: 1h
     chunk_retain_period: 30s
 
+  # Purge logs older than 7 days: the compactor deletes expired chunks and
+  # index from the filesystem store on its periodic cycle (the logging page
+  # hung when the 20Gi volume filled up with years of undelleted chunks).
+  # Loki 3.x keeps the period per-tenant (limits_config) and requires a
+  # delete-request store once retention is on.
+  compactor:
+    retention_enabled: true
+    delete_request_store: filesystem
+  limits_config:
+    retention_period: 168h
+
 deploymentMode: SingleBinary
 # Disable microservices
 backend:

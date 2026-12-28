@@ -11,11 +11,13 @@
         "nationality": "Nationality",
         "photo": "/path/or/url/to/photo"
       }
-    as_seen_cast / as_seen_crew: Vec<AsSeenCreditCard>
+    as_seen_movies / as_seen_tv: Vec<AsSeenCreditCard>
       Local movie/TV metadata cards the person is credited on (resolved
-      from their TMDB combined_credits); cast section first, then crew.
-      Each card carries the current user's status flags and the media-type
-      status endpoint its favorite/watched/good/bad/trash toggles post to.
+      from their TMDB combined_credits); movies section first, then TV
+      shows. Cast and crew credits for the same title merge into one card
+      (the cast role wins). Each card carries the current user's status
+      flags and the media-type status endpoint its
+      favorite/watched/good/bad/trash toggles post to.
     page_title: Option<String>
 #}
 
@@ -117,17 +119,17 @@
     </div>
 
     <!-- AS SEEN IN -->
-    {% if !as_seen_cast.is_empty() || !as_seen_crew.is_empty() %}
+    {% if !as_seen_movies.is_empty() || !as_seen_tv.is_empty() %}
     <div class="mt-10">
         <h2 class="text-2xl font-bold tracking-tight text-zinc-900 dark:text-zinc-100">
             As seen in
         </h2>
 
-        {% if !as_seen_cast.is_empty() %}
+        {% if !as_seen_movies.is_empty() %}
         <div class="mt-4">
             <h3
                 class="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                Cast
+                Movies
             </h3>
             <ul role="list" class="grid gap-4 sm:gap-5
      grid-cols-2
@@ -135,18 +137,18 @@
      md:grid-cols-4
      lg:grid-cols-5
      xl:grid-cols-6">
-                {% for credit in as_seen_cast %}
+                {% for credit in as_seen_movies %}
                 {% include "cards/credit_card.html" %}
                 {% endfor %}
             </ul>
         </div>
         {% endif %}
 
-        {% if !as_seen_crew.is_empty() %}
+        {% if !as_seen_tv.is_empty() %}
         <div class="mt-6">
             <h3
                 class="mb-3 text-xs font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-                Crew
+                TV Shows
             </h3>
             <ul role="list" class="grid gap-4 sm:gap-5
      grid-cols-2
@@ -154,7 +156,7 @@
      md:grid-cols-4
      lg:grid-cols-5
      xl:grid-cols-6">
-                {% for credit in as_seen_crew %}
+                {% for credit in as_seen_tv %}
                 {% include "cards/credit_card.html" %}
                 {% endfor %}
             </ul>

@@ -161,6 +161,12 @@ pub async fn user_media_movie(
             user_preferences::load_user_pagination_count(&state.sqlx_pool_ro, current_user.id)
                 .await
                 .unwrap_or(user_preferences::DEFAULT_PAGINATION_COUNT);
+        let number_format_language = user_preferences::load_user_number_format_language(
+            &state.sqlx_pool_ro,
+            current_user.id,
+        )
+        .await
+        .unwrap_or_else(|_| user_preferences::DEFAULT_NUMBER_FORMAT_LANGUAGE.to_string());
         let db_offset: i64 = (page.max(1) * pagination_count) - pagination_count;
         let total_items: i64 = match media_movie_filter_count(
             &state.sqlx_pool_ro,
@@ -190,6 +196,7 @@ pub async fn user_media_movie(
             genre.as_deref(),
             primary_language.as_deref(),
             status_filter.as_deref(),
+            &number_format_language,
         ) {
             Ok(html) => html,
             Err(error) => {
