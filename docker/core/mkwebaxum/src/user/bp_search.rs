@@ -49,9 +49,6 @@ pub struct SearchSection {
     /// POST endpoint the status toggle buttons submit to (movies, TV
     /// shows); `None` for sections without toggles.
     pub status_endpoint: Option<&'static str>,
-    /// Kind passed to the "invalid metadata match" report endpoint
-    /// ("movie" / "tv"); `None` for sections without the report button.
-    pub invalid_match_kind: Option<&'static str>,
     pub hits: Vec<SearchHit>,
 }
 
@@ -250,7 +247,6 @@ fn extract_section(
     placeholder: &'static str,
     detail_route: &str,
     status_endpoint: Option<&'static str>,
-    invalid_match_kind: Option<&'static str>,
     results: &serde_json::Map<String, serde_json::Value>,
     section_key: &str,
     guid_key: &str,
@@ -294,7 +290,6 @@ fn extract_section(
         label,
         placeholder,
         status_endpoint,
-        invalid_match_kind,
         hits,
     })
 }
@@ -365,7 +360,6 @@ pub async fn user_search(
                         "/static/image/Movie-icon.png",
                         "/user/metadata/movie_detail/",
                         Some("/user/user_metadata_movie_status"),
-                        Some("movie"),
                         &results,
                         "Movie",
                         "mm_metadata_movie_guid",
@@ -377,7 +371,6 @@ pub async fn user_search(
                         "/static/image/television.png",
                         "/user/metadata/tv_detail/",
                         Some("/user/user_metadata_tv_status"),
-                        Some("tv"),
                         &results,
                         "TVShow",
                         "mm_metadata_tvshow_guid",
@@ -393,7 +386,6 @@ pub async fn user_search(
                         "/static/image/headphone.png",
                         "/user/media/music_detail/",
                         None,
-                        None,
                         &results,
                         "Album",
                         "mm_metadata_album_guid",
@@ -405,7 +397,6 @@ pub async fn user_search(
                         "/static/image/books.png",
                         "/user/metadata/book_detail/",
                         None,
-                        None,
                         &results,
                         "Publication",
                         "mm_metadata_book_guid",
@@ -416,7 +407,6 @@ pub async fn user_search(
                         "Games",
                         "/static/image/vid_game.png",
                         "/user/metadata/game_detail/",
-                        None,
                         None,
                         &results,
                         "Game",
@@ -524,7 +514,6 @@ mod tests {
             "/static/image/Movie-icon.png",
             "/user/metadata/movie_detail/",
             Some("/user/user_metadata_movie_status"),
-            Some("movie"),
             &results,
             "Movie",
             "mm_metadata_movie_guid",
@@ -536,7 +525,6 @@ mod tests {
             section.status_endpoint,
             Some("/user/user_metadata_movie_status")
         );
-        assert_eq!(section.invalid_match_kind, Some("movie"));
         assert_eq!(section.hits.len(), 1);
         let hit = &section.hits[0];
         assert_eq!(hit.year, "2010-07-16");
@@ -553,7 +541,6 @@ mod tests {
             "/static/image/television.png",
             "/user/metadata/tv_detail/",
             Some("/user/user_metadata_tv_status"),
-            Some("tv"),
             &results,
             "TVShow",
             "mm_metadata_tvshow_guid",
@@ -561,7 +548,6 @@ mod tests {
             None,
         )
         .expect("tv section");
-        assert_eq!(plain.invalid_match_kind, Some("tv"));
         assert_eq!(plain.hits[0].year, "");
         assert!(plain.hits[0].status.is_none());
     }

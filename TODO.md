@@ -6,13 +6,6 @@ mkmetadata
 mkhardwarescanner
 
 mkwebaxum
-    [x] in metadata pages - list/detail page.....don't have the mismatch button there...cant not match itself - it's only valid on media pages
-    [x] pagination numbers should be formatted per internationalization
-    [x] metadata list.....shows unavailable....even though media exists for it
-    [x] person as seen in......should split by movies and tv shows, movies first
-    [x] admin dashboard - scale top columns 2 and 3 to use more of the page space
-    [x] logging page no longer responds....I'm guessing loki filled up, make a cron to purge everything older than 7 days
-    [x] admin dashboard - can the last IP of a user be listed after session expires
 
 mkircodes
 
@@ -22,7 +15,7 @@ mk_lib_ir
 theater_controller_pi
 
 theater_roku
-    till can take several starts for real playback to stay running
+    still can take several starts for real playback to stay running
 
 one time app, to make roku scaled images for ALL images that have been downlaoded
 
