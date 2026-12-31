@@ -1,12 +1,16 @@
 ' PositionTask: reports the player's position every intervalMs milliseconds
 ' while playback runs, so the server can resume it later (ResumeTask reads
-' it back on the next start). The exit checks run once per second inside the
-' sleep: a finished or stopped player must be noticed quickly, or a task
-' orphaned by a back-to-back playback would keep reporting the new player's
-' progress against the old media guid. No final report on exit — a natural
-' finish resets the stored position through the watched mark, and a manual
-' stop loses at most one interval of granularity (the periodic reports are
-' the resume points).
+' it back on the next start). The scene spawns it only once the player has
+' content and control="play", so it can never exit on a pre-playback state
+' (on the retry path that is the previous attempt's "error", which silently
+' lost this session's positions). The exit checks still run once per second
+' inside the sleep — after the wait, so the field read cannot race the
+' scene's control write — a finished or stopped player must be noticed
+' quickly, or a task orphaned by a back-to-back playback would keep
+' reporting the new player's progress against the old media guid. No final
+' report on exit — a natural finish resets the stored position through the
+' watched mark, and a manual stop loses at most one interval of granularity
+' (the periodic reports are the resume points).
 ' Runs on a Task thread; only reads/writes its own interface fields.
 sub init()
     m.top.functionName = "execute"
@@ -48,19 +52,20 @@ sub execute()
             end if
         end if
         ' Sleep the interval in one-second chunks so the exit conditions
-        ' below are re-checked often (see the header comment).
+        ' below are re-checked often (see the header comment). The wait
+        ' runs before the first check: the task starts right after the
+        ' scene sets the player's content and control, and an immediate
+        ' control read could still see the pre-play value and exit.
         sleptMs = 0
         while running and sleptMs < intervalMs
+            wait(chunkMs, port)
+            sleptMs = sleptMs + chunkMs
             state = player.state
             if state = "finished" or state = "error"
                 running = false
             else
                 control = player.control
                 if control = invalid or control = "stop" then running = false
-            end if
-            if running
-                wait(chunkMs, port)
-                sleptMs = sleptMs + chunkMs
             end if
         end while
     end while

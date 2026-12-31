@@ -2093,7 +2093,7 @@ pub async fn mk_lib_database_update_schema(
         // an upsert conflict; it just keeps duplicates out.
         let mut transaction = sqlx_pool.begin().await?;
         sqlx::query(
-            r#"CREATE TABLE IF NOT EXISTS mediakraken.mk_ir_codes (
+            r#"CREATE TABLE IF NOT EXISTS mediakraken.mm_ir_codes (
                 mk_ir_code_guid uuid NOT NULL,
                 mk_ir_code_manufacturer text NOT NULL,
                 mk_ir_code_devicetype text NOT NULL,
@@ -2107,7 +2107,7 @@ pub async fn mk_lib_database_update_schema(
         .execute(&mut *transaction)
         .await?;
         sqlx::query(
-            r#"CREATE UNIQUE INDEX IF NOT EXISTS mk_ir_codes_key_ndx ON mediakraken.mk_ir_codes (
+            r#"CREATE UNIQUE INDEX IF NOT EXISTS mm_ir_codes_key_ndx ON mediakraken.mm_ir_codes (
                 mk_ir_code_manufacturer,
                 mk_ir_code_devicetype,
                 mk_ir_code_protocol,

@@ -15,7 +15,6 @@ mk_lib_ir
 theater_controller_pi
 
 theater_roku
-    still can take several starts for real playback to stay running
 
 one time app, to make roku scaled images for ALL images that have been downlaoded
 

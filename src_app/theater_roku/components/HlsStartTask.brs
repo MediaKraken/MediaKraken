@@ -10,6 +10,14 @@
 ' player error — so, exactly like the web player, this task polls the master
 ' and the first variant playlist before reporting success.
 '
+' With a saved resume position the wait also covers the playlist's transcoded
+' range: a seek past the write frontier fails on the Roku player, so the task
+' holds "ready" until the variant playlist sums past the position (or the
+' transcode finished and the whole file is on disk). The result carries the
+' covered seconds either way, and the scene only arms the seek when they
+' reach it — on a budget expiry playback starts from the beginning instead
+' of erroring or clamping somewhere unexpected.
+'
 ' Runs on a Task thread; only reads/writes its own interface fields.
 sub init()
     m.top.functionName = "execute"
@@ -19,6 +27,8 @@ sub execute()
     serverUrl = m.top.serverUrl
     cookie = m.top.cookie
     mediaGuid = m.top.mediaGuid
+    resumePosition = m.top.resumePosition
+    if resumePosition = invalid then resumePosition = 0
     if serverUrl = invalid or serverUrl = ""
         m.top.result = failure(0, "server URL is empty")
         return
@@ -133,6 +143,7 @@ sub execute()
     started = CreateObject("roDateTime")
     deadline = started.AsSeconds() + 180
     variantUrl = ""
+    coveredSeconds = 0.0
     ready = false
     while not ready
         now = CreateObject("roDateTime").AsSeconds()
@@ -153,11 +164,26 @@ sub execute()
             ' last-good cache holds a complete entry for this session
             ' before the player starts fetching.
             if variantResp.code = 200 and Left(variantResp.body, 7) = "#EXTM3U" then
-                ready = true
+                coveredSeconds = playlistCoveredSeconds(variantResp.body)
+                ' Resume gating: a session respawned after the idle grace
+                ' (or a pod restart) transcodes from zero, so the saved
+                ' position can sit past the write frontier — a seek there
+                ' fails on the player. Hold "ready" until the playlist
+                ' covers the position, or the transcode finished (the
+                ' whole file is on disk, whatever the position is). The
+                ' same budget covers it; on expiry the scene starts
+                ' playback from the beginning instead of seeking blind.
+                ' (BrightScript has no line-continuation character: the
+                ' whole condition lives on one line.)
+                finished = variantResp.body.InStr("#EXT-X-ENDLIST") > 0
+                if finished or resumePosition <= 0 or coveredSeconds >= resumePosition then
+                    ready = true
+                end if
             end if
         end if
         mkSleep(500)
     end while
+    print("MK-DBG: hls ready=" + ready.toStr() + " covered=" + coveredSeconds.toStr() + " resume=" + resumePosition.toStr())
     if not ready then
         m.top.result = failure(0, "the transcode did not start in time")
         return
@@ -166,10 +192,30 @@ sub execute()
     m.top.result = {
         ok: true,
         playlistUrl: playlistUrl,
+        coveredSeconds: coveredSeconds,
         code: code,
         detail: ""
     }
 end sub
+
+' Total playable seconds of an HLS media playlist: the sum of its
+' #EXTINF durations. A line reads "#EXTINF:4.000," optionally followed
+' by a title; Val() stops at the first non-numeric character, so the
+' comma and title need no stripping.
+function playlistCoveredSeconds(body as string) as float
+    if body = invalid or body = "" then return 0.0
+    total = 0.0
+    lines = body.Split(Chr(10))
+    for i = 0 to lines.Count() - 1
+        line = lines[i].Trim()
+        ' "#EXTINF:" is exactly 8 characters; the duration runs to the
+        ' comma (global Mid() is 1-based, so the value starts at 9).
+        if Left(line, 8) = "#EXTINF:" then
+            total = total + Val(Mid(line, 9))
+        end if
+    end for
+    return total
+end function
 
 ' One GET against url; { code: http status, body: response text }. The code
 ' is 0 when the request itself failed or timed out. Runs on the task thread,

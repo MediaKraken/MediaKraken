@@ -4,7 +4,12 @@
         <field id="serverUrl" type="string" />
         <field id="cookie" type="string" />
         <field id="mediaGuid" type="string" />
-        <!-- result: { ok: boolean, playlistUrl: string, code: integer, detail: string } -->
+        <!-- Saved resume position in seconds; the readiness wait also
+             requires the variant playlist to cover it (0 = nothing to
+             resume, ready on the first complete playlist). -->
+        <field id="resumePosition" type="float" />
+        <!-- result: { ok: boolean, playlistUrl: string, coveredSeconds:
+             float, code: integer, detail: string } -->
         <field id="result" type="assocarray" />
     </interface>
     <script type="text/brightscript" uri="pkg:/components/HlsStartTask.brs" />

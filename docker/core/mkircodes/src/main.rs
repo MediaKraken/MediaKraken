@@ -1,5 +1,5 @@
 // mkircodes: import infrared remote control codes from the irdb master
-// branch (https://github.com/probonopd/irdb) into mediakraken.mk_ir_codes.
+// branch (https://github.com/probonopd/irdb) into mediakraken.mm_ir_codes.
 //
 // Trigger: any RabbitMQ message on the "mkircodes" queue (mkcron publishes
 // there via an mm_cron_jobs route_key; the message payload is unused). Each
@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 // Any message triggers a full import; the payload is unused.
                 match import_irdb_codes(&http_client, &sqlx_pool_rw).await {
                     Ok(row_count) => {
-                        println!("Imported {row_count} irdb codes into mk_ir_codes.");
+                        println!("Imported {row_count} irdb codes into mm_ir_codes.");
                         if let Err(push_err) = mk_lib_logging::mk_lib_logging_loki::mk_logging_loki_push(json!({
                             "Type": "IrCodesImport",
                             "Module": std::module_path!(),
@@ -133,7 +133,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-/// Pull the irdb master tarball and replace mk_ir_codes with its contents.
+/// Pull the irdb master tarball and replace mm_ir_codes with its contents.
 /// Returns the number of rows written. Everything is collected and parsed in
 /// memory first (~110k small rows) so the database work is a single truncate
 /// plus bulk insert in one transaction: readers never see a half-imported
@@ -160,14 +160,14 @@ async fn import_irdb_codes(
         .begin()
         .await
         .map_err(|error| format!("transaction begin failed: {error}"))?;
-    sqlx::query("truncate mk_ir_codes")
+    sqlx::query("truncate mm_ir_codes")
         .execute(&mut *transaction)
         .await
         .map_err(|error| format!("truncate failed: {error}"))?;
 
     for chunk in codes.chunks(INSERT_CHUNK_ROWS) {
         let mut sql = String::from(
-            "insert into mk_ir_codes (
+            "insert into mm_ir_codes (
                 mk_ir_code_guid,
                 mk_ir_code_manufacturer,
                 mk_ir_code_devicetype,

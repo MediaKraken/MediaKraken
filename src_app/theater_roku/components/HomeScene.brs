@@ -182,7 +182,7 @@ sub init()
     ' prints land in the debug console (telnet 8085), never on screen.
     ' The build stamp shows at launch which channel zip is installed, so a
     ' sideload that did not take cannot be mistaken for a fixed build.
-    print("MK-DBG: channel build=chapters")
+    print("MK-DBG: channel build=resume-coverage")
     print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
@@ -635,6 +635,10 @@ sub startHlsPlayback(guid as string)
     task.serverUrl = MK_GetServerUrl()
     task.cookie = m.cookie
     task.mediaGuid = guid
+    ' The readiness wait also covers this position (see the task): a
+    ' respawned transcode starts from zero and the seek must not be armed
+    ' until the playlist actually reaches it.
+    task.resumePosition = m.resumePosition
     task.observeField("result", "onHlsStartResult")
     m.hlsStartTask = task
     task.control = "RUN"
@@ -642,11 +646,6 @@ sub startHlsPlayback(guid as string)
     ' must not wait on the network mid-playback, and a title without
     ' chapters simply leaves the list empty (see the chapter section).
     runChaptersTask(guid)
-    ' Start the position reporter alongside the transcode start: it stays
-    ' quiet until the player actually plays and exits when the player stops
-    ' or finishes (PositionTask checks every second, so a task orphaned by
-    ' a back-to-back playback is dead before the next one starts).
-    runPositionTask(guid)
 end sub
 
 sub runPositionTask(guid as string)
@@ -690,11 +689,27 @@ sub onHlsStartResult()
         node.streamformat = "hls"
         ' Arm the resume seek: onPlayerState applies it once the player
         ' actually reaches "playing" (seeking before the first frames is
-        ' unreliable on HLS).
-        if m.resumePosition > 0 then m.pendingSeekPosition = m.resumePosition
+        ' unreliable on HLS). Only when the playlist covers the saved
+        ' position: a respawned transcode restarted from zero, and a seek
+        ' past the write frontier fails on the player — starting from the
+        ' beginning at least keeps playback running.
+        if m.resumePosition > 0
+            if m.resumePosition <= result.coveredSeconds
+                m.pendingSeekPosition = m.resumePosition
+            else
+                print("MK-DBG: resume " + m.resumePosition.toStr() + "s not covered by the playlist yet; starting from the beginning")
+            end if
+        end if
         m.player.content = node
         m.player.control = "play"
         m.player.setFocus(true)
+        ' Start the position reporter only once the player has content and
+        ' control: spawned earlier it exits on the pre-playback state — and
+        ' on the retry path on the previous attempt's "error" — silently
+        ' losing this session's resume points. A task orphaned by a
+        ' back-to-back playback still dies on the stop/error transition
+        ' (PositionTask re-checks every second).
+        runPositionTask(m.playingGuid)
         return
     end if
 
