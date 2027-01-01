@@ -4,9 +4,10 @@
         <field id="serverUrl" type="string" />
         <field id="cookie" type="string" />
         <field id="mediaGuid" type="string" />
-        <!-- Saved resume position in seconds; the readiness wait also
-             requires the variant playlist to cover it (0 = nothing to
-             resume, ready on the first complete playlist). -->
+        <!-- Saved resume position in seconds; the readiness wait requires
+             the variant playlist to cover the larger of this and the
+             task's MIN_COVERAGE_SECONDS buffer floor (0 = nothing to
+             resume; the floor still applies). -->
         <field id="resumePosition" type="float" />
         <!-- result: { ok: boolean, playlistUrl: string, coveredSeconds:
              float, code: integer, detail: string } -->

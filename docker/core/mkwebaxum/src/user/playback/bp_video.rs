@@ -498,19 +498,42 @@ const SEGMENT_WAIT_RETRY: std::time::Duration = std::time::Duration::from_millis
 /// A read error (the variant playlist not written yet) propagates as
 /// before.
 async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
+    let mut last_error: Option<std::io::Error> = None;
     for attempt in 0..PLAYLIST_READ_ATTEMPTS {
-        let bytes = tokio::fs::read(path).await?;
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        if playlist_looks_complete(&text) {
-            let marker = playlist_session_marker(path).await;
-            playlist_cache_store(path, marker, &text);
-            return Ok(text);
+        match tokio::fs::read(path).await {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes).into_owned();
+                if playlist_looks_complete(&text) {
+                    let marker = playlist_session_marker(path).await;
+                    playlist_cache_store(path, marker, &text);
+                    return Ok(text);
+                }
+                tracing::debug!(
+                    path,
+                    attempt,
+                    "HLS playlist read caught mid-rewrite; retrying"
+                );
+            }
+            Err(error) => {
+                // The shared volume can fail a read transiently: the
+                // encoder's temp-file rename leaves this replica's NFS
+                // client a stale handle for one operation (ESTALE), and a
+                // busy volume answers EIO. The player reloads the playlist
+                // right at segment closes, so it lands inside that window
+                // far more often than a random fetch does — retrying like
+                // the mid-rewrite case below is what keeps the bare 404
+                // (which aborts the whole play on the Roku player) out of
+                // the failure path. Only a file that never appears, or
+                // keeps failing for the whole budget, exhausts the retries.
+                tracing::debug!(
+                    path,
+                    attempt,
+                    error = %error,
+                    "HLS playlist read failed; retrying"
+                );
+                last_error = Some(error);
+            }
         }
-        tracing::debug!(
-            path,
-            attempt,
-            "HLS playlist read caught mid-rewrite; retrying"
-        );
         if attempt + 1 < PLAYLIST_READ_ATTEMPTS {
             tokio::time::sleep(PLAYLIST_READ_RETRY).await;
         }
@@ -525,12 +548,14 @@ async fn read_complete_playlist(path: &str) -> std::io::Result<String> {
     }
     tracing::warn!(
         path,
-        "HLS playlist still incomplete with no same-session cache; reporting not found"
+        "HLS playlist unreadable after retries with no same-session cache; reporting not found"
     );
-    Err(std::io::Error::new(
-        std::io::ErrorKind::NotFound,
-        "playlist mid-rewrite with no same-session cache",
-    ))
+    Err(last_error.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "playlist mid-rewrite with no same-session cache",
+        )
+    }))
 }
 
 /// Opens a transcode segment for streaming. "Not visible yet" — the file
@@ -1237,7 +1262,7 @@ pub async fn user_playback_hls_segment(
         // there is what makes the Roku player give up ("no valid
         // bitrates"). The first attempt answers immediately when the
         // segment exists, so a healthy session pays no latency; only the
-        // not-found path waits (see SEGMENT_WAIT_ATTEMPTS).
+        // failing path waits (see SEGMENT_WAIT_ATTEMPTS).
         let mut opened = None;
         for attempt in 0..SEGMENT_WAIT_ATTEMPTS {
             match open_hls_segment(&file_path).await {
@@ -1245,14 +1270,20 @@ pub async fn user_playback_hls_segment(
                     opened = Some(candidate);
                     break;
                 }
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::NotFound
-                        && attempt + 1 < SEGMENT_WAIT_ATTEMPTS =>
-                {
+                Err(error) if attempt + 1 < SEGMENT_WAIT_ATTEMPTS => {
+                    // Not only "not visible yet": a transient shared-volume
+                    // error (EIO under load, a stale NFS handle right after
+                    // the encoder's temp-file rename) fails the open the
+                    // same way, and the player at the write frontier — the
+                    // one place it fetches a segment being swapped — would
+                    // abort the whole play on the bare 404. Hold the request
+                    // for the whole grace window on any error; deterministic
+                    // failures only cost the delay before the 404.
                     tracing::debug!(
                         path = %file_path,
                         attempt,
-                        "HLS segment not visible yet; waiting"
+                        error = %error,
+                        "HLS segment not servable yet; waiting"
                     );
                     tokio::time::sleep(SEGMENT_WAIT_RETRY).await;
                 }

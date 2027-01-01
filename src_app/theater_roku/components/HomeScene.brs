@@ -182,7 +182,7 @@ sub init()
     ' prints land in the debug console (telnet 8085), never on screen.
     ' The build stamp shows at launch which channel zip is installed, so a
     ' sideload that did not take cannot be mistaken for a fixed build.
-    print("MK-DBG: channel build=resume-coverage")
+    print("MK-DBG: channel build=coverage-buffer")
     print("MK-DBG: init done view=" + m.view + " cookie=" + (m.cookie <> "").toStr())
 end sub
 
@@ -728,6 +728,21 @@ end sub
 sub onPlayerState()
     state = m.player.state
     print("MK-DBG: player state=" + state)
+    ' A terminal event from the PREVIOUS content can arrive while the
+    ' current attempt is still arming — its start tasks are in flight and
+    ' no content is set yet (an error→finished lifecycle tail, or the old
+    ' playlist fully consumed). A legitimate finish/error only happens
+    ' during playback, when no start task runs, so terminal states during
+    ' the armed window belong to the old content: ignoring them is what
+    ' lets the one-shot auto-retry survive. Without this the retry's
+    ' stale "finished" ran markWatched (false watched flag) and
+    ' finishPlayback, clearing playingGuid before the retry's ResumeTask
+    ' result arrived — the "retrying playback" print with no follow-up,
+    ' and every retry died silently.
+    if (state = "finished" or state = "error") and (m.resumeTask <> invalid or m.hlsStartTask <> invalid)
+        print("MK-DBG: ignoring stale player state " + state + " (playback arming)")
+        return
+    end if
     if state = "playing" and m.pendingSeekPosition > 0
         ' Resume: jump to the saved position now that the player plays.
         print("MK-DBG: resume seek to " + m.pendingSeekPosition.toStr())
@@ -748,6 +763,19 @@ sub onPlayerState()
         ' this the debug console cannot tell a manifest rejection from a
         ' starvation timeout (the no-bitrates hunt).
         print("MK-DBG: player error code=" + code.toStr() + " msg=" + msg)
+        ' The demuxer's own account: errorStr carries the failing category
+        ' and HTTP code, errorInfo.dbgmsg the last error per level (a
+        ' lasterror:404/401/5xx there pinpoints a segment/playlist fetch
+        ' failure vs a decode failure — the -3/-5 codes alone are generic).
+        errorStr = m.player.errorStr
+        errorInfo = m.player.errorInfo
+        if errorStr <> invalid and errorStr <> ""
+            print("MK-DBG: player errorStr=" + errorStr)
+        end if
+        if type(errorInfo) = "roAssociativeArray"
+            dbg = errorInfo.dbgmsg
+            if dbg <> invalid and dbg <> "" then print("MK-DBG: player errorInfo dbgmsg=" + dbg)
+        end if
         if m.playingGuid <> "" and m.playbackRetried = false
             ' One automatic retry per playback: a mid-playback "no valid
             ' bitrates" is usually a transient segment stall (the server's

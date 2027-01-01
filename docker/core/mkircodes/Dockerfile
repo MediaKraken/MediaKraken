@@ -55,7 +55,5 @@ COPY --from=cargo-build-mkircodes /usr/bin/psql /usr/bin/psql
 # Copy our build
 COPY --from=cargo-build-mkircodes /mediakraken/target/mkircodes /mkircodes
 
-COPY scripts /scripts
-
 # Use an unprivileged user.
 #USER mediakraken:mediakraken

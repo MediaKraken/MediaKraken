@@ -10,17 +10,32 @@
 ' player error — so, exactly like the web player, this task polls the master
 ' and the first variant playlist before reporting success.
 '
-' With a saved resume position the wait also covers the playlist's transcoded
-' range: a seek past the write frontier fails on the Roku player, so the task
-' holds "ready" until the variant playlist sums past the position (or the
-' transcode finished and the whole file is on disk). The result carries the
-' covered seconds either way, and the scene only arms the seek when they
-' reach it — on a budget expiry playback starts from the beginning instead
-' of erroring or clamping somewhere unexpected.
+' The wait also gives the player a buffer: readiness needs the playlist to
+' sum past the coverage floor (m.minCoverageSeconds, set in init) and past
+' any resume position, because the
+' first segments of a cold transcode — SMB cold reads, encoder spin-up, two
+' renditions contending for CPU and the share — land slower than the player
+' consumes them, and a player started on a one-segment playlist starves at
+' the write frontier within seconds (the "several starts" pattern). With a
+' head of content the player builds its buffer ahead of the frontier and
+' rides out the encoder's slow ramp. The result carries the covered seconds
+' either way, and the scene only arms the resume seek when the playlist
+' reaches the position — on a budget expiry playback starts from the
+' beginning instead of erroring or clamping somewhere unexpected.
 '
 ' Runs on a Task thread; only reads/writes its own interface fields.
 sub init()
     m.top.functionName = "execute"
+    ' Minimum playlist coverage before the player starts, in seconds (see
+    ' the header): five 4s segments of headroom between the player and the
+    ' write frontier. A cold transcode's first segments arrive slower than
+    ' the player consumes them, so starting on a shorter playlist starves
+    ' the player's buffer within seconds; this much content lets it get
+    ' ahead of the ramp. The transcode-finished shortcut (#EXT-X-ENDLIST)
+    ' bypasses the floor, and a resume position above it gates on its own.
+    ' (BrightScript has no const statement on every firmware: the floor
+    ' lives on the task's m.)
+    m.minCoverageSeconds = 20.0
 end sub
 
 sub execute()
@@ -29,6 +44,9 @@ sub execute()
     mediaGuid = m.top.mediaGuid
     resumePosition = m.top.resumePosition
     if resumePosition = invalid then resumePosition = 0
+    ' Set in init() (see there): the playlist-coverage floor.
+    minCoverage = m.minCoverageSeconds
+    if minCoverage = invalid then minCoverage = 20.0
     if serverUrl = invalid or serverUrl = ""
         m.top.result = failure(0, "server URL is empty")
         return
@@ -165,25 +183,34 @@ sub execute()
             ' before the player starts fetching.
             if variantResp.code = 200 and Left(variantResp.body, 7) = "#EXTM3U" then
                 coveredSeconds = playlistCoveredSeconds(variantResp.body)
-                ' Resume gating: a session respawned after the idle grace
-                ' (or a pod restart) transcodes from zero, so the saved
-                ' position can sit past the write frontier — a seek there
-                ' fails on the player. Hold "ready" until the playlist
-                ' covers the position, or the transcode finished (the
+                ' Hold "ready" until the playlist covers the larger of the
+                ' resume position and the buffer floor (see
+                ' MIN_COVERAGE_SECONDS), or the transcode finished (the
                 ' whole file is on disk, whatever the position is). The
-                ' same budget covers it; on expiry the scene starts
-                ' playback from the beginning instead of seeking blind.
+                ' position term also keeps a respawned-from-zero session
+                ' from arming a seek past the write frontier; the floor
+                ' term keeps a cold first play from starving on the slow
+                ' ramp. The same budget covers both; on expiry the scene
+                ' starts playback from the beginning instead of waiting
+                ' forever.
                 ' (BrightScript has no line-continuation character: the
                 ' whole condition lives on one line.)
+                needed = resumePosition
+                if needed < minCoverage then needed = minCoverage
                 finished = variantResp.body.InStr("#EXT-X-ENDLIST") > 0
-                if finished or resumePosition <= 0 or coveredSeconds >= resumePosition then
+                if finished or coveredSeconds >= needed then
                     ready = true
                 end if
             end if
         end if
         mkSleep(500)
     end while
-    print("MK-DBG: hls ready=" + ready.toStr() + " covered=" + coveredSeconds.toStr() + " resume=" + resumePosition.toStr())
+    ' Elapsed seconds from the hls/start POST to the readiness decision:
+    ' a large elapsed with a small covered means a slow encoder ramp, not
+    ' a queue or scheduling stall (the two look identical on the client).
+    finishedAt = CreateObject("roDateTime")
+    elapsed = finishedAt.AsSeconds() - started.AsSeconds()
+    print("MK-DBG: hls ready=" + ready.toStr() + " covered=" + coveredSeconds.toStr() + " resume=" + resumePosition.toStr() + " elapsed=" + elapsed.toStr() + "s")
     if not ready then
         m.top.result = failure(0, "the transcode did not start in time")
         return
