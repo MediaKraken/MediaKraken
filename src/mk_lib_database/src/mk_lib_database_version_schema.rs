@@ -2135,6 +2135,18 @@ pub async fn mk_lib_database_update_schema(
         mk_lib_database_version_update(sqlx_pool, 104).await?;
     }
 
+    if version_no < 105 {
+        // Raw IR signal timings (pulse/gap text) for a code entry, next to
+        // the function columns imported from irdb. Nullable: entries
+        // without timings, and rows written before this version, stay NULL.
+        sqlx::query(
+            r#"ALTER TABLE mediakraken.mm_ir_codes ADD COLUMN IF NOT EXISTS mk_ir_code_raw_timings text;"#,
+        )
+        .execute(sqlx_pool)
+        .await?;
+        mk_lib_database_version_update(sqlx_pool, 105).await?;
+    }
+
     // TODO, movie alt name, tv alt name and person alt name cleanup
 
     Ok(true)

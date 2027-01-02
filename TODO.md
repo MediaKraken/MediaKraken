@@ -7,7 +7,10 @@ mkhardwarescanner
 
 mkwebaxum
 
+mkinit
+
 mkircodes
+    before storing each csv row, compute the raw timings and put in column mk_ir_code_raw_timings
 
 mk_lib_ir
     convert the ir codes that are retrieved via mkircodes into usable format for sending with a pi/ir

@@ -7,6 +7,12 @@
 // instead of the repo's ~3,200 individual CSV files — and replaces the table
 // contents inside one transaction, so repeated triggers are idempotent and
 // codes deleted upstream disappear on the next import.
+//
+// Each row also carries its rendered raw signal timings
+// (mk_ir_code_raw_timings): the CSV notation is compact identifiers, the
+// waveform comes from the protocol description — see the timings module.
+
+mod timings;
 
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -24,8 +30,8 @@ const IRDB_MASTER_TARBALL_URL: &str =
     "https://codeload.github.com/probonopd/irdb/tar.gz/refs/heads/master";
 /// Only tar entries under this repo directory carry code data.
 const IRDB_CODES_DIR: &str = "codes";
-/// Bound parameters per code row (guid + seven data columns).
-const CODE_ROW_PARAMETERS: usize = 8;
+/// Bound parameters per code row (guid + eight data columns).
+const CODE_ROW_PARAMETERS: usize = 9;
 /// Code rows per multi-row insert statement (stays far below the 65535
 /// parameter limit per query).
 const INSERT_CHUNK_ROWS: usize = 1_000;
@@ -44,6 +50,11 @@ struct IrCode {
     subdevice: i32,
     function_name: String,
     function: i32,
+    /// The rendered raw signal timings (comma-separated µs durations,
+    /// mark/space alternating); `None` when the protocol has no bundled
+    /// description. Derived from the fields above, so the dedup ordering
+    /// is unchanged.
+    raw_timings: Option<String>,
 }
 
 #[tokio::main]
@@ -154,7 +165,27 @@ async fn import_irdb_codes(
         .await
         .map_err(|error| format!("tarball body read failed: {error}"))?;
 
-    let codes = collect_codes(&tarball)?;
+    let mut codes = collect_codes(&tarball)?;
+
+    // Render each row's raw signal before storing it: the irdb notation is
+    // compact identifiers, the waveform comes from the protocol description
+    // (see timings). Rows whose protocol has no bundled description keep a
+    // NULL timings column.
+    let mut timings = timings::Timings::new();
+    let mut rendered = 0usize;
+    for code in &mut codes {
+        match timings.render(&code.protocol, code.device, code.subdevice, code.function) {
+            Some(text) => {
+                code.raw_timings = Some(text);
+                rendered += 1;
+            }
+            None => code.raw_timings = None,
+        }
+    }
+    eprintln!(
+        "mkircodes: rendered raw timings for {rendered} of {} rows",
+        codes.len()
+    );
 
     let mut transaction = sqlx_pool_rw
         .begin()
@@ -175,7 +206,8 @@ async fn import_irdb_codes(
                 mk_ir_code_device,
                 mk_ir_code_subdevice,
                 mk_ir_code_function_name,
-                mk_ir_code_function
+                mk_ir_code_function,
+                mk_ir_code_raw_timings
             ) values ",
         );
         for row_index in 0..chunk.len() {
@@ -200,7 +232,8 @@ async fn import_irdb_codes(
                 .bind(code.device)
                 .bind(code.subdevice)
                 .bind(&code.function_name)
-                .bind(code.function);
+                .bind(code.function)
+                .bind(code.raw_timings.as_deref());
         }
         query
             .execute(&mut *transaction)
@@ -339,6 +372,8 @@ fn parse_code_file(
             subdevice,
             function_name: fields[0].trim().to_string(),
             function,
+            // Filled by the import's render pass before storing.
+            raw_timings: None,
         });
     }
 
